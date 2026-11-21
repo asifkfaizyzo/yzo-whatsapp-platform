@@ -88,37 +88,56 @@ function assertBaseSubscriptionOperational(sub, now = new Date()) {
   }
 }
 
+function extractAddOnUnits(addOn) {
+  const raw = addOn?.entitlementValue ?? addOn?.amountPerUnit;
+  if (typeof raw === "number") return raw;
+  if (typeof raw === "boolean") return raw ? 1 : 0;
+  if (typeof raw === "string" && raw.trim() !== "" && !Number.isNaN(Number(raw))) {
+    return Number(raw);
+  }
+  if (raw && typeof raw === "object") {
+    return Number(raw.amount ?? raw.value ?? 1);
+  }
+  return 1;
+}
+
 async function generateAndEmailAddOnInvoiceBestEffort(
   invoice,
   tenant,
   gstSettings,
 ) {
   try {
+    const tenantForPdf = {
+      ...tenant,
+      businessName: tenant?.tenantName || tenant?.businessName || tenant?.email,
+    };
     const { filePath, fileUrl, url } = await generateInvoicePDF(
       invoice,
-      tenant,
+      tenantForPdf,
       gstSettings,
     );
 
     if (tenant?.email) {
+      const gstPercent = Number(invoice.gstPercent ?? 0);
+      const gstAmount = Number(invoice.gstAmount ?? 0);
       await sendInvoiceEmail(tenant.email, {
-        businessName: tenant.businessName,
+        businessName: tenant.tenantName || tenant.email,
         invoiceNumber: invoice.invoiceNumber,
         planName: invoice.planName || "SudoReply Add-On",
         billingType: invoice.billingCycle,
-        baseAmount: invoice.baseAmount,
-        taxRate: invoice.taxRate,
-        taxAmount: invoice.taxAmount,
-        gstPercent: invoice.taxRate,
-        gstAmount: invoice.taxAmount,
+        baseAmount: Number(invoice.baseAmount ?? invoice.amount ?? 0),
+        taxRate: gstPercent,
+        taxAmount: gstAmount,
+        gstPercent,
+        gstAmount,
         gstType: gstSettings?.gstType || null,
         gstNumber: gstSettings?.gstNumber || null,
         sacCode: gstSettings?.sacCode || null,
-        totalAmount: invoice.amount,
-        paidAt: invoice.paidAt || invoice.createdAt,
+        totalAmount: Number(invoice.amount ?? 0),
+        paidAt: invoice.createdAt,
         periodStart: invoice.billingPeriodStart,
         periodEnd: invoice.billingPeriodEnd,
-        invoiceUrl: fileUrl || url || invoice.invoiceUrl,
+        invoiceUrl: fileUrl || url || invoice.pdfUrl,
         pdfPath: filePath,
       });
     }
@@ -140,18 +159,21 @@ function formatAddOnWithTax(addOn, gstRef) {
     : 0;
   const totalAmount = Math.round((base + taxAmount) * 100) / 100;
   const entitlementDef = ENTITLEMENT_MAP[addOn.entitlementKey] || null;
+  const amountPerUnit = extractAddOnUnits(addOn);
 
   return {
     id: addOn.id,
     name: addOn.name,
-    slug: addOn.slug,
+    key: addOn.key,
+    slug: addOn.key,
     description: addOn.description,
     type: addOn.type,
     entitlementKey: addOn.entitlementKey,
     entitlementLabel: entitlementDef?.label || addOn.entitlementKey,
     entitlementCategory: entitlementDef?.category || null,
     entitlementUnit: entitlementDef?.unit || null,
-    amountPerUnit: addOn.amountPerUnit,
+    entitlementValue: addOn.entitlementValue,
+    amountPerUnit,
     price: base,
     billingCycle: addOn.billingCycle,
     sortOrder: addOn.sortOrder,
@@ -173,6 +195,7 @@ function formatTenantAddOnRow(row, now = new Date()) {
   );
   const isEffective =
     ["active", "cancel_at_period_end"].includes(row.status) && !isExpiredByDate;
+  const amountPerUnit = row.addOn ? extractAddOnUnits(row.addOn) : 0;
 
   return {
     id: row.id,
@@ -187,19 +210,20 @@ function formatTenantAddOnRow(row, now = new Date()) {
     ),
     startsAt: row.startsAt,
     expiresAt: row.expiresAt,
-    cancelledAt: row.cancelledAt,
+    cancelledAt: null,
     isEffective,
-    totalEntitlementGrant:
-      Number(row.addOn?.amountPerUnit || 0) * Number(row.quantity || 1),
+    totalEntitlementGrant: amountPerUnit * Number(row.quantity || 1),
     addOn: row.addOn
       ? {
           id: row.addOn.id,
           name: row.addOn.name,
-          slug: row.addOn.slug,
+          key: row.addOn.key,
+          slug: row.addOn.key,
           description: row.addOn.description,
           type: row.addOn.type,
           entitlementKey: row.addOn.entitlementKey,
-          amountPerUnit: row.addOn.amountPerUnit,
+          entitlementValue: row.addOn.entitlementValue,
+          amountPerUnit,
           price: row.addOn.price,
           billingCycle: row.addOn.billingCycle,
         }
@@ -227,7 +251,7 @@ export async function listTenantAddOnsService(tenantId) {
     }),
     prisma.tenantCreditPool.findMany({
       where: { tenantId },
-      orderBy: { entitlementKey: "asc" },
+      orderBy: { key: "asc" },
     }),
     prisma.tenantSubscription.findUnique({
       where: { tenantId },
@@ -242,16 +266,23 @@ export async function listTenantAddOnsService(tenantId) {
     catalog: catalog.map((a) => formatAddOnWithTax(a, gstRef)),
     activeAddOns: formattedRows.filter((r) => r.isEffective),
     allTenantAddOns: formattedRows,
-    creditPools: creditPools.map((cp) => ({
-      id: cp.id,
-      entitlementKey: cp.entitlementKey,
-      entitlementLabel:
-        ENTITLEMENT_MAP[cp.entitlementKey]?.label || cp.entitlementKey,
-      balance: cp.balance,
-      totalPurchased: cp.totalPurchased,
-      totalUsed: cp.totalUsed,
-      updatedAt: cp.updatedAt,
-    })),
+    creditPools: creditPools.map((cp) => {
+      const granted = Number(cp.granted || 0);
+      const consumed = Number(cp.consumed || 0);
+      const balance = Math.max(0, granted - consumed);
+      return {
+        id: cp.id,
+        key: cp.key,
+        entitlementKey: cp.key,
+        entitlementLabel: ENTITLEMENT_MAP[cp.key]?.label || cp.key,
+        granted,
+        consumed,
+        balance,
+        totalPurchased: granted,
+        totalUsed: consumed,
+        updatedAt: cp.updatedAt,
+      };
+    }),
     tax: {
       taxRate: gstRef.gstRegistered ? gstRef.taxRate : 0,
       taxLabel: gstRef.taxLabel,
@@ -336,23 +367,17 @@ export async function createAddOnOrderService(
     data: {
       tenantId,
       addOnId: addOn.id,
+      planName: addOn.name,
+      billingType: billingCycle,
       purchaseType,
       razorpayOrderId: order.id,
       baseAmount: gst.baseAmount,
-      taxRate: gst.taxRate,
-      taxAmount: gst.taxAmount,
-      amount: gst.totalAmount,
+      gstPercent: gst.taxRate,
+      gstAmount: gst.taxAmount,
+      totalAmount: gst.totalAmount,
       currency: "INR",
       status: "PENDING",
-      billingCycle,
-      metadata: {
-        addOnName: addOn.name,
-        addOnSlug: addOn.slug,
-        addOnType: addOn.type,
-        entitlementKey: addOn.entitlementKey,
-        amountPerUnit: addOn.amountPerUnit,
-        quantity,
-      },
+      offlineReference: `QTY:${quantity}`,
     },
   });
 
@@ -368,7 +393,7 @@ export async function createAddOnOrderService(
     billingCycle,
     quantity,
     entitlementKey: addOn.entitlementKey,
-    totalUnitsGranted: Number(addOn.amountPerUnit || 0) * quantity,
+    totalUnitsGranted: extractAddOnUnits(addOn) * quantity,
     baseAmount: gst.baseAmount,
     taxRate: gst.taxRate,
     taxAmount: gst.taxAmount,
@@ -376,7 +401,7 @@ export async function createAddOnOrderService(
     taxLabel: gst.taxLabel,
     gstRegistered: gst.gstRegistered,
     prefill: {
-      name: tenant.businessName,
+      name: tenant.tenantName,
       email: tenant.email,
       contact: tenant.phone || "",
     },
@@ -464,18 +489,16 @@ export async function fulfillAddOnOrderByOrderId({
       throw new HttpError(404, "Tenant not found.", "TENANT_NOT_FOUND");
     }
 
-    const quantity = Math.max(1, Number(payment.metadata?.quantity || 1));
-    const entitlementKey =
-      addOn?.entitlementKey || payment.metadata?.entitlementKey;
-    const amountPerUnit = Number(
-      addOn?.amountPerUnit ?? payment.metadata?.amountPerUnit ?? 0,
-    );
-    const addOnName =
-      addOn?.name || payment.metadata?.addOnName || "Plan Add-On";
-    const addOnSlug = addOn?.slug || payment.metadata?.addOnSlug || "addon";
+    const parsedQty = payment.offlineReference?.startsWith("QTY:")
+      ? Number(payment.offlineReference.slice(4))
+      : Math.round(Number(payment.baseAmount || 0) / Number(addOn?.price || 1));
+    const quantity = Math.max(1, Number.isFinite(parsedQty) ? parsedQty : 1);
+    const entitlementKey = addOn?.entitlementKey;
+    const amountPerUnit = extractAddOnUnits(addOn);
+    const addOnName = addOn?.name || payment.planName || "Plan Add-On";
 
-    const invoiceNumber = await generateInvoiceNumber(tx);
-    const invoiceUrl = `/invoices/${invoiceNumber}.pdf`;
+    const invoiceNumber = generateInvoiceNumber();
+    const invoiceUrl = `/uploads/invoices/${invoiceNumber}.pdf`;
 
     const updatedPayment = await tx.payment.update({
       where: { id: payment.id },
@@ -484,7 +507,7 @@ export async function fulfillAddOnOrderByOrderId({
         razorpaySignature,
         status: "SUCCESS",
         paymentMethod: resolvedPaymentMethod,
-        invoiceNumber,
+        paidAt: now,
         invoiceUrl,
       },
     });
@@ -511,7 +534,7 @@ export async function fulfillAddOnOrderByOrderId({
         tx,
       );
     } else {
-      const cycle = addOn?.billingCycle || payment.billingCycle || "MONTHLY";
+      const cycle = addOn?.billingCycle || payment.billingType || "MONTHLY";
 
       const existingManualAddOn = await tx.tenantAddOn.findFirst({
         where: {
@@ -534,7 +557,6 @@ export async function fulfillAddOnOrderByOrderId({
           where: { id: existingManualAddOn.id },
           data: {
             status: "active",
-            cancelledAt: null,
             expiresAt: periodEnd,
           },
           include: { addOn: true },
@@ -561,22 +583,22 @@ export async function fulfillAddOnOrderByOrderId({
         tenantId,
         invoiceNumber,
         paymentId: updatedPayment.id,
-        planSlug: addOnSlug,
+        addOnId: addOn?.id || payment.addOnId,
         planName: addOnName,
         billingCycle: isTopUp
           ? "ONE_TIME"
-          : addOn?.billingCycle || payment.billingCycle || "MONTHLY",
+          : addOn?.billingCycle || payment.billingType || "MONTHLY",
         purchaseType: isTopUp ? "TOPUP" : "ADDON",
         baseAmount: updatedPayment.baseAmount,
-        taxRate: updatedPayment.taxRate,
-        taxAmount: updatedPayment.taxAmount,
-        amount: updatedPayment.amount,
+        gstEnabled: Number(updatedPayment.gstPercent || 0) > 0,
+        gstPercent: updatedPayment.gstPercent,
+        gstAmount: updatedPayment.gstAmount,
+        amount: updatedPayment.totalAmount,
         currency: updatedPayment.currency || "INR",
         status: "paid",
-        paidAt: now,
         billingPeriodStart: now,
-        billingPeriodEnd: periodEnd,
-        invoiceUrl,
+        billingPeriodEnd: periodEnd || now,
+        pdfUrl: invoiceUrl,
       },
     });
 
@@ -612,7 +634,7 @@ export async function fulfillAddOnOrderByOrderId({
   );
 
   const actorName =
-    meta.actorName || txResult.tenant.businessName || txResult.tenant.email;
+    meta.actorName || txResult.tenant.tenantName || txResult.tenant.email;
 
   await logTenantAudit({
     tenantId,
@@ -666,7 +688,7 @@ export async function fulfillAddOnOrderByOrderId({
     type: "payment_received",
     title: txResult.isTopUp ? "Credit Top-Up Purchased" : "Add-On Purchased",
     message: `${
-      txResult.tenant.businessName || txResult.tenant.email
+      txResult.tenant.tenantName || txResult.tenant.email
     } purchased ${txResult.addOnName} (x${txResult.quantity}) — ₹${
       txResult.invoice.amount
     }.`,
@@ -870,7 +892,7 @@ export async function createAddOnSubscriptionService(
     billingCycle: addOn.billingCycle,
     quantity,
     entitlementKey: addOn.entitlementKey,
-    totalUnitsGranted: Number(addOn.amountPerUnit || 0) * quantity,
+    totalUnitsGranted: extractAddOnUnits(addOn) * quantity,
     baseAmount: gst.baseAmount,
     taxRate: gst.taxRate,
     taxAmount: gst.taxAmount,
@@ -879,7 +901,7 @@ export async function createAddOnSubscriptionService(
     gstRegistered: gst.gstRegistered,
     currency: "INR",
     prefill: {
-      name: tenant.businessName,
+      name: tenant.tenantName,
       email: tenant.email,
       contact: tenant.phone || "",
     },
@@ -988,8 +1010,8 @@ export async function verifyAddOnSubscriptionService(
     const gst = await calculateGST(lineBaseAmount);
     const expiresAt = addCycleDuration(now, addOn.billingCycle);
 
-    const invoiceNumber = await generateInvoiceNumber(tx);
-    const invoiceUrl = `/invoices/${invoiceNumber}.pdf`;
+    const invoiceNumber = generateInvoiceNumber();
+    const invoiceUrl = `/uploads/invoices/${invoiceNumber}.pdf`;
 
     const paymentRecord = existingPayment
       ? await tx.payment.update({
@@ -998,7 +1020,7 @@ export async function verifyAddOnSubscriptionService(
             razorpaySignature: razorpay_signature,
             status: "SUCCESS",
             paymentMethod,
-            invoiceNumber,
+            paidAt: now,
             invoiceUrl,
           },
         })
@@ -1006,28 +1028,21 @@ export async function verifyAddOnSubscriptionService(
           data: {
             tenantId,
             addOnId: addOn.id,
+            planName: addOn.name,
+            billingType: addOn.billingCycle,
             purchaseType: "ADDON",
             razorpayPaymentId: razorpay_payment_id,
             razorpaySignature: razorpay_signature,
             baseAmount: gst.baseAmount,
-            taxRate: gst.taxRate,
-            taxAmount: gst.taxAmount,
-            amount: gst.totalAmount,
+            gstPercent: gst.taxRate,
+            gstAmount: gst.taxAmount,
+            totalAmount: gst.totalAmount,
             currency: "INR",
             status: "SUCCESS",
             paymentMethod,
-            billingCycle: addOn.billingCycle,
-            invoiceNumber,
+            paidAt: now,
             invoiceUrl,
-            notes: razorpay_subscription_id,
-            metadata: {
-              addOnName: addOn.name,
-              addOnSlug: addOn.slug,
-              entitlementKey: addOn.entitlementKey,
-              amountPerUnit: addOn.amountPerUnit,
-              quantity,
-              razorpaySubscriptionId: razorpay_subscription_id,
-            },
+            offlineReference: razorpay_subscription_id,
           },
         });
 
@@ -1036,20 +1051,20 @@ export async function verifyAddOnSubscriptionService(
         tenantId,
         invoiceNumber,
         paymentId: paymentRecord.id,
-        planSlug: addOn.slug,
+        addOnId: addOn.id,
         planName: addOn.name,
         billingCycle: addOn.billingCycle,
         purchaseType: "ADDON",
         baseAmount: gst.baseAmount,
-        taxRate: gst.taxRate,
-        taxAmount: gst.taxAmount,
+        gstEnabled: Number(gst.taxRate || 0) > 0,
+        gstPercent: gst.taxRate,
+        gstAmount: gst.taxAmount,
         amount: gst.totalAmount,
         currency: "INR",
         status: "paid",
-        paidAt: now,
         billingPeriodStart: now,
         billingPeriodEnd: expiresAt,
-        invoiceUrl,
+        pdfUrl: invoiceUrl,
       },
     });
 
@@ -1058,7 +1073,6 @@ export async function verifyAddOnSubscriptionService(
       update: {
         quantity,
         status: "active",
-        cancelledAt: null,
         expiresAt,
       },
       create: {
@@ -1103,7 +1117,7 @@ export async function verifyAddOnSubscriptionService(
   );
 
   const actorName =
-    meta.actorName || txResult.tenant.businessName || txResult.tenant.email;
+    meta.actorName || txResult.tenant.tenantName || txResult.tenant.email;
 
   await logTenantAudit({
     tenantId,
@@ -1146,8 +1160,7 @@ export async function verifyAddOnSubscriptionService(
       addOnName: txResult.addOn.name,
       entitlementKey: txResult.addOn.entitlementKey,
       quantity: txResult.quantity,
-      unitsGranted:
-        Number(txResult.addOn.amountPerUnit || 0) * txResult.quantity,
+      unitsGranted: extractAddOnUnits(txResult.addOn) * txResult.quantity,
       billingCycle: txResult.addOn.billingCycle,
       razorpaySubscriptionId: razorpay_subscription_id,
       expiresAt: txResult.tenantAddOnRecord.expiresAt,
@@ -1158,7 +1171,7 @@ export async function verifyAddOnSubscriptionService(
     type: "payment_received",
     title: "Recurring Add-On Activated",
     message: `${
-      txResult.tenant.businessName || txResult.tenant.email
+      txResult.tenant.tenantName || txResult.tenant.email
     } activated ${txResult.addOn.name} (x${txResult.quantity}, ${
       txResult.addOn.billingCycle
     } Autopay) — ₹${txResult.invoice.amount}.`,
@@ -1246,7 +1259,6 @@ export async function cancelTenantAddOnService(
     where: { id: tenantAddOn.id },
     data: {
       status: nextStatus,
-      cancelledAt: now,
     },
     include: { addOn: true },
   });
@@ -1255,7 +1267,7 @@ export async function cancelTenantAddOnService(
     tenantId,
     actorType: "TENANT",
     actorId: meta.actorId || tenantId,
-    actorName: meta.actorName || tenant.businessName || tenant.email,
+    actorName: meta.actorName || tenant.tenantName || tenant.email,
     action: AuditAction.ADDON_CANCELLED,
     module: AuditModule.BILLING,
     targetId: updated.id,
@@ -1276,7 +1288,7 @@ export async function cancelTenantAddOnService(
   await createSuperAdminNotification({
     type: "subscription_cancelled",
     title: "Add-On Cancelled",
-    message: `${tenant.businessName || tenant.email} cancelled add-on "${
+    message: `${tenant.tenantName || tenant.email} cancelled add-on "${
       updated.addOn?.name || updated.addOnId
     }" (active until ${
       updated.expiresAt

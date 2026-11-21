@@ -10,7 +10,10 @@ import {
   getInvoiceSettings,
 } from "../../../lib/invoice.js";
 import { resolveAllEntitlements } from "../../../lib/entitlements/entitlement.service.js";
-import { getUsageSummary, grantCredits } from "../../../lib/entitlements/usage.service.js";
+import {
+  getUsageSummary,
+  grantCredits,
+} from "../../../lib/entitlements/usage.service.js";
 import {
   sendStatusUpdateEmail,
   sendInvoiceEmail,
@@ -26,12 +29,30 @@ import {
 const DAY_MS = 86_400_000;
 const CYCLE_MONTHS = { MONTHLY: 1, QUARTERLY: 3, ANNUAL: 12 };
 
-const EXTENDABLE = ["trialing", "active", "cancel_at_period_end", "payment_failed", "paused"];
+const EXTENDABLE = [
+  "trialing",
+  "active",
+  "cancel_at_period_end",
+  "payment_failed",
+  "paused",
+];
 const PAUSABLE = ["active", "trialing", "cancel_at_period_end"];
-const CHANGEABLE = ["trialing", "active", "cancel_at_period_end", "payment_failed", "paused"];
+const CHANGEABLE = [
+  "trialing",
+  "active",
+  "cancel_at_period_end",
+  "payment_failed",
+  "paused",
+];
 const RZP_TERMINAL = ["cancelled", "completed", "expired"];
 
-const TENANT_FIELDS = { id: true, tenantName: true, email: true, status: true, isActive: true };
+const TENANT_FIELDS = {
+  id: true,
+  tenantName: true,
+  email: true,
+  status: true,
+  isActive: true,
+};
 
 const PLAN_FIELDS = {
   id: true,
@@ -85,22 +106,33 @@ const addMonths = (date, months) => {
   const day = d.getUTCDate();
   d.setUTCDate(1);
   d.setUTCMonth(d.getUTCMonth() + months);
-  const lastDay = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+  const lastDay = new Date(
+    Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0),
+  ).getUTCDate();
   d.setUTCDate(Math.min(day, lastDay));
   return d;
 };
 
 const fmtDate = (d) =>
-  new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+  new Date(d).toLocaleDateString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
 
-const emailStatus = (s) => (s === "paused" ? "PAUSED" : s === "expired" ? "EXPIRED" : "ACTIVE");
+const emailStatus = (s) =>
+  s === "paused" ? "PAUSED" : s === "expired" ? "EXPIRED" : "ACTIVE";
 
 /** Monthly-equivalent price of a plan under a billing cycle (falls back to monthlyPrice). */
 const monthlyEquivalent = (plan, cycle) => {
   if (!plan) return null;
   const months = CYCLE_MONTHS[cycle] ?? 1;
   const cyclePrice =
-    cycle === "QUARTERLY" ? plan.quarterlyPrice : cycle === "ANNUAL" ? plan.annualPrice : plan.monthlyPrice;
+    cycle === "QUARTERLY"
+      ? plan.quarterlyPrice
+      : cycle === "ANNUAL"
+        ? plan.annualPrice
+        : plan.monthlyPrice;
   if (cyclePrice == null || cyclePrice <= 0) return plan.monthlyPrice;
   return cyclePrice / months;
 };
@@ -145,7 +177,7 @@ const assertStatus = (sub, allowed, action) => {
   if (!allowed.includes(sub.subscriptionStatus)) {
     throw new HttpError(
       409,
-      `Cannot ${action} a subscription that is "${sub.subscriptionStatus}". Allowed: ${allowed.join(", ")}.`
+      `Cannot ${action} a subscription that is "${sub.subscriptionStatus}". Allowed: ${allowed.join(", ")}.`,
     );
   }
 };
@@ -161,7 +193,11 @@ const loadLocked = async (tx, tenantId, { ensure = false } = {}) => {
   });
   if (!tenant) throw new HttpError(404, "Tenant not found");
   if (ensure) {
-    await tx.tenantSubscription.upsert({ where: { tenantId }, update: {}, create: { tenantId } });
+    await tx.tenantSubscription.upsert({
+      where: { tenantId },
+      update: {},
+      create: { tenantId },
+    });
   }
   await tx.$queryRaw`SELECT 1 FROM "tenant_subscription" WHERE "tenantId" = ${tenantId} FOR UPDATE`;
   const sub = await tx.tenantSubscription.findUnique({
@@ -190,24 +226,41 @@ const hasEverPaid = async (db, tenantId) => {
     select: { id: true },
   });
   if (payment) return true;
-  const invoice = await db.invoice.findFirst({ where: { tenantId }, select: { id: true } });
+  const invoice = await db.invoice.findFirst({
+    where: { tenantId },
+    select: { id: true },
+  });
   return Boolean(invoice);
 };
 
 const loadAssignablePlan = async (tx, planId, tenantId) => {
-  const plan = await tx.subscriptionPlan.findUnique({ where: { id: planId }, select: PLAN_FIELDS });
+  const plan = await tx.subscriptionPlan.findUnique({
+    where: { id: planId },
+    select: PLAN_FIELDS,
+  });
   if (!plan) throw new HttpError(404, "Plan not found");
   if (plan.status !== "ACTIVE") {
-    throw new HttpError(409, `Plan "${plan.name}" is inactive. Activate it first or choose another plan.`);
+    throw new HttpError(
+      409,
+      `Plan "${plan.name}" is inactive. Activate it first or choose another plan.`,
+    );
   }
   if (plan.planType === "CUSTOM" && plan.customTenantId !== tenantId) {
-    throw new HttpError(409, `Plan "${plan.name}" is a custom plan that belongs to a different tenant.`);
+    throw new HttpError(
+      409,
+      `Plan "${plan.name}" is a custom plan that belongs to a different tenant.`,
+    );
   }
   return plan;
 };
 
 /** Best-effort Razorpay call. Never throws; failures are surfaced as warnings. */
-const rzpCall = async (op, subscriptionId, warnings, { atCycleEnd = false } = {}) => {
+const rzpCall = async (
+  op,
+  subscriptionId,
+  warnings,
+  { atCycleEnd = false } = {},
+) => {
   try {
     const rzp = getRazorpay();
     if (op === "cancel") {
@@ -222,8 +275,12 @@ const rzpCall = async (op, subscriptionId, warnings, { atCycleEnd = false } = {}
     return true;
   } catch (err) {
     const msg = err?.error?.description || err?.message || String(err);
-    console.warn(`[sradmin.subscriptions] Razorpay ${op} failed for ${subscriptionId}: ${msg}`);
-    warnings.push(`RAZORPAY_${op.toUpperCase()}_FAILED (${subscriptionId}): ${msg}`);
+    console.warn(
+      `[sradmin.subscriptions] Razorpay ${op} failed for ${subscriptionId}: ${msg}`,
+    );
+    warnings.push(
+      `RAZORPAY_${op.toUpperCase()}_FAILED (${subscriptionId}): ${msg}`,
+    );
     return false;
   }
 };
@@ -289,7 +346,12 @@ export const listSubscriptionsService = async (q) => {
 
   return {
     items,
-    pagination: { page: q.page, limit: q.limit, total, totalPages: Math.ceil(total / q.limit) },
+    pagination: {
+      page: q.page,
+      limit: q.limit,
+      total,
+      totalPages: Math.ceil(total / q.limit),
+    },
   };
 };
 
@@ -300,80 +362,87 @@ export const getSubscriptionDetailService = async (tenantId) => {
   });
   if (!tenant) throw new HttpError(404, "Tenant not found");
 
-  const [subscription, addOns, payments, invoices, settings, everPaid] = await Promise.all([
-    prisma.tenantSubscription.findUnique({
-      where: { tenantId },
-      select: {
-        ...SUB_FIELDS,
-        plan: { select: PLAN_FIELDS },
-        pendingPlan: { select: { id: true, name: true, status: true } },
-      },
-    }),
-    prisma.tenantAddOn.findMany({
-      where: { tenantId },
-      orderBy: { createdAt: "desc" },
-      include: {
-        addOn: {
-          select: {
-            id: true,
-            name: true,
-            key: true,
-            type: true,
-            billingCycle: true,
-            price: true,
-            entitlementKey: true,
-            entitlementValue: true,
+  const [subscription, addOns, payments, invoices, settings, everPaid] =
+    await Promise.all([
+      prisma.tenantSubscription.findUnique({
+        where: { tenantId },
+        select: {
+          ...SUB_FIELDS,
+          plan: { select: PLAN_FIELDS },
+          pendingPlan: { select: { id: true, name: true, status: true } },
+        },
+      }),
+      prisma.tenantAddOn.findMany({
+        where: { tenantId },
+        orderBy: { createdAt: "desc" },
+        include: {
+          addOn: {
+            select: {
+              id: true,
+              name: true,
+              key: true,
+              type: true,
+              billingCycle: true,
+              price: true,
+              entitlementKey: true,
+              entitlementValue: true,
+            },
           },
         },
-      },
-    }),
-    prisma.payment.findMany({
-      where: { tenantId },
-      orderBy: { createdAt: "desc" },
-      take: 10,
-      select: {
-        id: true,
-        purchaseType: true,
-        planName: true,
-        billingType: true,
-        totalAmount: true,
-        status: true,
-        paymentType: true,
-        paymentMethod: true,
-        offlineReference: true,
-        paidAt: true,
-        createdAt: true,
-      },
-    }),
-    prisma.invoice.findMany({
-      where: { tenantId },
-      orderBy: { createdAt: "desc" },
-      take: 10,
-      select: {
-        id: true,
-        invoiceNumber: true,
-        purchaseType: true,
-        planName: true,
-        amount: true,
-        billingCycle: true,
-        status: true,
-        billingPeriodStart: true,
-        billingPeriodEnd: true,
-        createdAt: true,
-      },
-    }),
-    getInvoiceSettings(),
-    hasEverPaid(prisma, tenantId),
-  ]);
+      }),
+      prisma.payment.findMany({
+        where: { tenantId },
+        orderBy: { createdAt: "desc" },
+        take: 10,
+        select: {
+          id: true,
+          purchaseType: true,
+          planName: true,
+          billingType: true,
+          totalAmount: true,
+          status: true,
+          paymentType: true,
+          paymentMethod: true,
+          offlineReference: true,
+          paidAt: true,
+          createdAt: true,
+        },
+      }),
+      prisma.invoice.findMany({
+        where: { tenantId },
+        orderBy: { createdAt: "desc" },
+        take: 10,
+        select: {
+          id: true,
+          invoiceNumber: true,
+          purchaseType: true,
+          planName: true,
+          amount: true,
+          billingCycle: true,
+          status: true,
+          billingPeriodStart: true,
+          billingPeriodEnd: true,
+          createdAt: true,
+        },
+      }),
+      getInvoiceSettings(),
+      hasEverPaid(prisma, tenantId),
+    ]);
 
   // The detail view must survive an engine hiccup.
   const [entitlements, usage] = await Promise.all([
     resolveAllEntitlements(tenantId).catch((e) => {
-      console.warn("[sradmin.subscriptions] resolveAllEntitlements failed:", e?.message);
+      console.warn(
+        "[sradmin.subscriptions] resolveAllEntitlements failed:",
+        e?.message,
+      );
       return null;
     }),
     getUsageSummary(tenantId).catch((e) => {
-      console.warn("[sradmin.subscriptions] getUsageSummary failed:", e?.message);
+      console.warn(
+        "[sradmin.subscriptions] getUsageSummary failed:",
+        e?.message,
+      );
       return null;
     }),
   ]);
@@ -381,7 +450,8 @@ export const getSubscriptionDetailService = async (tenantId) => {
   return {
     tenant,
     subscription,
-    effectiveGraceDays: subscription?.gracePeriodDays ?? settings.defaultGraceDays,
+    effectiveGraceDays:
+      subscription?.gracePeriodDays ?? settings.defaultGraceDays,
     hasEverPaid: everPaid,
     addOns,
     entitlements,
@@ -394,35 +464,48 @@ export const getSubscriptionDetailService = async (tenantId) => {
 // ─────────────────────────────────────────────────────────────────────────────
 // Extend / extend-trial
 // ─────────────────────────────────────────────────────────────────────────────
-export const extendSubscriptionService = async (tenantId, { days, reason }, actor, meta) => {
+export const extendSubscriptionService = async (
+  tenantId,
+  { days, reason },
+  actor,
+  meta,
+) => {
   const now = new Date();
-  const { tenant, before, after, statusRestored } = await prisma.$transaction(async (tx) => {
-    const { tenant, sub } = await loadLocked(tx, tenantId);
-    requireSub(sub);
-    assertStatus(sub, EXTENDABLE, "extend");
+  const { tenant, before, after, statusRestored } = await prisma.$transaction(
+    async (tx) => {
+      const { tenant, sub } = await loadLocked(tx, tenantId);
+      requireSub(sub);
+      assertStatus(sub, EXTENDABLE, "extend");
 
-    // Extend from whichever is later: current end or now, so the tenant always gets N full days.
-    const base = sub.planPeriodEnd && sub.planPeriodEnd > now ? sub.planPeriodEnd : now;
-    const data = { planPeriodEnd: addDays(base, days) };
-    if (!sub.planPeriodStart) data.planPeriodStart = now;
+      // Extend from whichever is later: current end or now, so the tenant always gets N full days.
+      const base =
+        sub.planPeriodEnd && sub.planPeriodEnd > now ? sub.planPeriodEnd : now;
+      const data = { planPeriodEnd: addDays(base, days) };
+      if (!sub.planPeriodStart) data.planPeriodStart = now;
 
-    // Extension resolves a lapse: leave grace and go back to active.
-    const restore = sub.subscriptionStatus === "payment_failed";
-    if (restore) {
-      data.subscriptionStatus = "active";
-      data.gracePeriodEnd = null;
-    }
+      // Extension resolves a lapse: leave grace and go back to active.
+      const restore = sub.subscriptionStatus === "payment_failed";
+      if (restore) {
+        data.subscriptionStatus = "active";
+        data.gracePeriodEnd = null;
+      }
 
-    const after = await tx.tenantSubscription.update({
-      where: { tenantId },
-      data,
-      select: SUB_FIELDS,
-    });
-    return { tenant, before: sub, after, statusRestored: restore };
-  });
+      const after = await tx.tenantSubscription.update({
+        where: { tenantId },
+        data,
+        select: SUB_FIELDS,
+      });
+      return { tenant, before: sub, after, statusRestored: restore };
+    },
+  );
 
-  await audit(actor, meta, tenant, "SUBSCRIPTION_EXTENDED",
-    `Extended "${tenant.tenantName}" subscription by ${days} day(s)`, {
+  await audit(
+    actor,
+    meta,
+    tenant,
+    "SUBSCRIPTION_EXTENDED",
+    `Extended "${tenant.tenantName}" subscription by ${days} day(s)`,
+    {
       days,
       reason: reason ?? null,
       previousPeriodEnd: before.planPeriodEnd,
@@ -430,7 +513,8 @@ export const extendSubscriptionService = async (tenantId, { days, reason }, acto
       previousStatus: before.subscriptionStatus,
       newStatus: after.subscriptionStatus,
       statusRestored,
-    });
+    },
+  );
 
   return {
     subscription: after,
@@ -441,7 +525,12 @@ export const extendSubscriptionService = async (tenantId, { days, reason }, acto
   };
 };
 
-export const extendTrialService = async (tenantId, { days, reason }, actor, meta) => {
+export const extendTrialService = async (
+  tenantId,
+  { days, reason },
+  actor,
+  meta,
+) => {
   const now = new Date();
   const { tenant, before, after } = await prisma.$transaction(async (tx) => {
     const { tenant, sub } = await loadLocked(tx, tenantId);
@@ -449,25 +538,35 @@ export const extendTrialService = async (tenantId, { days, reason }, actor, meta
     if (sub.subscriptionStatus !== "trialing") {
       throw new HttpError(
         409,
-        `Only trialing subscriptions can be trial-extended (current: "${sub.subscriptionStatus}"). For a lapsed trial use reactivate.`
+        `Only trialing subscriptions can be trial-extended (current: "${sub.subscriptionStatus}"). For a lapsed trial use reactivate.`,
       );
     }
-    const base = sub.planPeriodEnd && sub.planPeriodEnd > now ? sub.planPeriodEnd : now;
+    const base =
+      sub.planPeriodEnd && sub.planPeriodEnd > now ? sub.planPeriodEnd : now;
     const after = await tx.tenantSubscription.update({
       where: { tenantId },
-      data: { planPeriodEnd: addDays(base, days), ...(sub.planPeriodStart ? {} : { planPeriodStart: now }) },
+      data: {
+        planPeriodEnd: addDays(base, days),
+        ...(sub.planPeriodStart ? {} : { planPeriodStart: now }),
+      },
       select: SUB_FIELDS,
     });
     return { tenant, before: sub, after };
   });
 
-  await audit(actor, meta, tenant, "SUBSCRIPTION_TRIAL_EXTENDED",
-    `Extended "${tenant.tenantName}" trial by ${days} day(s)`, {
+  await audit(
+    actor,
+    meta,
+    tenant,
+    "SUBSCRIPTION_TRIAL_EXTENDED",
+    `Extended "${tenant.tenantName}" trial by ${days} day(s)`,
+    {
       days,
       reason: reason ?? null,
       previousPeriodEnd: before.planPeriodEnd,
       newPeriodEnd: after.planPeriodEnd,
-    });
+    },
+  );
 
   return {
     subscription: after,
@@ -490,7 +589,8 @@ export const changePlanService = async (tenantId, input, actor, meta) => {
     assertStatus(sub, CHANGEABLE, "change the plan of");
 
     if (input.mode === "CLEAR_PENDING") {
-      if (!sub.pendingPlanId) throw new HttpError(409, "There is no scheduled plan change to clear");
+      if (!sub.pendingPlanId)
+        throw new HttpError(409, "There is no scheduled plan change to clear");
       const after = await tx.tenantSubscription.update({
         where: { tenantId },
         data: { pendingPlanId: null, pendingBillingCycle: null },
@@ -503,14 +603,17 @@ export const changePlanService = async (tenantId, input, actor, meta) => {
     const cycle = input.billingCycle ?? sub.billingCycle;
 
     if (plan.id === sub.planId && cycle === sub.billingCycle) {
-      throw new HttpError(409, "Tenant is already on this plan and billing cycle");
+      throw new HttpError(
+        409,
+        "Tenant is already on this plan and billing cycle",
+      );
     }
 
     if (input.mode === "AT_PERIOD_END") {
       if (sub.subscriptionStatus !== "active") {
         throw new HttpError(
           409,
-          `Scheduled changes need an "active" subscription (current: "${sub.subscriptionStatus}"). Use mode IMMEDIATE.`
+          `Scheduled changes need an "active" subscription (current: "${sub.subscriptionStatus}"). Use mode IMMEDIATE.`,
         );
       }
       const after = await tx.tenantSubscription.update({
@@ -522,11 +625,12 @@ export const changePlanService = async (tenantId, input, actor, meta) => {
     }
 
     // IMMEDIATE: swap plan, keep paid period dates (no proration, no payment).
-    const liveAutopay = Boolean(sub.razorpaySubscriptionId) && sub.autopayEnabled;
+    const liveAutopay =
+      Boolean(sub.razorpaySubscriptionId) && sub.autopayEnabled;
     if (liveAutopay && !input.detachAutopay) {
       throw new HttpError(
         409,
-        "Tenant has live Razorpay autopay tied to the current plan. Retry with detachAutopay=true (cancels the mandate; tenant must re-subscribe before period end) or use mode AT_PERIOD_END."
+        "Tenant has live Razorpay autopay tied to the current plan. Retry with detachAutopay=true (cancels the mandate; tenant must re-subscribe before period end) or use mode AT_PERIOD_END.",
       );
     }
     const after = await tx.tenantSubscription.update({
@@ -541,15 +645,29 @@ export const changePlanService = async (tenantId, input, actor, meta) => {
       },
       select: SUB_FIELDS,
     });
-    return { kind: "APPLIED", tenant, sub, after, plan, cycle, detach: liveAutopay };
+    return {
+      kind: "APPLIED",
+      tenant,
+      sub,
+      after,
+      plan,
+      cycle,
+      detach: liveAutopay,
+    };
   });
 
   const { kind, tenant, sub, after } = out;
 
   if (kind === "APPLIED") {
-    if (out.detach) await rzpCall("cancel", sub.razorpaySubscriptionId, warnings);
-    await audit(actor, meta, tenant, "PLAN_CHANGED",
-      `Admin changed "${tenant.tenantName}" plan: ${sub.currentPlan ?? "none"} -> ${out.plan.name}`, {
+    if (out.detach)
+      await rzpCall("cancel", sub.razorpaySubscriptionId, warnings);
+    await audit(
+      actor,
+      meta,
+      tenant,
+      "PLAN_CHANGED",
+      `Admin changed "${tenant.tenantName}" plan: ${sub.currentPlan ?? "none"} -> ${out.plan.name}`,
+      {
         reason: input.reason ?? null,
         fromPlanId: sub.planId,
         toPlanId: out.plan.id,
@@ -558,7 +676,8 @@ export const changePlanService = async (tenantId, input, actor, meta) => {
         fromCycle: sub.billingCycle,
         toCycle: out.cycle,
         autopayDetached: out.detach,
-      });
+      },
+    );
     if (sub.currentPlan !== out.plan.name) {
       notify(sendStatusUpdateEmail, tenant.email, {
         tenantName: tenant.tenantName,
@@ -569,22 +688,34 @@ export const changePlanService = async (tenantId, input, actor, meta) => {
       });
     }
   } else if (kind === "SCHEDULED") {
-    await audit(actor, meta, tenant, "PLAN_CHANGE_SCHEDULED",
-      `Admin scheduled "${tenant.tenantName}" plan change to ${out.plan.name} at period end`, {
+    await audit(
+      actor,
+      meta,
+      tenant,
+      "PLAN_CHANGE_SCHEDULED",
+      `Admin scheduled "${tenant.tenantName}" plan change to ${out.plan.name} at period end`,
+      {
         reason: input.reason ?? null,
         toPlanId: out.plan.id,
         toPlan: out.plan.name,
         toCycle: out.cycle,
         previousPendingPlanId: sub.pendingPlanId,
         effectiveAt: sub.planPeriodEnd,
-      });
+      },
+    );
   } else {
-    await audit(actor, meta, tenant, "PLAN_CHANGE_CANCELLED",
-      `Admin cleared scheduled plan change for "${tenant.tenantName}"`, {
+    await audit(
+      actor,
+      meta,
+      tenant,
+      "PLAN_CHANGE_CANCELLED",
+      `Admin cleared scheduled plan change for "${tenant.tenantName}"`,
+      {
         reason: input.reason ?? null,
         clearedPendingPlanId: sub.pendingPlanId,
         clearedPendingCycle: sub.pendingBillingCycle,
-      });
+      },
+    );
   }
 
   return { mode: input.mode, subscription: after, warnings };
@@ -609,9 +740,14 @@ export const manualActivateService = async (tenantId, input, actor, meta) => {
   try {
     out = await prisma.$transaction(
       async (tx) => {
-        const { tenant, sub } = await loadLocked(tx, tenantId, { ensure: true });
+        const { tenant, sub } = await loadLocked(tx, tenantId, {
+          ensure: true,
+        });
         if (tenant.status === "BLOCKED") {
-          throw new HttpError(409, "Tenant is blocked. Unblock the tenant before activating a plan.");
+          throw new HttpError(
+            409,
+            "Tenant is blocked. Unblock the tenant before activating a plan.",
+          );
         }
         const plan = await loadAssignablePlan(tx, input.planId, tenantId);
 
@@ -620,7 +756,10 @@ export const manualActivateService = async (tenantId, input, actor, meta) => {
           select: { id: true },
         });
         if (duplicate) {
-          throw new HttpError(409, `paymentRef "${ref}" was already recorded for this tenant`);
+          throw new HttpError(
+            409,
+            `paymentRef "${ref}" was already recorded for this tenant`,
+          );
         }
 
         const previousStatus = sub.subscriptionStatus;
@@ -631,20 +770,29 @@ export const manualActivateService = async (tenantId, input, actor, meta) => {
         let end = originalEnd;
 
         // Grace-debt settlement (context doc 4.3)
-        const debt = { outcome: "NONE", recordedDays: sub.graceDebtDays, deductedDays: 0 };
+        const debt = {
+          outcome: "NONE",
+          recordedDays: sub.graceDebtDays,
+          deductedDays: 0,
+        };
         if (sub.graceDebtDays > 0) {
           if (input.durationDays) {
             debt.outcome = "FORGIVEN_ADMIN_OVERRIDE"; // explicit duration = admin decides
           } else {
             const referencePrice =
-              sub.graceDebtPlanPrice ?? monthlyEquivalent(sub.plan, sub.billingCycle);
+              sub.graceDebtPlanPrice ??
+              monthlyEquivalent(sub.plan, sub.billingCycle);
             const newPrice = monthlyEquivalent(plan, input.billingCycle);
-            const isUpgrade = referencePrice == null || newPrice > referencePrice;
+            const isUpgrade =
+              referencePrice == null || newPrice > referencePrice;
             if (isUpgrade) {
               debt.outcome = "FORGIVEN_UPGRADE";
             } else {
               end = new Date(
-                Math.max(originalEnd.getTime() - sub.graceDebtDays * DAY_MS, start.getTime() + DAY_MS)
+                Math.max(
+                  originalEnd.getTime() - sub.graceDebtDays * DAY_MS,
+                  start.getTime() + DAY_MS,
+                ),
               );
               debt.outcome = "DEDUCTED";
               debt.deductedDays = Math.round((originalEnd - end) / DAY_MS);
@@ -738,16 +886,35 @@ export const manualActivateService = async (tenantId, input, actor, meta) => {
         // Inherited V1 behaviour: offline activation approves tenants still awaiting approval.
         // Never touches ACTIVE/APPROVED, and BLOCKED is rejected above.
         if (["PENDING", "ONBOARDING"].includes(tenant.status)) {
-          await tx.tenant.update({ where: { id: tenantId }, data: { status: "APPROVED" } });
+          await tx.tenant.update({
+            where: { id: tenantId },
+            data: { status: "APPROVED" },
+          });
         }
 
-        return { tenant, sub, plan, payment, invoice, after, debt, carriedDays, previousStatus };
+        return {
+          tenant,
+          sub,
+          plan,
+          payment,
+          invoice,
+          after,
+          debt,
+          carriedDays,
+          previousStatus,
+        };
       },
-      { timeout: 20_000, maxWait: 5_000 }
+      { timeout: 20_000, maxWait: 5_000 },
     );
   } catch (err) {
-    if (err?.code === "P2002" && String(err.meta?.target ?? "").includes("razorpayPaymentId")) {
-      throw new HttpError(409, `paymentRef "${ref}" was already recorded for this tenant`);
+    if (
+      err?.code === "P2002" &&
+      String(err.meta?.target ?? "").includes("razorpayPaymentId")
+    ) {
+      throw new HttpError(
+        409,
+        `paymentRef "${ref}" was already recorded for this tenant`,
+      );
     }
     throw err;
   }
@@ -762,9 +929,19 @@ export const manualActivateService = async (tenantId, input, actor, meta) => {
   // Invoice PDF + email (failures never undo the activation)
   let pdf = null;
   try {
-    pdf = await generateInvoicePDF(invoice, tenant, settings);
-    await prisma.invoice.update({ where: { id: invoice.id }, data: { pdfUrl: pdf.fileUrl } });
-    await prisma.payment.update({ where: { id: payment.id }, data: { invoiceUrl: pdf.fileUrl } });
+    pdf = await generateInvoicePDF(
+      invoice,
+      { ...tenant, businessName: tenant.tenantName || tenant.email },
+      settings,
+    );
+    await prisma.invoice.update({
+      where: { id: invoice.id },
+      data: { pdfUrl: pdf.fileUrl },
+    });
+    await prisma.payment.update({
+      where: { id: payment.id },
+      data: { invoiceUrl: pdf.fileUrl },
+    });
   } catch (err) {
     console.warn("[sradmin.subscriptions] invoice PDF failed:", err?.message);
     warnings.push(`INVOICE_PDF_FAILED: ${err?.message}`);
@@ -779,8 +956,13 @@ export const manualActivateService = async (tenantId, input, actor, meta) => {
     pdfPath: pdf?.filePath,
   });
 
-  await audit(actor, meta, tenant, "PLAN_ACTIVATED",
-    `Manually activated "${tenant.tenantName}" on ${plan.name} (${input.billingCycle}) via ${input.paymentMethod}`, {
+  await audit(
+    actor,
+    meta,
+    tenant,
+    "PLAN_ACTIVATED",
+    `Manually activated "${tenant.tenantName}" on ${plan.name} (${input.billingCycle}) via ${input.paymentMethod}`,
+    {
       reason: input.notes ?? null,
       planId: plan.id,
       planName: plan.name,
@@ -795,12 +977,21 @@ export const manualActivateService = async (tenantId, input, actor, meta) => {
       periodEnd: after.planPeriodEnd,
       carriedDays,
       debt,
-    });
+    },
+  );
 
   return {
     subscription: after,
-    payment: { id: payment.id, totalAmount: payment.totalAmount, status: payment.status },
-    invoice: { id: invoice.id, invoiceNumber: invoice.invoiceNumber, pdfUrl: pdf?.fileUrl ?? null },
+    payment: {
+      id: payment.id,
+      totalAmount: payment.totalAmount,
+      status: payment.status,
+    },
+    invoice: {
+      id: invoice.id,
+      invoiceNumber: invoice.invoiceNumber,
+      pdfUrl: pdf?.fileUrl ?? null,
+    },
     debt,
     carriedDays,
     warnings,
@@ -810,13 +1001,19 @@ export const manualActivateService = async (tenantId, input, actor, meta) => {
 // ─────────────────────────────────────────────────────────────────────────────
 // Pause
 // ─────────────────────────────────────────────────────────────────────────────
-export const pauseSubscriptionService = async (tenantId, { reason }, actor, meta) => {
+export const pauseSubscriptionService = async (
+  tenantId,
+  { reason },
+  actor,
+  meta,
+) => {
   const warnings = [];
 
   const { tenant, before, after } = await prisma.$transaction(async (tx) => {
     const { tenant, sub } = await loadLocked(tx, tenantId);
     requireSub(sub);
-    if (sub.subscriptionStatus === "paused") throw new HttpError(409, "Subscription is already paused");
+    if (sub.subscriptionStatus === "paused")
+      throw new HttpError(409, "Subscription is already paused");
     assertStatus(sub, PAUSABLE, "pause");
     const after = await tx.tenantSubscription.update({
       where: { tenantId },
@@ -830,12 +1027,18 @@ export const pauseSubscriptionService = async (tenantId, { reason }, actor, meta
     await rzpCall("pause", before.razorpaySubscriptionId, warnings);
   }
 
-  await audit(actor, meta, tenant, "SUBSCRIPTION_PAUSED",
-    `Admin paused "${tenant.tenantName}" subscription`, {
+  await audit(
+    actor,
+    meta,
+    tenant,
+    "SUBSCRIPTION_PAUSED",
+    `Admin paused "${tenant.tenantName}" subscription`,
+    {
       reason: reason ?? null,
       previousStatus: before.subscriptionStatus,
       planName: before.currentPlan,
-    });
+    },
+  );
 
   notify(sendSubscriptionPausedEmail, tenant.email, {
     tenantName: tenant.tenantName,
@@ -849,7 +1052,12 @@ export const pauseSubscriptionService = async (tenantId, { reason }, actor, meta
 // ─────────────────────────────────────────────────────────────────────────────
 // Reactivate (paused → resume | cancel_at_period_end → undo | expired → fresh period)
 // ─────────────────────────────────────────────────────────────────────────────
-export const reactivateSubscriptionService = async (tenantId, input, actor, meta) => {
+export const reactivateSubscriptionService = async (
+  tenantId,
+  input,
+  actor,
+  meta,
+) => {
   const warnings = [];
   const now = new Date();
 
@@ -857,7 +1065,11 @@ export const reactivateSubscriptionService = async (tenantId, input, actor, meta
   const pre = await peekSubscription(tenantId);
   let razorpayResumed = false;
   if (pre.subscriptionStatus === "paused" && pre.razorpaySubscriptionId) {
-    razorpayResumed = await rzpCall("resume", pre.razorpaySubscriptionId, warnings);
+    razorpayResumed = await rzpCall(
+      "resume",
+      pre.razorpaySubscriptionId,
+      warnings,
+    );
   }
 
   const out = await prisma.$transaction(async (tx) => {
@@ -868,16 +1080,26 @@ export const reactivateSubscriptionService = async (tenantId, input, actor, meta
     if (!["paused", "cancel_at_period_end", "expired"].includes(status)) {
       throw new HttpError(
         409,
-        `Subscription is "${status}" and already has access. Use extend to add time.`
+        `Subscription is "${status}" and already has access. Use extend to add time.`,
       );
     }
-    if (status !== "expired" && (input.days || input.planId || input.billingCycle || input.activateAs)) {
-      throw new HttpError(400, "days / planId / billingCycle / activateAs only apply to expired subscriptions");
+    if (
+      status !== "expired" &&
+      (input.days || input.planId || input.billingCycle || input.activateAs)
+    ) {
+      throw new HttpError(
+        400,
+        "days / planId / billingCycle / activateAs only apply to expired subscriptions",
+      );
     }
 
     if (status === "paused") {
       const everPaid = await hasEverPaid(tx, tenantId);
-      const newStatus = sub.cancelRequestedAt ? "cancel_at_period_end" : everPaid ? "active" : "trialing";
+      const newStatus = sub.cancelRequestedAt
+        ? "cancel_at_period_end"
+        : everPaid
+          ? "active"
+          : "trialing";
       const after = await tx.tenantSubscription.update({
         where: { tenantId },
         data: {
@@ -913,13 +1135,15 @@ export const reactivateSubscriptionService = async (tenantId, input, actor, meta
       if (!sub.plan) {
         throw new HttpError(
           409,
-          "The tenant's previous plan no longer exists. Pass planId to choose one, or use manual-activate."
+          "The tenant's previous plan no longer exists. Pass planId to choose one, or use manual-activate.",
         );
       }
       plan = sub.plan; // existing plan may be INACTIVE (discontinued); keeping the customer on it is allowed
     }
     const cycle = input.billingCycle ?? sub.billingCycle;
-    const end = input.days ? addDays(now, input.days) : addMonths(now, CYCLE_MONTHS[cycle]);
+    const end = input.days
+      ? addDays(now, input.days)
+      : addMonths(now, CYCLE_MONTHS[cycle]);
     const everPaid = await hasEverPaid(tx, tenantId);
     const mode = input.activateAs ?? (everPaid ? "ACTIVE" : "TRIAL");
     const newStatus = mode === "TRIAL" ? "trialing" : "active";
@@ -947,13 +1171,26 @@ export const reactivateSubscriptionService = async (tenantId, input, actor, meta
       },
       select: SUB_FIELDS,
     });
-    return { kind: "REACTIVATED", tenant, sub, after, newStatus, plan, forgivenDebtDays: sub.graceDebtDays };
+    return {
+      kind: "REACTIVATED",
+      tenant,
+      sub,
+      after,
+      newStatus,
+      plan,
+      forgivenDebtDays: sub.graceDebtDays,
+    };
   });
 
   const { kind, tenant, sub, after, newStatus } = out;
 
-  await audit(actor, meta, tenant, "SUBSCRIPTION_REACTIVATED",
-    `Admin reactivated "${tenant.tenantName}" subscription (${kind})`, {
+  await audit(
+    actor,
+    meta,
+    tenant,
+    "SUBSCRIPTION_REACTIVATED",
+    `Admin reactivated "${tenant.tenantName}" subscription (${kind})`,
+    {
       kind,
       reason: input.reason ?? null,
       previousStatus: sub.subscriptionStatus,
@@ -961,7 +1198,8 @@ export const reactivateSubscriptionService = async (tenantId, input, actor, meta
       planName: after.currentPlan,
       periodEnd: after.planPeriodEnd,
       forgivenDebtDays: out.forgivenDebtDays ?? 0,
-    });
+    },
+  );
 
   if (kind === "RESUMED") {
     notify(sendSubscriptionResumedEmail, tenant.email, {
@@ -982,7 +1220,12 @@ export const reactivateSubscriptionService = async (tenantId, input, actor, meta
 // ─────────────────────────────────────────────────────────────────────────────
 // Expire (immediate)
 // ─────────────────────────────────────────────────────────────────────────────
-export const expireSubscriptionService = async (tenantId, { reason }, actor, meta) => {
+export const expireSubscriptionService = async (
+  tenantId,
+  { reason },
+  actor,
+  meta,
+) => {
   const warnings = [];
   const now = new Date();
   const settings = await getInvoiceSettings();
@@ -990,7 +1233,8 @@ export const expireSubscriptionService = async (tenantId, { reason }, actor, met
   const out = await prisma.$transaction(async (tx) => {
     const { tenant, sub } = await loadLocked(tx, tenantId);
     requireSub(sub);
-    if (sub.subscriptionStatus === "expired") throw new HttpError(409, "Subscription is already expired");
+    if (sub.subscriptionStatus === "expired")
+      throw new HttpError(409, "Subscription is already expired");
 
     const everPaid = await hasEverPaid(tx, tenantId);
 
@@ -1004,14 +1248,18 @@ export const expireSubscriptionService = async (tenantId, { reason }, actor, met
     const graceDebtPlanPrice =
       graceDebtDays > 0 ? monthlyEquivalent(sub.plan, sub.billingCycle) : null;
 
-    const retentionDays = everPaid ? settings.paidRetentionDays : settings.trialRetentionDays;
+    const retentionDays = everPaid
+      ? settings.paidRetentionDays
+      : settings.trialRetentionDays;
     const dataDeletionDate = addDays(now, retentionDays);
 
     const after = await tx.tenantSubscription.update({
       where: { tenantId },
       data: {
         subscriptionStatus: "expired",
-        ...(sub.planPeriodEnd && sub.planPeriodEnd > now ? { planPeriodEnd: now } : {}),
+        ...(sub.planPeriodEnd && sub.planPeriodEnd > now
+          ? { planPeriodEnd: now }
+          : {}),
         gracePeriodEnd: null,
         graceDebtDays,
         graceDebtPlanPrice,
@@ -1024,18 +1272,30 @@ export const expireSubscriptionService = async (tenantId, { reason }, actor, met
     });
 
     const recurringAddOns = await tx.tenantAddOn.findMany({
-      where: { tenantId, status: "active", razorpaySubscriptionId: { not: null } },
+      where: {
+        tenantId,
+        status: "active",
+        razorpaySubscriptionId: { not: null },
+      },
       select: { id: true, razorpaySubscriptionId: true },
     });
 
     if (recurringAddOns.length > 0) {
       await tx.tenantAddOn.updateMany({
         where: { id: { in: recurringAddOns.map((a) => a.id) } },
-        data: { status: "cancel_at_period_end", cancelledAt: now },
+        data: { status: "cancel_at_period_end" },
       });
     }
 
-    return { tenant, sub, after, everPaid, retentionDays, graceDebtDays, recurringAddOns };
+    return {
+      tenant,
+      sub,
+      after,
+      everPaid,
+      retentionDays,
+      graceDebtDays,
+      recurringAddOns,
+    };
   });
 
   const { tenant, sub, after } = out;
@@ -1045,11 +1305,18 @@ export const expireSubscriptionService = async (tenantId, { reason }, actor, met
   }
   // Recurring add-ons stop renewing at their own cycle end (base-plan gate comes first, add-ons are preserved).
   for (const addOn of out.recurringAddOns) {
-    await rzpCall("cancel", addOn.razorpaySubscriptionId, warnings, { atCycleEnd: true });
+    await rzpCall("cancel", addOn.razorpaySubscriptionId, warnings, {
+      atCycleEnd: true,
+    });
   }
 
-  await audit(actor, meta, tenant, "SUBSCRIPTION_EXPIRED",
-    `Admin force-expired "${tenant.tenantName}" subscription`, {
+  await audit(
+    actor,
+    meta,
+    tenant,
+    "SUBSCRIPTION_EXPIRED",
+    `Admin force-expired "${tenant.tenantName}" subscription`,
+    {
       reason,
       previousStatus: sub.subscriptionStatus,
       planName: sub.currentPlan,
@@ -1058,7 +1325,8 @@ export const expireSubscriptionService = async (tenantId, { reason }, actor, met
       everPaid: out.everPaid,
       dataDeletionDate: after.dataDeletionDate,
       addOnSubscriptionsCancelledAtCycleEnd: out.recurringAddOns.length,
-    });
+    },
+  );
 
   notify(sendSubscriptionExpiredEmail, tenant.email, {
     tenantName: tenant.tenantName,
@@ -1077,42 +1345,73 @@ export const expireSubscriptionService = async (tenantId, { reason }, actor, met
 // ─────────────────────────────────────────────────────────────────────────────
 // Overrides: limits / grace / free-until
 // ─────────────────────────────────────────────────────────────────────────────
-export const updateLimitsService = async (tenantId, { limits, reason }, actor, meta) => {
-  const { tenant, before, after, changes } = await prisma.$transaction(async (tx) => {
-    const { tenant, sub } = await loadLocked(tx, tenantId, { ensure: true });
-    const changes = diffObjects(sub.customLimitsOverride ?? {}, limits);
-    if (Object.keys(changes).length === 0) return { tenant, before: sub, after: sub, changes };
-    const after = await tx.tenantSubscription.update({
-      where: { tenantId },
-      data: { customLimitsOverride: limits },
-      select: SUB_FIELDS,
-    });
-    return { tenant, before: sub, after, changes };
-  });
+export const updateLimitsService = async (
+  tenantId,
+  { limits, reason },
+  actor,
+  meta,
+) => {
+  const { tenant, before, after, changes } = await prisma.$transaction(
+    async (tx) => {
+      const { tenant, sub } = await loadLocked(tx, tenantId, { ensure: true });
+      const changes = diffObjects(sub.customLimitsOverride ?? {}, limits);
+      if (Object.keys(changes).length === 0)
+        return { tenant, before: sub, after: sub, changes };
+      const after = await tx.tenantSubscription.update({
+        where: { tenantId },
+        data: { customLimitsOverride: limits },
+        select: SUB_FIELDS,
+      });
+      return { tenant, before: sub, after, changes };
+    },
+  );
 
   const changed = Object.keys(changes).length > 0;
   if (changed) {
-    await audit(actor, meta, tenant, "SUBSCRIPTION_LIMITS_UPDATED",
-      `Updated custom limit overrides for "${tenant.tenantName}"`, {
+    await audit(
+      actor,
+      meta,
+      tenant,
+      "SUBSCRIPTION_LIMITS_UPDATED",
+      `Updated custom limit overrides for "${tenant.tenantName}"`,
+      {
         reason: reason ?? null,
         changes,
-      });
+      },
+    );
   }
-  return { changed, customLimitsOverride: after.customLimitsOverride ?? {}, changes };
+  return {
+    changed,
+    customLimitsOverride: after.customLimitsOverride ?? {},
+    changes,
+  };
 };
 
-export const updateGraceService = async (tenantId, { gracePeriodDays, reason }, actor, meta) => {
+export const updateGraceService = async (
+  tenantId,
+  { gracePeriodDays, reason },
+  actor,
+  meta,
+) => {
   const settings = await getInvoiceSettings();
 
   const out = await prisma.$transaction(async (tx) => {
     const { tenant, sub } = await loadLocked(tx, tenantId, { ensure: true });
-    if (sub.gracePeriodDays === gracePeriodDays) return { tenant, sub, after: sub, changed: false };
+    if (sub.gracePeriodDays === gracePeriodDays)
+      return { tenant, sub, after: sub, changed: false };
 
     const data = { gracePeriodDays };
     let graceEndExtended = false;
     // A grace already in progress is only ever LENGTHENED by this change.
-    if (sub.subscriptionStatus === "payment_failed" && sub.planPeriodEnd && sub.gracePeriodEnd) {
-      const candidate = addDays(sub.planPeriodEnd, gracePeriodDays ?? settings.defaultGraceDays);
+    if (
+      sub.subscriptionStatus === "payment_failed" &&
+      sub.planPeriodEnd &&
+      sub.gracePeriodEnd
+    ) {
+      const candidate = addDays(
+        sub.planPeriodEnd,
+        gracePeriodDays ?? settings.defaultGraceDays,
+      );
       if (candidate > sub.gracePeriodEnd) {
         data.gracePeriodEnd = candidate;
         graceEndExtended = true;
@@ -1127,15 +1426,21 @@ export const updateGraceService = async (tenantId, { gracePeriodDays, reason }, 
   });
 
   if (out.changed) {
-    await audit(actor, meta, out.tenant, "SUBSCRIPTION_GRACE_UPDATED",
-      `Updated grace period for "${out.tenant.tenantName}"`, {
+    await audit(
+      actor,
+      meta,
+      out.tenant,
+      "SUBSCRIPTION_GRACE_UPDATED",
+      `Updated grace period for "${out.tenant.tenantName}"`,
+      {
         reason: reason ?? null,
         from: out.sub.gracePeriodDays,
         to: gracePeriodDays,
         platformDefault: settings.defaultGraceDays,
         graceEndExtended: out.graceEndExtended,
         gracePeriodEnd: out.after.gracePeriodEnd,
-      });
+      },
+    );
   }
 
   return {
@@ -1147,18 +1452,32 @@ export const updateGraceService = async (tenantId, { gracePeriodDays, reason }, 
   };
 };
 
-export const updateFreeUntilService = async (tenantId, { freeUntilDate, reason }, actor, meta) => {
+export const updateFreeUntilService = async (
+  tenantId,
+  { freeUntilDate, reason },
+  actor,
+  meta,
+) => {
   const next = freeUntilDate ? new Date(freeUntilDate) : null;
   const now = new Date();
   if (next) {
-    if (next <= now) throw new HttpError(400, "freeUntilDate must be in the future (send null to clear)");
-    if (next > addDays(now, 3650)) throw new HttpError(400, "freeUntilDate cannot be more than 10 years away");
+    if (next <= now)
+      throw new HttpError(
+        400,
+        "freeUntilDate must be in the future (send null to clear)",
+      );
+    if (next > addDays(now, 3650))
+      throw new HttpError(
+        400,
+        "freeUntilDate cannot be more than 10 years away",
+      );
   }
 
   const out = await prisma.$transaction(async (tx) => {
     const { tenant, sub } = await loadLocked(tx, tenantId, { ensure: true });
     const prev = sub.freeUntilDate ? sub.freeUntilDate.getTime() : null;
-    if (prev === (next ? next.getTime() : null)) return { tenant, sub, after: sub, changed: false };
+    if (prev === (next ? next.getTime() : null))
+      return { tenant, sub, after: sub, changed: false };
     const after = await tx.tenantSubscription.update({
       where: { tenantId },
       data: { freeUntilDate: next },
@@ -1168,12 +1487,18 @@ export const updateFreeUntilService = async (tenantId, { freeUntilDate, reason }
   });
 
   if (out.changed) {
-    await audit(actor, meta, out.tenant, "SUBSCRIPTION_FREE_UNTIL_UPDATED",
-      `Updated free-until date for "${out.tenant.tenantName}"`, {
+    await audit(
+      actor,
+      meta,
+      out.tenant,
+      "SUBSCRIPTION_FREE_UNTIL_UPDATED",
+      `Updated free-until date for "${out.tenant.tenantName}"`,
+      {
         reason: reason ?? null,
         from: out.sub.freeUntilDate,
         to: out.after.freeUntilDate,
-      });
+      },
+    );
   }
   return { changed: out.changed, freeUntilDate: out.after.freeUntilDate };
 };
@@ -1181,25 +1506,44 @@ export const updateFreeUntilService = async (tenantId, { freeUntilDate, reason }
 // ─────────────────────────────────────────────────────────────────────────────
 // Add-on grants (admin)
 // ─────────────────────────────────────────────────────────────────────────────
-export const grantAddOnService = async (tenantId, { addOnId, quantity, expiresAt, reason }, actor, meta) => {
+export const grantAddOnService = async (
+  tenantId,
+  { addOnId, quantity, expiresAt, reason },
+  actor,
+  meta,
+) => {
   const expires = expiresAt ? new Date(expiresAt) : null;
-  if (expires && expires <= new Date()) throw new HttpError(400, "expiresAt must be in the future");
+  if (expires && expires <= new Date())
+    throw new HttpError(400, "expiresAt must be in the future");
 
   const out = await prisma.$transaction(async (tx) => {
     const { tenant } = await loadLocked(tx, tenantId);
     const addOn = await tx.planAddOn.findUnique({ where: { id: addOnId } });
     if (!addOn) throw new HttpError(404, "Add-on not found");
-    if (!addOn.isActive) throw new HttpError(409, `Add-on "${addOn.name}" is inactive`);
+    if (!addOn.isActive)
+      throw new HttpError(409, `Add-on "${addOn.name}" is inactive`);
 
     // One-time top-up: credits go straight into the perpetual pool (no TenantAddOn row, no expiry).
     if (addOn.type === "ONE_TIME_TOPUP") {
-      if (expires) throw new HttpError(400, "Top-up credits never expire; remove expiresAt.");
+      if (expires)
+        throw new HttpError(
+          400,
+          "Top-up credits never expire; remove expiresAt.",
+        );
       const perUnit = Number(addOn.entitlementValue);
       if (!Number.isInteger(perUnit) || perUnit < 1) {
-        throw new HttpError(409, `Top-up "${addOn.name}" is misconfigured (entitlementValue must be a positive integer).`);
+        throw new HttpError(
+          409,
+          `Top-up "${addOn.name}" is misconfigured (entitlementValue must be a positive integer).`,
+        );
       }
       const amount = perUnit * quantity;
-      const credits = await grantCredits(tenantId, addOn.entitlementKey, amount, tx);
+      const credits = await grantCredits(
+        tenantId,
+        addOn.entitlementKey,
+        amount,
+        tx,
+      );
       return { kind: "TOPUP", tenant, addOn, amount, credits };
     }
 
@@ -1213,18 +1557,34 @@ export const grantAddOnService = async (tenantId, { addOnId, quantity, expiresAt
       select: { id: true },
     });
     if (existing) {
-      throw new HttpError(409, "An active admin grant of this add-on already exists. Revoke it first (or grant with a higher quantity once revoked).");
+      throw new HttpError(
+        409,
+        "An active admin grant of this add-on already exists. Revoke it first (or grant with a higher quantity once revoked).",
+      );
     }
     const row = await tx.tenantAddOn.create({
-      data: { tenantId, addOnId, status: "active", source: "ADMIN_GRANT", quantity, startsAt: new Date(), expiresAt: expires },
+      data: {
+        tenantId,
+        addOnId,
+        status: "active",
+        source: "ADMIN_GRANT",
+        quantity,
+        startsAt: new Date(),
+        expiresAt: expires,
+      },
     });
     return { kind: "RECURRING", tenant, addOn, row };
   });
 
   const { kind, tenant, addOn } = out;
 
-  await audit(actor, meta, tenant, "SUBSCRIPTION_ADDON_GRANTED",
-    `Granted ${kind === "TOPUP" ? "top-up" : "add-on"} "${addOn.name}" x${quantity} to "${tenant.tenantName}"`, {
+  await audit(
+    actor,
+    meta,
+    tenant,
+    "SUBSCRIPTION_ADDON_GRANTED",
+    `Granted ${kind === "TOPUP" ? "top-up" : "add-on"} "${addOn.name}" x${quantity} to "${tenant.tenantName}"`,
+    {
       reason: reason ?? null,
       kind,
       tenantAddOnId: out.row?.id ?? null,
@@ -1236,7 +1596,8 @@ export const grantAddOnService = async (tenantId, { addOnId, quantity, expiresAt
       expiresAt: expires,
       creditsAdded: out.amount ?? null,
       creditPool: out.credits ?? null,
-    });
+    },
+  );
 
   const addOnInfo = { id: addOn.id, name: addOn.name, key: addOn.key };
   return kind === "TOPUP"
@@ -1244,7 +1605,13 @@ export const grantAddOnService = async (tenantId, { addOnId, quantity, expiresAt
     : { kind, tenantAddOn: out.row, addOn: addOnInfo };
 };
 
-export const revokeAddOnService = async (tenantId, tenantAddOnId, { reason }, actor, meta) => {
+export const revokeAddOnService = async (
+  tenantId,
+  tenantAddOnId,
+  { reason },
+  actor,
+  meta,
+) => {
   const { tenant, row } = await prisma.$transaction(async (tx) => {
     const { tenant } = await loadLocked(tx, tenantId);
     const found = await tx.tenantAddOn.findFirst({
@@ -1253,26 +1620,35 @@ export const revokeAddOnService = async (tenantId, tenantAddOnId, { reason }, ac
     });
     if (!found) throw new HttpError(404, "Tenant add-on not found");
     if (found.source !== "ADMIN_GRANT") {
-      throw new HttpError(409, "Only admin-granted add-ons can be revoked here. Purchased add-ons are cancelled by the tenant.");
+      throw new HttpError(
+        409,
+        "Only admin-granted add-ons can be revoked here. Purchased add-ons are cancelled by the tenant.",
+      );
     }
     if (!["active", "cancel_at_period_end"].includes(found.status)) {
       throw new HttpError(409, `Add-on is already ${found.status}`);
     }
     const row = await tx.tenantAddOn.update({
       where: { id: found.id },
-      data: { status: "cancelled", cancelledAt: new Date(), expiresAt: new Date() },
+      data: { status: "cancelled", expiresAt: new Date() },
       include: { addOn: { select: { id: true, name: true, key: true } } },
     });
     return { tenant, row };
   });
 
-  await audit(actor, meta, tenant, "SUBSCRIPTION_ADDON_REVOKED",
-    `Revoked granted add-on "${row.addOn.name}" from "${tenant.tenantName}"`, {
+  await audit(
+    actor,
+    meta,
+    tenant,
+    "SUBSCRIPTION_ADDON_REVOKED",
+    `Revoked granted add-on "${row.addOn.name}" from "${tenant.tenantName}"`,
+    {
       reason: reason ?? null,
       tenantAddOnId: row.id,
       addOnId: row.addOn.id,
       addOnKey: row.addOn.key,
-    });
+    },
+  );
 
   return { tenantAddOn: row };
 };

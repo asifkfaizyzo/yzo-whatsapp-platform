@@ -1,18 +1,54 @@
 // admin-web/src/pages/Tenants/comps/modals/CreateTenantModal.jsx (do not remove this comment)
-import React from "react";
+import React, { useState } from "react";
 import { createPortal } from "react-dom";
 import { Building2, X, AlertCircle, RefreshCw, Plus, Lock } from "lucide-react";
 
 export default function CreateTenantModal({
   isOpen,
   onClose,
-  onSubmit,
-  newTenant,
-  handleInputChange,
-  loading,
-  error,
+  onSave,
+  plans = [],
 }) {
+  const [newTenant, setNewTenant] = useState({
+    firstName: "",
+    lastName: "",
+    tenantName: "",
+    email: "",
+    password: "",
+    phone: "",
+    companySize: "",
+    address: "",
+    country: "",
+    websiteUrl: "",
+    industry: "",
+    useCase: "",
+    timezone: "",
+  });
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
   if (!isOpen) return null;
+
+  const handleInputChange = (e) => {
+    const { name, value } = e.target;
+    setNewTenant((prev) => ({ ...prev, [name]: value }));
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setLoading(true);
+    setError("");
+    try {
+      const ok = await onSave(newTenant);
+      if (!ok) {
+        setError("Failed to onboard tenant. Please check form details.");
+      }
+    } catch (err) {
+      setError(err?.message || "Failed to onboard tenant.");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm animate-in fade-in duration-150">
@@ -40,14 +76,14 @@ export default function CreateTenantModal({
           </div>
           <button
             onClick={onClose}
-            className="w-8 h-8 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center transition"
+            className="w-8 h-8 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center transition cursor-pointer"
           >
             <X size={15} />
           </button>
         </div>
 
         {/* Form Body */}
-        <form onSubmit={onSubmit} className="p-6 space-y-4 overflow-y-auto flex-1">
+        <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto flex-1">
           {error && (
             <div className="rounded-xl bg-rose-50 border border-rose-100 p-3 text-xs text-rose-600 font-medium flex items-center gap-2">
               <AlertCircle size={14} className="flex-shrink-0" />
@@ -266,14 +302,14 @@ export default function CreateTenantModal({
               type="button"
               disabled={loading}
               onClick={onClose}
-              className="px-4 py-2.5 text-xs font-semibold rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 transition"
+              className="px-4 py-2.5 text-xs font-semibold rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 transition cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={loading}
-              className="px-5 py-2.5 text-xs font-semibold rounded-xl bg-[#125fe2] hover:bg-blue-700 text-white shadow-md shadow-blue-100 flex items-center gap-1.5 transition"
+              className="px-5 py-2.5 text-xs font-semibold rounded-xl bg-[#125fe2] hover:bg-blue-700 text-white shadow-md shadow-blue-100 flex items-center gap-1.5 transition cursor-pointer"
             >
               {loading ? (
                 <>

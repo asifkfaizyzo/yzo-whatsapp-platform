@@ -40,7 +40,7 @@ export default function ManageSubscriptionModal({
   const [manualForm, setManualForm] = useState({
     planId: defaultPlan?.id || "",
     durationDays: "30",
-    amount: defaultPlan?.monthlyPrice || "",
+    amount: defaultPlan?.priceMonthly ?? defaultPlan?.monthlyPrice ?? "",
     paymentMethod: "offline_bank_transfer",
     paymentRef: "",
     notes: "",
@@ -234,7 +234,7 @@ export default function ManageSubscriptionModal({
                     setManualForm({
                       ...manualForm,
                       planId: e.target.value,
-                      amount: sel ? sel.monthlyPrice : manualForm.amount,
+                      amount: sel ? (sel.priceMonthly ?? sel.monthlyPrice ?? 0) : manualForm.amount,
                     });
                   }}
                   required
@@ -243,8 +243,8 @@ export default function ManageSubscriptionModal({
                   <option value="">-- Choose Subscription Plan --</option>
                   {plans.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.name} — ₹{p.monthlyPrice?.toLocaleString()}/mo (
-                      {p.maxAgents || "∞"} agents)
+                      {p.name} — ₹{(p.priceMonthly ?? p.monthlyPrice ?? 0).toLocaleString()}/mo (
+                      {p.entitlements?.maxAgents ?? p.maxAgents ?? "∞"} agents)
                     </option>
                   ))}
                 </select>
@@ -416,8 +416,8 @@ export default function ManageSubscriptionModal({
                 <option value="">-- Choose a Plan Tier --</option>
                 {plans.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name} (₹{p.monthlyPrice?.toLocaleString() || 0}/mo) ·{" "}
-                    {p.maxAgents || "∞"} agents
+                    {p.name} (₹{(p.priceMonthly ?? p.monthlyPrice ?? 0).toLocaleString()}/mo) ·{" "}
+                    {p.entitlements?.maxAgents ?? p.maxAgents ?? "∞"} agents
                   </option>
                 ))}
               </select>

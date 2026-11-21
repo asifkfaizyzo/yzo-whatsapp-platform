@@ -390,7 +390,7 @@ export default function TenantsTable({
                         <div className="flex items-center gap-1.5">
                           <Users2 size={10} className="text-slate-400" />
                           <span className="text-slate-700 font-semibold">
-                            {userCount} / {tenant.plan?.maxAgents || "∞"} users
+                            {userCount} / {tenant.subscription?.plan?.entitlements?.maxAgents ?? tenant.plan?.maxAgents ?? "∞"} users
                           </span>
                         </div>
                         <div className="flex items-center gap-1.5 text-slate-500">

@@ -26,9 +26,17 @@ const isAllowedBillingOrProfileRoute = (fullPath = "") =>
   fullPath.includes("/billing/invoices/") ||
   fullPath.includes("/plans/billing");
 
-const computeRetentionDeletionDate = async (lastPaymentDate, now) => {
-  const settings = await getInvoiceSettings().catch(() => null);
-  const retentionDays = lastPaymentDate
+const computeRetentionDeletionDate = async (tenantId, planActivatedAt, now) => {
+  const [settings, paidCount] = await Promise.all([
+    getInvoiceSettings().catch(() => null),
+    planActivatedAt
+      ? Promise.resolve(1)
+      : prisma.payment
+          .count({ where: { tenantId, status: "SUCCESS" } })
+          .catch(() => 0),
+  ]);
+  const everPaid = Boolean(planActivatedAt) || paidCount > 0;
+  const retentionDays = everPaid
     ? Number(settings?.paidRetentionDays) || 90
     : Number(settings?.trialRetentionDays) || 7;
   return new Date(now.getTime() + retentionDays * DAY_MS);
@@ -53,11 +61,11 @@ export const checkSubscriptionAccess = async (req, res, next) => {
         subscription: {
           select: {
             subscriptionStatus: true,
+            planActivatedAt: true,
             planPeriodEnd: true,
             razorpaySubscriptionId: true,
             gracePeriodEnd: true,
             freeUntilDate: true,
-            lastPaymentDate: true,
             dataDeletionDate: true,
           },
         },
@@ -101,7 +109,8 @@ export const checkSubscriptionAccess = async (req, res, next) => {
         }
 
         const dataDeletionDate = await computeRetentionDeletionDate(
-          sub.lastPaymentDate,
+          tenantRow.id,
+          sub.planActivatedAt,
           now,
         );
 
@@ -124,7 +133,6 @@ export const checkSubscriptionAccess = async (req, res, next) => {
             },
             data: {
               status: "cancel_at_period_end",
-              cancelledAt: now,
             },
           }),
         ]);
@@ -139,7 +147,8 @@ export const checkSubscriptionAccess = async (req, res, next) => {
       new Date(sub.planPeriodEnd) < now
     ) {
       const dataDeletionDate = await computeRetentionDeletionDate(
-        sub.lastPaymentDate,
+        tenantRow.id,
+        sub.planActivatedAt,
         now,
       );
 
@@ -162,7 +171,6 @@ export const checkSubscriptionAccess = async (req, res, next) => {
           },
           data: {
             status: "cancel_at_period_end",
-            cancelledAt: now,
           },
         }),
       ]);

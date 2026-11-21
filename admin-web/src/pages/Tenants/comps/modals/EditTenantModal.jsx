@@ -1,18 +1,50 @@
 // admin-web/src/pages/Tenants/comps/modals/EditTenantModal.jsx (do not remove this comment)
-import React from "react";
+import React, { useState } from "react";
 import { createPortal } from "react-dom";
 import { Edit, X, AlertCircle, RefreshCw, CheckCircle } from "lucide-react";
 
 export default function EditTenantModal({
   isOpen,
+  tenant,
   onClose,
-  onSubmit,
-  editingTenant,
-  setEditingTenant,
-  loading,
-  error,
+  onSave,
+  plans = [],
 }) {
-  if (!isOpen || !editingTenant) return null;
+  const [editingTenant, setEditingTenant] = useState(() => ({
+    firstName: tenant?.firstName || "",
+    lastName: tenant?.lastName || "",
+    tenantName: tenant?.tenantName || tenant?.name || "",
+    username: tenant?.username || tenant?.subdomain || "",
+    email: tenant?.email || "",
+    phone: tenant?.phone || "",
+    companySize: tenant?.companySize || "",
+    address: tenant?.address || "",
+    country: tenant?.country || "",
+    websiteUrl: tenant?.websiteUrl || "",
+    industry: tenant?.industry || "",
+    useCase: tenant?.useCase || "",
+    timezone: tenant?.timezone || "",
+  }));
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  if (!isOpen || !tenant) return null;
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setLoading(true);
+    setError("");
+    try {
+      const ok = await onSave(tenant.id, editingTenant);
+      if (!ok) {
+        setError("Failed to save changes. Please try again.");
+      }
+    } catch (err) {
+      setError(err?.message || "Failed to update tenant.");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm animate-in fade-in duration-150">
@@ -40,7 +72,7 @@ export default function EditTenantModal({
           </div>
           <button
             onClick={onClose}
-            className="w-8 h-8 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center transition"
+            className="w-8 h-8 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center transition cursor-pointer"
           >
             <X size={15} />
           </button>
@@ -48,7 +80,7 @@ export default function EditTenantModal({
 
         {/* Form Body */}
         <form
-          onSubmit={onSubmit}
+          onSubmit={handleSubmit}
           className="p-6 space-y-4 overflow-y-auto flex-1"
         >
           {error && (
@@ -308,14 +340,14 @@ export default function EditTenantModal({
               type="button"
               disabled={loading}
               onClick={onClose}
-              className="px-4 py-2.5 text-xs font-semibold rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 transition"
+              className="px-4 py-2.5 text-xs font-semibold rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 transition cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={loading}
-              className="px-5 py-2.5 text-xs font-semibold rounded-xl bg-[#125fe2] hover:bg-blue-700 text-white shadow-md shadow-blue-100 flex items-center gap-1.5 transition"
+              className="px-5 py-2.5 text-xs font-semibold rounded-xl bg-[#125fe2] hover:bg-blue-700 text-white shadow-md shadow-blue-100 flex items-center gap-1.5 transition cursor-pointer"
             >
               {loading ? (
                 <>
@@ -333,6 +365,6 @@ export default function EditTenantModal({
         </form>
       </div>
     </div>,
-    document.body,
+    document.body
   );
 }

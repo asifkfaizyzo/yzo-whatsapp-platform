@@ -3,7 +3,10 @@ import crypto from "crypto";
 import { Prisma, AuditAction, AuditModule } from "@prisma/client";
 import prisma from "../../../config/prisma.js";
 import razorpay from "../../../config/razorpay.js";
-import { ENTITLEMENT_ARRAY } from "../../../lib/entitlements/registry.js";
+import {
+  ENTITLEMENT_ARRAY,
+  ENTITLEMENT_MAP,
+} from "../../../lib/entitlements/registry.js";
 import { grantCredits } from "../../../lib/entitlements/usage.service.js";
 import { calculateGST as rawCalculateGST } from "../../../lib/billing.js";
 import {
@@ -114,24 +117,39 @@ function computePriceBreakdown(
   };
 }
 
+function extractAddOnUnits(addOn) {
+  const raw = addOn?.entitlementValue ?? addOn?.amountPerUnit;
+  if (typeof raw === "number") return raw;
+  if (typeof raw === "boolean") return raw ? 1 : 0;
+  if (typeof raw === "string" && raw.trim() !== "" && !Number.isNaN(Number(raw))) {
+    return Number(raw);
+  }
+  if (raw && typeof raw === "object") {
+    return Number(raw.amount ?? raw.value ?? 1);
+  }
+  return 1;
+}
+
 /**
- * Merges a plan's stored features JSON with ENTITLEMENT_ARRAY defaults so every
+ * Merges a plan's stored entitlements JSON with ENTITLEMENT_ARRAY defaults so every
  * entitlement key is guaranteed present.
  */
-function buildPlanEntitlements(featuresJson) {
+function buildPlanEntitlements(entitlementsJson) {
   const raw =
-    featuresJson &&
-    typeof featuresJson === "object" &&
-    !Array.isArray(featuresJson)
-      ? featuresJson
+    entitlementsJson &&
+    typeof entitlementsJson === "object" &&
+    !Array.isArray(entitlementsJson)
+      ? entitlementsJson
       : {};
 
   const mergedFeatures = {};
   const structured = [];
 
-  for (const def of ENTITLEMENT_ARRAY) {
-    const val = raw[def.key] !== undefined ? raw[def.key] : def.defaultValue;
-    mergedFeatures[def.key] = val;
+  for (const key of ENTITLEMENT_ARRAY) {
+    const def = ENTITLEMENT_MAP[key];
+    if (!def) continue;
+    const val = raw[key] !== undefined ? raw[key] : def.default;
+    mergedFeatures[key] = val;
     structured.push({
       key: def.key,
       label: def.label,
@@ -153,26 +171,28 @@ function formatPlanForCatalog(
   gstRef,
   { isCurrentPlan = false, isCustomForTenant = false, now = new Date() } = {},
 ) {
-  const { mergedFeatures, structured } = buildPlanEntitlements(plan.features);
+  const { mergedFeatures, structured } = buildPlanEntitlements(
+    plan.entitlements ?? plan.features,
+  );
   const offerExpired = isPlanOfferExpired(plan, now);
 
   const monthlyPricing = computePriceBreakdown(
     plan.monthlyPrice,
     gstRef,
     1,
-    plan.originalMonthlyPrice,
+    plan.originalPrice,
   );
   const quarterlyPricing = computePriceBreakdown(
     plan.quarterlyPrice,
     gstRef,
     3,
-    plan.originalQuarterlyPrice,
+    plan.originalPrice ? Number(plan.originalPrice) * 3 : null,
   );
   const annualPricing = computePriceBreakdown(
     plan.annualPrice,
     gstRef,
     12,
-    plan.originalAnnualPrice,
+    plan.originalPrice ? Number(plan.originalPrice) * 12 : null,
   );
 
   const availableBillingCycles = [];
@@ -186,27 +206,37 @@ function formatPlanForCatalog(
     plan.visibility !== "ADMIN_ONLY" &&
     (!offerExpired || isCurrentPlan);
 
+  const derivedSlug = plan.name
+    ? plan.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")
+    : plan.id;
+
   return {
     id: plan.id,
     name: plan.name,
-    slug: plan.slug,
+    slug: derivedSlug,
     description: plan.description,
     status: plan.status,
     planType: plan.planType,
     visibility: plan.visibility,
     sortOrder: plan.sortOrder,
-    isPopular: plan.isPopular,
+    isPopular: Boolean(plan.badgeText),
     badgeText: plan.badgeText,
     monthlyPrice: plan.monthlyPrice,
     quarterlyPrice: plan.quarterlyPrice,
     annualPrice: plan.annualPrice,
-    originalMonthlyPrice: plan.originalMonthlyPrice,
-    originalQuarterlyPrice: plan.originalQuarterlyPrice,
-    originalAnnualPrice: plan.originalAnnualPrice,
+    originalPrice: plan.originalPrice,
+    originalMonthlyPrice: plan.originalPrice,
+    originalQuarterlyPrice: plan.originalPrice
+      ? Number(plan.originalPrice) * 3
+      : null,
+    originalAnnualPrice: plan.originalPrice
+      ? Number(plan.originalPrice) * 12
+      : null,
     offerValidUntil: plan.offerValidUntil,
     offerExpired,
     hasTrial: plan.hasTrial,
     trialDays: plan.trialDays,
+    trialRequiresCard: plan.trialRequiresCard,
     availableBillingCycles,
     pricing: {
       MONTHLY: monthlyPricing,
@@ -237,11 +267,13 @@ function formatAddOnForCatalog(addOn, gstRef) {
   return {
     id: addOn.id,
     name: addOn.name,
-    slug: addOn.slug,
+    key: addOn.key,
+    slug: addOn.key,
     description: addOn.description,
     type: addOn.type,
     entitlementKey: addOn.entitlementKey,
-    amountPerUnit: addOn.amountPerUnit,
+    entitlementValue: addOn.entitlementValue,
+    amountPerUnit: extractAddOnUnits(addOn),
     price: addOn.price,
     billingCycle: addOn.billingCycle,
     sortOrder: addOn.sortOrder,
@@ -255,12 +287,16 @@ function formatAddOnForCatalog(addOn, gstRef) {
 export function formatCurrentSubscriptionSummary(sub) {
   if (!sub) return null;
 
+  const planName = sub.plan?.name || sub.currentPlan || null;
+
   return {
-    id: sub.id,
+    id: sub.tenantId,
     tenantId: sub.tenantId,
     planId: sub.planId,
-    currentPlan: sub.plan?.name || sub.currentPlan || null,
-    planSlug: sub.plan?.slug || null,
+    currentPlan: planName,
+    planSlug: planName
+      ? planName.toLowerCase().replace(/[^a-z0-9]+/g, "-")
+      : null,
     billingCycle: sub.billingCycle,
     subscriptionStatus: sub.subscriptionStatus,
     planActivatedAt: sub.planActivatedAt,
@@ -274,7 +310,9 @@ export function formatCurrentSubscriptionSummary(sub) {
       ? {
           id: sub.pendingPlan.id,
           name: sub.pendingPlan.name,
-          slug: sub.pendingPlan.slug,
+          slug: sub.pendingPlan.name
+            ? sub.pendingPlan.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")
+            : null,
         }
       : null,
     gracePeriodDays: sub.gracePeriodDays,
@@ -323,14 +361,17 @@ export async function listPublicPlansService() {
 }
 
 /**
- * Public single-plan lookup by ID or slug.
+ * Public single-plan lookup by ID or name.
  * Supports PUBLIC and HIDDEN_LINK_ONLY active non-expired plans (for promo links).
  */
 export async function getPublicPlanByIdService(idOrSlug) {
   const now = new Date();
   const plan = await prisma.subscriptionPlan.findFirst({
     where: {
-      OR: [{ id: idOrSlug }, { slug: idOrSlug }],
+      OR: [
+        { id: idOrSlug },
+        { name: { equals: idOrSlug, mode: "insensitive" } },
+      ],
     },
   });
 
@@ -390,7 +431,7 @@ export async function listTenantPlansService(tenantId) {
           include: {
             plan: true,
             pendingPlan: {
-              select: { id: true, name: true, slug: true },
+              select: { id: true, name: true },
             },
           },
         },
@@ -441,7 +482,7 @@ export async function listTenantPlansService(tenantId) {
     !trialRegistryEntry &&
     !sub?.planActivatedAt &&
     paidPaymentCount === 0 &&
-    (!sub || ["pending", "inactive"].includes(sub.subscriptionStatus)),
+    (!sub || ["pending", "inactive", "expired"].includes(sub.subscriptionStatus)),
   );
 
   const seenPlanIds = new Set();
@@ -504,7 +545,7 @@ export async function startTrialService(tenantId, { planId }, meta = {}) {
 
   const result = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw(
-      Prisma.sql`SELECT "id" FROM "tenant_subscription" WHERE "tenantId" = ${tenantId} FOR UPDATE`,
+      Prisma.sql`SELECT "tenantId" FROM "tenant_subscription" WHERE "tenantId" = ${tenantId} FOR UPDATE`,
     );
 
     const [tenant, plan, paidCount] = await Promise.all([
@@ -538,7 +579,7 @@ export async function startTrialService(tenantId, { planId }, meta = {}) {
     if (
       sub?.planActivatedAt ||
       paidCount > 0 ||
-      (sub && !["pending", "inactive"].includes(sub.subscriptionStatus))
+      (sub && !["pending", "inactive", "expired"].includes(sub.subscriptionStatus))
     ) {
       throw new HttpError(
         403,
@@ -618,7 +659,7 @@ export async function startTrialService(tenantId, { planId }, meta = {}) {
       },
       include: {
         plan: true,
-        pendingPlan: { select: { id: true, name: true, slug: true } },
+        pendingPlan: { select: { id: true, name: true } },
       },
     });
 
@@ -630,7 +671,7 @@ export async function startTrialService(tenantId, { planId }, meta = {}) {
     actorType: "TENANT",
     actorId: meta.actorId || tenantId,
     actorName:
-      meta.actorName || result.tenant.businessName || result.tenant.email,
+      meta.actorName || result.tenant.tenantName || result.tenant.email,
     action: AuditAction.TRIAL_STARTED,
     module: AuditModule.BILLING,
     targetId: result.plan.id,
@@ -640,7 +681,6 @@ export async function startTrialService(tenantId, { planId }, meta = {}) {
     details: {
       planId: result.plan.id,
       planName: result.plan.name,
-      planSlug: result.plan.slug,
       trialDays: result.trialDays,
       trialEndsAt: result.periodEnd,
     },
@@ -649,7 +689,7 @@ export async function startTrialService(tenantId, { planId }, meta = {}) {
   await createSuperAdminNotification({
     type: "trial_started",
     title: "Free Trial Started",
-    message: `${result.tenant.businessName || result.tenant.email} started a ${
+    message: `${result.tenant.tenantName || result.tenant.email} started a ${
       result.trialDays
     }-day free trial on the ${result.plan.name} plan.`,
     tenantId,
@@ -666,7 +706,9 @@ export async function startTrialService(tenantId, { planId }, meta = {}) {
     plan: {
       id: result.plan.id,
       name: result.plan.name,
-      slug: result.plan.slug,
+      slug: result.plan.name
+        ? result.plan.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")
+        : null,
     },
     trialDays: result.trialDays,
     trialEndsAt: result.periodEnd,
@@ -735,7 +777,7 @@ export async function schedulePlanChangeService(
     },
     include: {
       plan: true,
-      pendingPlan: { select: { id: true, name: true, slug: true } },
+      pendingPlan: { select: { id: true, name: true } },
     },
   });
 
@@ -743,7 +785,7 @@ export async function schedulePlanChangeService(
     tenantId,
     actorType: "TENANT",
     actorId: meta.actorId || tenantId,
-    actorName: meta.actorName || tenant.businessName || tenant.email,
+    actorName: meta.actorName || tenant.tenantName || tenant.email,
     action: AuditAction.PLAN_CHANGE_SCHEDULED,
     module: AuditModule.BILLING,
     targetId: targetPlan.id,
@@ -777,7 +819,7 @@ export async function clearScheduledPlanChangeService(tenantId, meta = {}) {
       subscription: {
         include: {
           plan: true,
-          pendingPlan: { select: { id: true, name: true, slug: true } },
+          pendingPlan: { select: { id: true, name: true } },
         },
       },
     },
@@ -810,7 +852,7 @@ export async function clearScheduledPlanChangeService(tenantId, meta = {}) {
     },
     include: {
       plan: true,
-      pendingPlan: { select: { id: true, name: true, slug: true } },
+      pendingPlan: { select: { id: true, name: true } },
     },
   });
 
@@ -818,7 +860,7 @@ export async function clearScheduledPlanChangeService(tenantId, meta = {}) {
     tenantId,
     actorType: "TENANT",
     actorId: meta.actorId || tenantId,
-    actorName: meta.actorName || tenant.businessName || tenant.email,
+    actorName: meta.actorName || tenant.tenantName || tenant.email,
     action: AuditAction.PLAN_CHANGE_CANCELLED,
     module: AuditModule.BILLING,
     targetId: previousPending.pendingPlanId,
@@ -862,31 +904,37 @@ function consolidateBundledAddOns(addOns = []) {
  */
 async function generateAndEmailInvoiceBestEffort(invoice, tenant, gstSettings) {
   try {
+    const tenantForPdf = {
+      ...tenant,
+      businessName: tenant?.tenantName || tenant?.businessName || tenant?.email,
+    };
     const { filePath, fileUrl, url } = await generateInvoicePDF(
       invoice,
-      tenant,
+      tenantForPdf,
       gstSettings,
     );
 
     if (tenant?.email) {
+      const gstPercent = Number(invoice.gstPercent ?? 0);
+      const gstAmount = Number(invoice.gstAmount ?? 0);
       await sendInvoiceEmail(tenant.email, {
-        businessName: tenant.businessName,
+        businessName: tenant.tenantName || tenant.email,
         invoiceNumber: invoice.invoiceNumber,
         planName: invoice.planName || "SudoReply Subscription",
         billingType: invoice.billingCycle,
-        baseAmount: invoice.baseAmount,
-        taxRate: invoice.taxRate,
-        taxAmount: invoice.taxAmount,
-        gstPercent: invoice.taxRate,
-        gstAmount: invoice.taxAmount,
+        baseAmount: Number(invoice.baseAmount ?? invoice.amount ?? 0),
+        taxRate: gstPercent,
+        taxAmount: gstAmount,
+        gstPercent,
+        gstAmount,
         gstType: gstSettings?.gstType || null,
         gstNumber: gstSettings?.gstNumber || null,
         sacCode: gstSettings?.sacCode || null,
-        totalAmount: invoice.amount,
-        paidAt: invoice.paidAt || invoice.createdAt,
+        totalAmount: Number(invoice.amount ?? 0),
+        paidAt: invoice.createdAt,
         periodStart: invoice.billingPeriodStart,
         periodEnd: invoice.billingPeriodEnd,
-        invoiceUrl: fileUrl || url || invoice.invoiceUrl,
+        invoiceUrl: fileUrl || url || invoice.pdfUrl,
         pdfPath: filePath,
       });
     }
@@ -1025,21 +1073,16 @@ export async function createPlanOrderService(
       data: {
         tenantId,
         planId: plan.id,
+        planName: plan.name,
+        billingType: billingCycle,
         purchaseType: "PLAN",
         razorpayOrderId: order.id,
         baseAmount: planGst.baseAmount,
-        taxRate: planGst.taxRate,
-        taxAmount: planGst.taxAmount,
-        amount: planGst.totalAmount,
+        gstPercent: planGst.taxRate,
+        gstAmount: planGst.taxAmount,
+        totalAmount: planGst.totalAmount,
         currency: "INR",
         status: "PENDING",
-        billingCycle,
-        metadata: {
-          planName: plan.name,
-          planSlug: plan.slug,
-          billingCycle,
-          bundledAddOnCount: bundledLineItems.length,
-        },
       },
     });
 
@@ -1048,23 +1091,17 @@ export async function createPlanOrderService(
         data: {
           tenantId,
           addOnId: li.addOn.id,
+          planName: li.addOn.name,
+          billingType: li.billingCycle,
           purchaseType: li.purchaseType,
           razorpayOrderId: order.id,
           baseAmount: li.gst.baseAmount,
-          taxRate: li.gst.taxRate,
-          taxAmount: li.gst.taxAmount,
-          amount: li.gst.totalAmount,
+          gstPercent: li.gst.taxRate,
+          gstAmount: li.gst.taxAmount,
+          totalAmount: li.gst.totalAmount,
           currency: "INR",
           status: "PENDING",
-          billingCycle: li.billingCycle,
-          metadata: {
-            bundledWithPlanId: plan.id,
-            addOnName: li.addOn.name,
-            addOnSlug: li.addOn.slug,
-            entitlementKey: li.addOn.entitlementKey,
-            amountPerUnit: li.addOn.amountPerUnit,
-            quantity: li.quantity,
-          },
+          offlineReference: `QTY:${li.quantity}`,
         },
       });
     }
@@ -1100,7 +1137,7 @@ export async function createPlanOrderService(
     taxLabel: planGst.taxLabel,
     gstRegistered: planGst.gstRegistered,
     prefill: {
-      name: tenant.businessName,
+      name: tenant.tenantName,
       email: tenant.email,
       contact: tenant.phone || "",
     },
@@ -1160,7 +1197,7 @@ export async function fulfillPlanOrderByOrderId({
 
   const txResult = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw(
-      Prisma.sql`SELECT "id" FROM "tenant_subscription" WHERE "tenantId" = ${tenantId} FOR UPDATE`,
+      Prisma.sql`SELECT "tenantId" FROM "tenant_subscription" WHERE "tenantId" = ${tenantId} FOR UPDATE`,
     );
     await tx.$queryRaw(
       Prisma.sql`SELECT "id" FROM "payments" WHERE "id" = ${planPaymentPreview.id} FOR UPDATE`,
@@ -1180,7 +1217,7 @@ export async function fulfillPlanOrderByOrderId({
           where: { tenantId },
           include: {
             plan: true,
-            pendingPlan: { select: { id: true, name: true, slug: true } },
+            pendingPlan: { select: { id: true, name: true } },
           },
         }),
         tx.invoice.findFirst({
@@ -1222,7 +1259,7 @@ export async function fulfillPlanOrderByOrderId({
     const previousPlanName = sub?.plan?.name || sub?.currentPlan || null;
     const oldRazorpaySubscriptionId = sub?.razorpaySubscriptionId || null;
 
-    const billingCycle = planPayment.billingCycle || "MONTHLY";
+    const billingCycle = planPayment.billingType || "MONTHLY";
     const activation = computeActivationPeriod({
       sub,
       newPlan: plan,
@@ -1279,14 +1316,14 @@ export async function fulfillPlanOrderByOrderId({
       },
       include: {
         plan: true,
-        pendingPlan: { select: { id: true, name: true, slug: true } },
+        pendingPlan: { select: { id: true, name: true } },
       },
     });
 
     await tx.cancellationSurvey.deleteMany({ where: { tenantId } });
 
-    const planInvoiceNumber = await generateInvoiceNumber(tx);
-    const planInvoiceUrl = `/invoices/${planInvoiceNumber}.pdf`;
+    const planInvoiceNumber = generateInvoiceNumber();
+    const planInvoiceUrl = `/uploads/invoices/${planInvoiceNumber}.pdf`;
 
     await tx.payment.update({
       where: { id: planPayment.id },
@@ -1295,7 +1332,7 @@ export async function fulfillPlanOrderByOrderId({
         razorpaySignature,
         status: "SUCCESS",
         paymentMethod: resolvedPaymentMethod,
-        invoiceNumber: planInvoiceNumber,
+        paidAt: now,
         invoiceUrl: planInvoiceUrl,
       },
     });
@@ -1305,20 +1342,19 @@ export async function fulfillPlanOrderByOrderId({
         tenantId,
         invoiceNumber: planInvoiceNumber,
         paymentId: planPayment.id,
-        planSlug: plan.slug,
         planName: plan.name,
         billingCycle,
         purchaseType: "PLAN",
         baseAmount: planPayment.baseAmount,
-        taxRate: planPayment.taxRate,
-        taxAmount: planPayment.taxAmount,
-        amount: planPayment.amount,
+        gstEnabled: Number(planPayment.gstPercent || 0) > 0,
+        gstPercent: planPayment.gstPercent,
+        gstAmount: planPayment.gstAmount,
+        amount: planPayment.totalAmount,
         currency: planPayment.currency || "INR",
         status: "paid",
-        paidAt: now,
         billingPeriodStart: activation.periodStart,
         billingPeriodEnd: activation.periodEnd,
-        invoiceUrl: planInvoiceUrl,
+        pdfUrl: planInvoiceUrl,
       },
     });
 
@@ -1332,9 +1368,13 @@ export async function fulfillPlanOrderByOrderId({
         ? await tx.planAddOn.findUnique({ where: { id: bp.addOnId } })
         : null;
 
-      const quantity = Math.max(1, Number(bp.metadata?.quantity || 1));
-      const bundledInvNumber = await generateInvoiceNumber(tx);
-      const bundledInvUrl = `/invoices/${bundledInvNumber}.pdf`;
+      const parsedQty = bp.offlineReference?.startsWith("QTY:")
+        ? Number(bp.offlineReference.slice(4))
+        : Math.round(Number(bp.baseAmount || 0) / Number(addOn?.price || 1));
+      const quantity = Math.max(1, Number.isFinite(parsedQty) ? parsedQty : 1);
+
+      const bundledInvNumber = generateInvoiceNumber();
+      const bundledInvUrl = `/uploads/invoices/${bundledInvNumber}.pdf`;
       const bundledRzpPaymentId = `${razorpayPaymentId}:BUNDLED:${bp.id}`;
 
       await tx.payment.update({
@@ -1344,17 +1384,14 @@ export async function fulfillPlanOrderByOrderId({
           razorpaySignature,
           status: "SUCCESS",
           paymentMethod: resolvedPaymentMethod,
-          invoiceNumber: bundledInvNumber,
+          paidAt: now,
           invoiceUrl: bundledInvUrl,
         },
       });
 
       if (bp.purchaseType === "TOPUP" || addOn?.type === "ONE_TIME_TOPUP") {
-        const entitlementKey =
-          addOn?.entitlementKey || bp.metadata?.entitlementKey;
-        const amountPerUnit = Number(
-          addOn?.amountPerUnit ?? bp.metadata?.amountPerUnit ?? 0,
-        );
+        const entitlementKey = addOn?.entitlementKey;
+        const amountPerUnit = extractAddOnUnits(addOn);
         const totalCredits = amountPerUnit * quantity;
 
         if (entitlementKey && totalCredits > 0) {
@@ -1366,20 +1403,20 @@ export async function fulfillPlanOrderByOrderId({
             tenantId,
             invoiceNumber: bundledInvNumber,
             paymentId: bp.id,
-            planSlug: addOn?.slug || bp.metadata?.addOnSlug || "topup",
-            planName: addOn?.name || bp.metadata?.addOnName || "Credit Top-Up",
+            addOnId: addOn?.id || bp.addOnId,
+            planName: addOn?.name || bp.planName || "Credit Top-Up",
             billingCycle: "ONE_TIME",
             purchaseType: "TOPUP",
             baseAmount: bp.baseAmount,
-            taxRate: bp.taxRate,
-            taxAmount: bp.taxAmount,
-            amount: bp.amount,
+            gstEnabled: Number(bp.gstPercent || 0) > 0,
+            gstPercent: bp.gstPercent,
+            gstAmount: bp.gstAmount,
+            amount: bp.totalAmount,
             currency: bp.currency || "INR",
             status: "paid",
-            paidAt: now,
             billingPeriodStart: now,
-            billingPeriodEnd: null,
-            invoiceUrl: bundledInvUrl,
+            billingPeriodEnd: activation.periodEnd,
+            pdfUrl: bundledInvUrl,
           },
         });
 
@@ -1387,16 +1424,16 @@ export async function fulfillPlanOrderByOrderId({
         fulfilledAddOns.push({
           purchaseType: "TOPUP",
           addOnId: addOn?.id || bp.addOnId,
-          addOnName: addOn?.name || bp.metadata?.addOnName,
+          addOnName: addOn?.name || bp.planName,
           entitlementKey,
           quantity,
           totalCredits,
-          amount: bp.amount,
+          amount: bp.totalAmount,
           invoiceNumber: bundledInvNumber,
         });
       } else {
         const addOnCycle =
-          addOn?.billingCycle || bp.billingCycle || billingCycle;
+          addOn?.billingCycle || bp.billingType || billingCycle;
         const addOnExpiresAt =
           addOnCycle === billingCycle
             ? activation.periodEnd
@@ -1419,20 +1456,20 @@ export async function fulfillPlanOrderByOrderId({
             tenantId,
             invoiceNumber: bundledInvNumber,
             paymentId: bp.id,
-            planSlug: addOn?.slug || bp.metadata?.addOnSlug || "addon",
-            planName: addOn?.name || bp.metadata?.addOnName || "Plan Add-On",
+            addOnId: addOn?.id || bp.addOnId,
+            planName: addOn?.name || bp.planName || "Plan Add-On",
             billingCycle: addOnCycle,
             purchaseType: "ADDON",
             baseAmount: bp.baseAmount,
-            taxRate: bp.taxRate,
-            taxAmount: bp.taxAmount,
-            amount: bp.amount,
+            gstEnabled: Number(bp.gstPercent || 0) > 0,
+            gstPercent: bp.gstPercent,
+            gstAmount: bp.gstAmount,
+            amount: bp.totalAmount,
             currency: bp.currency || "INR",
             status: "paid",
-            paidAt: now,
             billingPeriodStart: now,
             billingPeriodEnd: addOnExpiresAt,
-            invoiceUrl: bundledInvUrl,
+            pdfUrl: bundledInvUrl,
           },
         });
 
@@ -1440,11 +1477,11 @@ export async function fulfillPlanOrderByOrderId({
         fulfilledAddOns.push({
           purchaseType: "ADDON",
           addOnId: addOn?.id || bp.addOnId,
-          addOnName: addOn?.name || bp.metadata?.addOnName,
-          entitlementKey: addOn?.entitlementKey || bp.metadata?.entitlementKey,
+          addOnName: addOn?.name || bp.planName,
+          entitlementKey: addOn?.entitlementKey,
           quantity,
           expiresAt: addOnExpiresAt,
-          amount: bp.amount,
+          amount: bp.totalAmount,
           invoiceNumber: bundledInvNumber,
         });
       }
@@ -1499,7 +1536,7 @@ export async function fulfillPlanOrderByOrderId({
 
   const actorName =
     meta.actorName ||
-    txResult.updatedTenant.businessName ||
+    txResult.updatedTenant.tenantName ||
     txResult.updatedTenant.email;
 
   await logTenantAudit({
@@ -1517,7 +1554,7 @@ export async function fulfillPlanOrderByOrderId({
       planId: txResult.plan.id,
       planName: txResult.plan.name,
       billingCycle: txResult.billingCycle,
-      amount: txResult.planPayment.amount,
+      amount: txResult.planPayment.totalAmount,
       invoiceNumber: txResult.planInvoice.invoiceNumber,
       razorpayOrderId,
       razorpayPaymentId,
@@ -1584,7 +1621,7 @@ export async function fulfillPlanOrderByOrderId({
         ? "Plan Switched"
         : "New Plan Activated",
     message: `${
-      txResult.updatedTenant.businessName || txResult.updatedTenant.email
+      txResult.updatedTenant.tenantName || txResult.updatedTenant.email
     } paid ₹${txResult.planInvoice.amount} for the ${txResult.plan.name} (${
       txResult.billingCycle
     }) plan.`,
@@ -1789,7 +1826,7 @@ export async function createPlanSubscriptionService(
     gstRegistered: gst.gstRegistered,
     currency: "INR",
     prefill: {
-      name: tenant.businessName,
+      name: tenant.tenantName,
       email: tenant.email,
       contact: tenant.phone || "",
     },
@@ -1858,7 +1895,7 @@ export async function verifyPlanSubscriptionService(
 
   const txResult = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw(
-      Prisma.sql`SELECT "id" FROM "tenant_subscription" WHERE "tenantId" = ${tenantId} FOR UPDATE`,
+      Prisma.sql`SELECT "tenantId" FROM "tenant_subscription" WHERE "tenantId" = ${tenantId} FOR UPDATE`,
     );
 
     const existingPayment = await tx.payment.findUnique({
@@ -1871,7 +1908,7 @@ export async function verifyPlanSubscriptionService(
           where: { tenantId },
           include: {
             plan: true,
-            pendingPlan: { select: { id: true, name: true, slug: true } },
+            pendingPlan: { select: { id: true, name: true } },
           },
         }),
         tx.invoice.findFirst({
@@ -1941,8 +1978,8 @@ export async function verifyPlanSubscriptionService(
           })
         : tenant;
 
-    const invoiceNumber = await generateInvoiceNumber(tx);
-    const invoiceUrl = `/invoices/${invoiceNumber}.pdf`;
+    const invoiceNumber = generateInvoiceNumber();
+    const invoiceUrl = `/uploads/invoices/${invoiceNumber}.pdf`;
 
     const paymentRecord = existingPayment
       ? await tx.payment.update({
@@ -1951,7 +1988,7 @@ export async function verifyPlanSubscriptionService(
             razorpaySignature: razorpay_signature,
             status: "SUCCESS",
             paymentMethod,
-            invoiceNumber,
+            paidAt: now,
             invoiceUrl,
           },
         })
@@ -1959,26 +1996,21 @@ export async function verifyPlanSubscriptionService(
           data: {
             tenantId,
             planId: plan.id,
+            planName: plan.name,
+            billingType: billingCycle,
             purchaseType: "PLAN",
             razorpayPaymentId: razorpay_payment_id,
             razorpaySignature: razorpay_signature,
             baseAmount: gst.baseAmount,
-            taxRate: gst.taxRate,
-            taxAmount: gst.taxAmount,
-            amount: gst.totalAmount,
+            gstPercent: gst.taxRate,
+            gstAmount: gst.taxAmount,
+            totalAmount: gst.totalAmount,
             currency: "INR",
             status: "SUCCESS",
             paymentMethod,
-            billingCycle,
-            invoiceNumber,
+            paidAt: now,
             invoiceUrl,
-            notes: razorpay_subscription_id,
-            metadata: {
-              planName: plan.name,
-              planSlug: plan.slug,
-              billingCycle,
-              razorpaySubscriptionId: razorpay_subscription_id,
-            },
+            offlineReference: razorpay_subscription_id,
           },
         });
 
@@ -1987,20 +2019,19 @@ export async function verifyPlanSubscriptionService(
         tenantId,
         invoiceNumber,
         paymentId: paymentRecord.id,
-        planSlug: plan.slug,
         planName: plan.name,
         billingCycle,
         purchaseType: "PLAN",
         baseAmount: gst.baseAmount,
-        taxRate: gst.taxRate,
-        taxAmount: gst.taxAmount,
+        gstEnabled: Number(gst.taxRate || 0) > 0,
+        gstPercent: gst.taxRate,
+        gstAmount: gst.taxAmount,
         amount: gst.totalAmount,
         currency: "INR",
         status: "paid",
-        paidAt: now,
         billingPeriodStart: activation.periodStart,
         billingPeriodEnd: activation.periodEnd,
-        invoiceUrl,
+        pdfUrl: invoiceUrl,
       },
     });
 
@@ -2039,7 +2070,7 @@ export async function verifyPlanSubscriptionService(
       },
       include: {
         plan: true,
-        pendingPlan: { select: { id: true, name: true, slug: true } },
+        pendingPlan: { select: { id: true, name: true } },
       },
     });
 
@@ -2084,7 +2115,7 @@ export async function verifyPlanSubscriptionService(
 
   const actorName =
     meta.actorName ||
-    txResult.updatedTenant.businessName ||
+    txResult.updatedTenant.tenantName ||
     txResult.updatedTenant.email;
 
   await logTenantAudit({
@@ -2148,7 +2179,7 @@ export async function verifyPlanSubscriptionService(
     type: "payment_received",
     title: "Autopay Subscription Activated",
     message: `${
-      txResult.updatedTenant.businessName || txResult.updatedTenant.email
+      txResult.updatedTenant.tenantName || txResult.updatedTenant.email
     } activated ${txResult.plan.name} (${
       txResult.billingCycle
     } Autopay) — ₹${txResult.invoice.amount}.`,

@@ -7,17 +7,38 @@ import razorpay from "../../../config/razorpay.js";
 import { getUsageSummary } from "../../../lib/entitlements/usage.service.js";
 import { calculateGST as rawCalculateGST } from "../../../lib/billing.js";
 import {
+  generateInvoiceNumber,
   generateInvoicePDF,
   getInvoiceSettings,
 } from "../../../lib/invoice.js";
 import {
   cancelRazorpaySubscriptionBestEffort,
   DAY_MS,
+  extractAddOnUnits,
   getPlanPriceForCycle,
 } from "../../../lib/billingPeriod.js";
 import { logTenantAudit } from "../../audit/tenant.audit.js";
+import { createSuperAdminNotification } from "../../superadmin-notifications/superadminNotification.service.js";
+import {
+  sendCancellationConfirmedEmail,
+  sendCancellationAdminAlertEmail,
+  sendReactivationConfirmedEmail,
+  sendSubscriptionPausedEmail,
+  sendSubscriptionResumedEmail,
+} from "../../email/index.js";
+import { HttpError } from "../../../lib/utils/http.error.js";
+import logger from "../../../config/logger.js";
 
 const INVOICE_DIR = path.resolve("uploads/invoices");
+
+const toSlug = (value) =>
+  value
+    ? String(value)
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+    : null;
 
 async function calculateGST(amount) {
   const res = await rawCalculateGST(amount);
@@ -62,16 +83,6 @@ async function getGSTSettings() {
     currency: settings?.currency || "INR",
   };
 }
-import { createSuperAdminNotification } from "../../superadmin-notifications/superadminNotification.service.js";
-import {
-  sendCancellationConfirmedEmail,
-  sendCancellationAdminAlertEmail,
-  sendReactivationConfirmedEmail,
-  sendSubscriptionPausedEmail,
-  sendSubscriptionResumedEmail,
-} from "../../email/index.js";
-import { HttpError } from "../../../lib/utils/http.error.js";
-import logger from "../../../config/logger.js";
 
 /**
  * GET /tenant/billing/overview (and /tenant/billing/details)
@@ -88,7 +99,7 @@ export async function getBillingOverviewService(tenantId) {
         where: { id: tenantId },
         select: {
           id: true,
-          businessName: true,
+          tenantName: true,
           email: true,
           phone: true,
           address: true,
@@ -101,7 +112,6 @@ export async function getBillingOverviewService(tenantId) {
                 select: {
                   id: true,
                   name: true,
-                  slug: true,
                   monthlyPrice: true,
                   quarterlyPrice: true,
                   annualPrice: true,
@@ -181,10 +191,18 @@ export async function getBillingOverviewService(tenantId) {
     }
   }
 
+  const pendingPlanPayload = sub?.pendingPlan
+    ? {
+        ...sub.pendingPlan,
+        slug: toSlug(sub.pendingPlan.name),
+      }
+    : null;
+
   return {
     tenant: {
       id: tenant.id,
-      businessName: tenant.businessName,
+      tenantName: tenant.tenantName,
+      businessName: tenant.tenantName,
       email: tenant.email,
       phone: tenant.phone,
       address: tenant.address,
@@ -192,21 +210,23 @@ export async function getBillingOverviewService(tenantId) {
       createdAt: tenant.createdAt,
     },
     subscription: {
-      id: sub?.id || null,
+      id: sub?.tenantId || null,
+      tenantId: sub?.tenantId || tenant.id,
       planId: sub?.planId || null,
       currentPlan: sub?.plan?.name || sub?.currentPlan || null,
-      planSlug: sub?.plan?.slug || null,
+      planSlug: toSlug(sub?.plan?.name || sub?.currentPlan),
       billingCycle: sub?.billingCycle || null,
-      subscriptionStatus: sub?.subscriptionStatus || "inactive",
+      subscriptionStatus: sub?.subscriptionStatus || "expired",
       planActivatedAt: sub?.planActivatedAt || null,
       planPeriodStart: sub?.planPeriodStart || null,
       planPeriodEnd: sub?.planPeriodEnd || null,
       daysRemaining,
       autopayEnabled: Boolean(sub?.autopayEnabled),
+      autopayMethod: sub?.autopayMethod || null,
       razorpaySubscriptionId: sub?.razorpaySubscriptionId || null,
       pendingPlanId: sub?.pendingPlanId || null,
       pendingBillingCycle: sub?.pendingBillingCycle || null,
-      pendingPlan: sub?.pendingPlan || null,
+      pendingPlan: pendingPlanPayload,
       isInGracePeriod,
       gracePeriodDays: sub?.gracePeriodDays ?? null,
       gracePeriodEnd: sub?.gracePeriodEnd || null,
@@ -214,7 +234,7 @@ export async function getBillingOverviewService(tenantId) {
       graceDebtDays: sub?.graceDebtDays || 0,
       isFreeOverrideActive,
       freeUntilDate: sub?.freeUntilDate || null,
-      freeAccessNote: sub?.freeAccessNote || null,
+      freeAccessNote: null,
       cancelRequestedAt: sub?.cancelRequestedAt || null,
       cancellationReason: sub?.cancellationReason || null,
       dataDeletionDate: sub?.dataDeletionDate || null,
@@ -224,48 +244,57 @@ export async function getBillingOverviewService(tenantId) {
       ? {
           id: sub.plan.id,
           name: sub.plan.name,
-          slug: sub.plan.slug,
+          slug: toSlug(sub.plan.name),
           description: sub.plan.description,
           planType: sub.plan.planType,
           visibility: sub.plan.visibility,
+          badgeText: sub.plan.badgeText || null,
           monthlyPrice: sub.plan.monthlyPrice,
           quarterlyPrice: sub.plan.quarterlyPrice,
           annualPrice: sub.plan.annualPrice,
-          features: sub.plan.features,
+          entitlements: sub.plan.entitlements || {},
+          features: sub.plan.entitlements || {},
         }
       : null,
     entitlements: usageSummary?.entitlements || usageSummary || null,
     usage: usageSummary?.usage || usageSummary || null,
     usageWindow: usageSummary?.usageWindow || null,
     creditPools: usageSummary?.creditPools || {},
-    activeAddOns: tenantAddOns.map((ta) => ({
-      id: ta.id,
-      addOnId: ta.addOnId,
-      name: ta.addOn?.name || null,
-      slug: ta.addOn?.slug || null,
-      type: ta.addOn?.type || null,
-      entitlementKey: ta.addOn?.entitlementKey || null,
-      amountPerUnit: ta.addOn?.amountPerUnit || 0,
-      quantity: ta.quantity,
-      totalGranted:
-        Number(ta.addOn?.amountPerUnit || 0) * Number(ta.quantity || 1),
-      billingCycle: ta.addOn?.billingCycle || null,
-      status: ta.status,
-      source: ta.source,
-      autopayEnabled: Boolean(
-        ta.razorpaySubscriptionId && ta.status === "active",
-      ),
-      startsAt: ta.startsAt,
-      expiresAt: ta.expiresAt,
-      cancelledAt: ta.cancelledAt,
-    })),
+    activeAddOns: tenantAddOns.map((ta) => {
+      const unitsPerQty = extractAddOnUnits(ta.addOn);
+      return {
+        id: ta.id,
+        addOnId: ta.addOnId,
+        name: ta.addOn?.name || null,
+        key: ta.addOn?.key || null,
+        slug: ta.addOn?.key || null,
+        type: ta.addOn?.type || null,
+        entitlementKey: ta.addOn?.entitlementKey || null,
+        entitlementValue: ta.addOn?.entitlementValue ?? null,
+        amountPerUnit: unitsPerQty,
+        quantity: ta.quantity,
+        totalGranted: unitsPerQty * Number(ta.quantity || 1),
+        billingCycle: ta.addOn?.billingCycle || null,
+        status: ta.status,
+        source: ta.source,
+        autopayEnabled: Boolean(
+          ta.razorpaySubscriptionId && ta.status === "active",
+        ),
+        startsAt: ta.startsAt,
+        expiresAt: ta.expiresAt,
+        cancelledAt:
+          ta.status === "cancelled" || ta.status === "cancel_at_period_end"
+            ? ta.updatedAt
+            : null,
+      };
+    }),
     invoices,
     payments,
     tax: {
       taxRate: gstSettings.gstRegistered ? gstSettings.taxRate : 0,
       taxLabel: gstSettings.taxLabel,
       gstRegistered: gstSettings.gstRegistered,
-      gstNumber: gstSettings.gstNumber || null,
+      gstNumber: gstSettings.companyGstNumber || gstSettings.gstNumber || null,
       sacCode: gstSettings.sacCode || null,
       currency: gstSettings.currency || "INR",
     },
@@ -349,6 +378,8 @@ export async function cancelSubscriptionService(
 
   const newStatus =
     sub.subscriptionStatus === "trialing" ? "trialing" : "cancel_at_period_end";
+  const surveyPlanName = sub.plan?.name || sub.currentPlan || "Unknown";
+  const surveyBillingCycle = sub.billingCycle || "MONTHLY";
 
   const updatedSub = await prisma.$transaction(async (tx) => {
     const updated = await tx.tenantSubscription.update({
@@ -369,25 +400,15 @@ export async function cancelSubscriptionService(
       update: {
         reason,
         feedback,
-        wouldReturn,
-        missingFeature,
-        switchedTo,
-        priceFeedback,
-        rating,
-        planAtCancel: sub.plan?.name || sub.currentPlan || null,
-        billingType: sub.billingCycle || null,
+        currentPlan: surveyPlanName,
+        billingCycle: surveyBillingCycle,
       },
       create: {
         tenantId,
         reason,
         feedback,
-        wouldReturn,
-        missingFeature,
-        switchedTo,
-        priceFeedback,
-        rating,
-        planAtCancel: sub.plan?.name || sub.currentPlan || null,
-        billingType: sub.billingCycle || null,
+        currentPlan: surveyPlanName,
+        billingCycle: surveyBillingCycle,
       },
     });
 
@@ -396,12 +417,13 @@ export async function cancelSubscriptionService(
 
   const planDisplayName =
     updatedSub.plan?.name || updatedSub.currentPlan || "Subscription";
+  const tenantDisplayName = tenant.tenantName || tenant.email;
 
   await logTenantAudit({
     tenantId,
     actorType: "TENANT",
     actorId: meta.actorId || tenantId,
-    actorName: meta.actorName || tenant.businessName || tenant.email,
+    actorName: meta.actorName || tenantDisplayName,
     action: AuditAction.PLAN_CANCELLED,
     module: AuditModule.BILLING,
     targetId: updatedSub.planId,
@@ -416,6 +438,9 @@ export async function cancelSubscriptionService(
       feedback,
       rating,
       wouldReturn,
+      missingFeature,
+      switchedTo,
+      priceFeedback,
       previousStatus: sub.subscriptionStatus,
       newStatus,
       accessUntil: updatedSub.planPeriodEnd,
@@ -425,17 +450,18 @@ export async function cancelSubscriptionService(
   try {
     if (tenant.email) {
       await sendCancellationConfirmedEmail(tenant.email, {
-        tenantName: tenant.businessName || tenant.email,
+        tenantName: tenantDisplayName,
         planName: planDisplayName,
         accessUntil: updatedSub.planPeriodEnd,
         reason,
       });
     }
 
-    const adminEmail = process.env.SUPER_ADMIN_EMAIL || process.env.SMTP_FROM_EMAIL;
+    const adminEmail =
+      process.env.SUPER_ADMIN_EMAIL || process.env.SMTP_FROM_EMAIL;
     if (adminEmail) {
       await sendCancellationAdminAlertEmail(adminEmail, {
-        companyName: tenant.businessName || tenant.email,
+        companyName: tenantDisplayName,
         tenantEmail: tenant.email,
         planName: planDisplayName,
         billingType: updatedSub.billingCycle,
@@ -459,9 +485,7 @@ export async function cancelSubscriptionService(
   await createSuperAdminNotification({
     type: "subscription_cancelled",
     title: "Subscription Cancelled",
-    message: `${
-      tenant.businessName || tenant.email
-    } cancelled their ${planDisplayName} plan. Reason: ${reason}`,
+    message: `${tenantDisplayName} cancelled their ${planDisplayName} plan. Reason: ${reason}`,
     tenantId,
     metadata: {
       planId: updatedSub.planId,
@@ -530,6 +554,7 @@ export async function reactivateSubscriptionService(tenantId, meta = {}) {
         subscriptionStatus: "active",
         cancelRequestedAt: null,
         cancellationReason: null,
+        reactivatedAt: now,
       },
       include: { plan: true },
     });
@@ -540,12 +565,13 @@ export async function reactivateSubscriptionService(tenantId, meta = {}) {
 
   const planDisplayName =
     updatedSub.plan?.name || updatedSub.currentPlan || "Subscription";
+  const tenantDisplayName = tenant.tenantName || tenant.email;
 
   await logTenantAudit({
     tenantId,
     actorType: "TENANT",
     actorId: meta.actorId || tenantId,
-    actorName: meta.actorName || tenant.businessName || tenant.email,
+    actorName: meta.actorName || tenantDisplayName,
     action: AuditAction.SUBSCRIPTION_REACTIVATED,
     module: AuditModule.BILLING,
     targetId: updatedSub.planId,
@@ -562,7 +588,7 @@ export async function reactivateSubscriptionService(tenantId, meta = {}) {
   try {
     if (tenant.email) {
       await sendReactivationConfirmedEmail(tenant.email, {
-        tenantName: tenant.businessName || tenant.email,
+        tenantName: tenantDisplayName,
         planName: planDisplayName,
         periodEnd: updatedSub.planPeriodEnd,
       });
@@ -577,9 +603,7 @@ export async function reactivateSubscriptionService(tenantId, meta = {}) {
   await createSuperAdminNotification({
     type: "subscription_reactivated",
     title: "Subscription Reactivated",
-    message: `${
-      tenant.businessName || tenant.email
-    } reactivated their ${planDisplayName} plan.`,
+    message: `${tenantDisplayName} reactivated their ${planDisplayName} plan.`,
     tenantId,
     metadata: {
       planId: updatedSub.planId,
@@ -654,12 +678,13 @@ export async function pauseSubscriptionService(tenantId, meta = {}) {
 
   const planDisplayName =
     updatedSub.plan?.name || updatedSub.currentPlan || "Subscription";
+  const tenantDisplayName = tenant.tenantName || tenant.email;
 
   await logTenantAudit({
     tenantId,
     actorType: "TENANT",
     actorId: meta.actorId || tenantId,
-    actorName: meta.actorName || tenant.businessName || tenant.email,
+    actorName: meta.actorName || tenantDisplayName,
     action: AuditAction.SUBSCRIPTION_PAUSED,
     module: AuditModule.BILLING,
     targetId: updatedSub.planId,
@@ -676,7 +701,7 @@ export async function pauseSubscriptionService(tenantId, meta = {}) {
   try {
     if (tenant.email) {
       await sendSubscriptionPausedEmail(tenant.email, {
-        tenantName: tenant.businessName || tenant.email,
+        tenantName: tenantDisplayName,
         planName: planDisplayName,
         periodEnd: updatedSub.planPeriodEnd,
       });
@@ -691,9 +716,7 @@ export async function pauseSubscriptionService(tenantId, meta = {}) {
   await createSuperAdminNotification({
     type: "subscription_paused",
     title: "Subscription Paused",
-    message: `${
-      tenant.businessName || tenant.email
-    } paused their ${planDisplayName} plan.`,
+    message: `${tenantDisplayName} paused their ${planDisplayName} plan.`,
     tenantId,
     metadata: {
       planId: updatedSub.planId,
@@ -786,18 +809,20 @@ export async function resumeSubscriptionService(tenantId, meta = {}) {
     data: {
       subscriptionStatus: restoredStatus,
       autopayEnabled: Boolean(rzpResumedActive && restoredStatus === "active"),
+      reactivatedAt: now,
     },
     include: { plan: true },
   });
 
   const planDisplayName =
     updatedSub.plan?.name || updatedSub.currentPlan || "Subscription";
+  const tenantDisplayName = tenant.tenantName || tenant.email;
 
   await logTenantAudit({
     tenantId,
     actorType: "TENANT",
     actorId: meta.actorId || tenantId,
-    actorName: meta.actorName || tenant.businessName || tenant.email,
+    actorName: meta.actorName || tenantDisplayName,
     action: AuditAction.SUBSCRIPTION_REACTIVATED,
     module: AuditModule.BILLING,
     targetId: updatedSub.planId,
@@ -814,7 +839,7 @@ export async function resumeSubscriptionService(tenantId, meta = {}) {
   try {
     if (tenant.email) {
       await sendSubscriptionResumedEmail(tenant.email, {
-        tenantName: tenant.businessName || tenant.email,
+        tenantName: tenantDisplayName,
         planName: planDisplayName,
         periodEnd: updatedSub.planPeriodEnd,
       });
@@ -829,9 +854,7 @@ export async function resumeSubscriptionService(tenantId, meta = {}) {
   await createSuperAdminNotification({
     type: "subscription_resumed",
     title: "Subscription Resumed",
-    message: `${
-      tenant.businessName || tenant.email
-    } resumed their ${planDisplayName} plan.`,
+    message: `${tenantDisplayName} resumed their ${planDisplayName} plan.`,
     tenantId,
     metadata: {
       planId: updatedSub.planId,
@@ -922,8 +945,24 @@ async function resolveInvoicePdfPath(invoice, tenant) {
   let filePath = path.join(INVOICE_DIR, `${invoice.invoiceNumber}.pdf`);
   if (!fs.existsSync(filePath)) {
     const gstSettings = await getGSTSettings();
-    const generated = await generateInvoicePDF(invoice, tenant, gstSettings);
+    const tenantForPdf = {
+      ...tenant,
+      businessName: tenant.tenantName || tenant.businessName || tenant.email,
+    };
+    const generated = await generateInvoicePDF(
+      invoice,
+      tenantForPdf,
+      gstSettings,
+    );
     filePath = generated.filePath;
+    if (generated.fileUrl && invoice.pdfUrl !== generated.fileUrl) {
+      await prisma.invoice
+        .update({
+          where: { id: invoice.id },
+          data: { pdfUrl: generated.fileUrl },
+        })
+        .catch(() => {});
+    }
   }
   return {
     filePath,
@@ -988,47 +1027,36 @@ export async function getTenantInvoicePdfByPaymentIdService(
   let invoice = await prisma.invoice.findFirst({
     where: {
       tenantId,
-      OR: [
-        { paymentId: payment.id },
-        ...(payment.invoiceNumber
-          ? [{ invoiceNumber: payment.invoiceNumber }]
-          : []),
-      ],
+      paymentId: payment.id,
     },
   });
 
-  if (!invoice && payment.invoiceNumber) {
+  if (!invoice) {
+    const gstSettings = await getGSTSettings();
+    const periodDate = payment.paidAt || payment.createdAt || new Date();
+    const invoiceNumber = generateInvoiceNumber();
     invoice = await prisma.invoice.create({
       data: {
         tenantId,
-        invoiceNumber: payment.invoiceNumber,
+        invoiceNumber,
         paymentId: payment.id,
-        planName:
-          payment.metadata?.planName ||
-          payment.metadata?.addOnName ||
-          "SudoReply Subscription",
-        planSlug:
-          payment.metadata?.planSlug || payment.metadata?.addOnSlug || null,
-        billingCycle: payment.billingCycle,
         purchaseType: payment.purchaseType || "PLAN",
+        addOnId: payment.addOnId || null,
+        planName: payment.planName || "SudoReply Subscription",
+        billingCycle: payment.billingType || "MONTHLY",
         baseAmount: payment.baseAmount,
-        taxRate: payment.taxRate,
-        taxAmount: payment.taxAmount,
-        amount: payment.amount,
+        gstEnabled: Number(payment.gstAmount || 0) > 0,
+        gstPercent: payment.gstPercent || 0,
+        gstAmount: payment.gstAmount || 0,
+        gstType: gstSettings.gstType || "CGST_SGST",
+        amount: payment.totalAmount,
         currency: payment.currency || "INR",
         status: "paid",
-        paidAt: payment.createdAt,
-        invoiceUrl: `/invoices/${payment.invoiceNumber}.pdf`,
+        billingPeriodStart: periodDate,
+        billingPeriodEnd: periodDate,
+        offlineReference: payment.offlineReference || null,
       },
     });
-  }
-
-  if (!invoice) {
-    throw new HttpError(
-      404,
-      "Invoice not found for this payment.",
-      "INVOICE_NOT_FOUND",
-    );
   }
 
   return resolveInvoicePdfPath(invoice, tenant);

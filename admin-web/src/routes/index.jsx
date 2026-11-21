@@ -7,7 +7,7 @@ import AdminLayout from "../layouts/AdminLayout";
 import Dashboard from "../pages/dashboard/Dashboard";
 import Tenants from "../pages/Tenants/TenantsPage";
 import Reports from "../pages/dashboard/Reports";
-import SubscriptionPlans from "../pages/dashboard/SubscriptionPlans";
+import SubscriptionPlans from "../pages/SubscriptionPlans/SubscriptionPlansPage";
 import Settings from "../pages/dashboard/Settings";
 import NotFound from "../pages/NotFound";
 import ResetPasswordPage from "../pages/auth/ResetPasswordPage";

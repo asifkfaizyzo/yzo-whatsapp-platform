@@ -1,128 +1,106 @@
 // admin-web/src/api/plan.js (do not remove this comment)
-import api from "./axios";
+import api from './axios';
 
-export const getPlans = async () => {
-  try {
-    const res = await api.get("/plans");
-    return { success: true, data: res.data.data };
-  } catch (err) {
-    return {
-      success: false,
-      message: err.response?.data?.message || "Failed to fetch plans",
-    };
-  }
+/**
+ * Fetch Entitlement Registry metadata (canonical entitlement definitions & catalogs)
+ */
+export const getRegistry = async () => {
+  const response = await api.get('/plans/registry');
+  return response.data;
 };
 
-export const createPlan = async (data) => {
-  try {
-    const res = await api.post("/plans", data);
-    return { success: true, data: res.data.data };
-  } catch (err) {
-    return {
-      success: false,
-      message: err.response?.data?.message || "Failed to create plan",
-    };
-  }
+/**
+ * List all subscription plans with optional filter query parameters
+ * @param {Object} params { status, planType, visibility, customTenantId, search }
+ */
+export const getPlans = async (params = {}) => {
+  const response = await api.get('/plans', { params });
+  return response.data;
 };
 
-export const updatePlan = async (id, data) => {
-  try {
-    const res = await api.put(`/plans/${id}`, data);
-    return { success: true, data: res.data.data };
-  } catch (err) {
-    return {
-      success: false,
-      message: err.response?.data?.message || "Failed to update plan",
-    };
-  }
+/**
+ * Fetch single plan details by ID
+ * @param {string} id 
+ */
+export const getPlan = async (id) => {
+  const response = await api.get(`/plans/${id}`);
+  return response.data;
 };
 
+/**
+ * Create a new subscription plan
+ * @param {Object} planData 
+ */
+export const createPlan = async (planData) => {
+  const response = await api.post('/plans', planData);
+  return response.data;
+};
+
+/**
+ * Update an existing subscription plan
+ * @param {string} id 
+ * @param {Object} planData 
+ */
+export const updatePlan = async (id, planData) => {
+  const response = await api.put(`/plans/${id}`, planData);
+  return response.data;
+};
+
+/**
+ * Toggle active/inactive status for a plan
+ * @param {string} id 
+ */
 export const togglePlanStatus = async (id) => {
-  try {
-    const res = await api.patch(`/plans/${id}/toggle-status`);
-    return { success: true, data: res.data.data };
-  } catch (err) {
-    return {
-      success: false,
-      message: err.response?.data?.message || "Failed to toggle status",
-    };
-  }
+  const response = await api.patch(`/plans/${id}/toggle-status`);
+  return response.data;
 };
 
+/**
+ * Reorder all plans
+ * @param {Array<string>} orderedIds Complete list of plan IDs in desired order
+ */
+export const reorderPlans = async (orderedIds) => {
+  const response = await api.patch('/plans/reorder', { orderedIds });
+  return response.data;
+};
+
+/**
+ * Delete a subscription plan (blocked if active subscribers exist)
+ * @param {string} id 
+ */
 export const deletePlan = async (id) => {
-  try {
-    const res = await api.delete(`/plans/${id}`);
-    return { success: true, message: res.data.message };
-  } catch (err) {
-    return {
-      success: false,
-      message: err.response?.data?.message || "Failed to delete plan",
-    };
-  }
+  const response = await api.delete(`/plans/${id}`);
+  return response.data;
 };
 
-export const getFeatures = async () => {
-  try {
-    const res = await api.get("/plans/features");
-    return { success: true, data: res.data.data };
-  } catch (err) {
-    return {
-      success: false,
-      message: err.response?.data?.message || "Failed to fetch features",
-    };
-  }
-};
-
-export const createFeature = async (name) => {
-  try {
-    const res = await api.post("/plans/features/create", { name });
-    return { success: true, data: res.data.data };
-  } catch (err) {
-    return {
-      success: false,
-      message: err.response?.data?.message || "Failed to create feature",
-    };
-  }
-};
-
-export const deleteFeature = async (id) => {
-  try {
-    const res = await api.delete(`/plans/features/${id}`);
-    return { success: true, message: res.data.message };
-  } catch (err) {
-    return {
-      success: false,
-      message: err.response?.data?.message || "Failed to delete feature",
-    };
-  }
-};
-
-// TAX / GST SETTINGS
-
+/**
+ * Fetch global GST/Tax settings
+ */
 export const getTaxSettings = async () => {
-  try {
-    const res = await api.get("/settings/tax");
-    return { success: true, data: res.data.data };
-  } catch (err) {
-    return {
-      success: false,
-      message: err.response?.data?.message || "Failed to fetch tax settings",
-    };
-  }
+  const response = await api.get('/settings/tax');
+  return response.data;
 };
 
-export const updateTaxSettings = async (data) => {
-  try {
-    const res = await api.put("/settings/tax", data);
-    return {
-      success: true,
-      data: res.data.data,
-      message: res.data.message,
-    };
-  } catch (err) {
-    return {
-      success: false,
-      message: err.response?.data?.message || "Failed to update tax settings",
-    };
-  }
+/**
+ * Update global GST/Tax settings
+ * @param {Object} taxData 
+ */
+export const updateTaxSettings = async (taxData) => {
+  const response = await api.put('/settings/tax', taxData);
+  return response.data;
 };
+
+const planApi = {
+  getRegistry,
+  getPlans,
+  getPlan,
+  createPlan,
+  updatePlan,
+  togglePlanStatus,
+  reorderPlans,
+  deletePlan,
+  getTaxSettings,
+  updateTaxSettings,
+};
+
+export default planApi;

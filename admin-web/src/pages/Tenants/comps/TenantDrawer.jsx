@@ -48,8 +48,13 @@ export default function TenantDrawer({
   const contactCount = tenant._count?.contacts ?? 0;
   const broadcastCount = tenant._count?.broadcasts ?? 0;
   const daysLeft = getDaysRemaining(
-    tenant.planPeriodEnd || tenant.subscription?.currentPeriodEnd,
+    tenant.planPeriodEnd || tenant.subscription?.planPeriodEnd || tenant.subscription?.currentPeriodEnd,
   );
+
+  // V2 Plan Entitlements Lookup
+  const entitlements = tenant.subscription?.plan?.entitlements || tenant.plan?.entitlements || {};
+  const maxAgentsRaw = entitlements.maxAgents;
+  const maxAgentsDisplay = maxAgentsRaw === -1 || maxAgentsRaw == null ? "∞" : maxAgentsRaw;
 
   const isBlocked = tenant.status === "BLOCKED" || tenant.isBlocked;
 
@@ -256,7 +261,7 @@ export default function TenantDrawer({
                   {userCount}
                 </p>
                 <p className="text-[10px] text-slate-400 mt-0.5">
-                  of {tenant.plan?.maxAgents || "∞"} max
+                  of {maxAgentsDisplay} max
                 </p>
               </div>
               <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 text-center">

@@ -48,10 +48,10 @@ export const getLoggedInTenant = async (req, res) => {
         subscription: {
           select: {
             planId: true,
+            currentPlan: true,
             billingCycle: true,
             subscriptionStatus: true,
-            isTrial: true,
-            trialEndsAt: true,
+            planActivatedAt: true,
             planPeriodStart: true,
             planPeriodEnd: true,
             gracePeriodEnd: true,
@@ -60,20 +60,41 @@ export const getLoggedInTenant = async (req, res) => {
             cancelRequestedAt: true,
             pendingPlanId: true,
             pendingBillingCycle: true,
+            dataDeletionDate: true,
             plan: {
               select: {
                 id: true,
                 name: true,
-                slug: true,
-                type: true,
+                planType: true,
+                visibility: true,
+                status: true,
+                badgeText: true,
               },
             },
           },
         },
       },
     });
+    const subData = tenantRow?.subscription
+      ? {
+          ...tenantRow.subscription,
+          planName:
+            tenantRow.subscription.plan?.name ||
+            tenantRow.subscription.currentPlan ||
+            null,
+          isTrial: tenantRow.subscription.subscriptionStatus === "trialing",
+          trialEndsAt:
+            tenantRow.subscription.subscriptionStatus === "trialing"
+              ? tenantRow.subscription.planPeriodEnd
+              : null,
+        }
+      : {};
     const tenant = tenantRow
-      ? { ...tenantRow, ...tenantRow.subscription }
+      ? {
+          ...tenantRow,
+          ...subData,
+          subscription: tenantRow.subscription ? subData : null,
+        }
       : null;
 
     if (!tenant) {

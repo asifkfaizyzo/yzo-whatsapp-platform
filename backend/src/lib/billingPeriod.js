@@ -332,7 +332,14 @@ export async function getOrCreateRazorpayPlanForSubscriptionPlan(
   }
 
   const gst = await calculateGST(baseAmount);
-  const amountInPaise = Math.round(gst.totalAmount * 100);
+  const taxRate = Number(gst.taxRate ?? gst.gstPercent ?? 0);
+  const taxAmount = Number(gst.taxAmount ?? gst.gstAmount ?? 0);
+  const gstRegistered =
+    gst.gstRegistered !== undefined
+      ? Boolean(gst.gstRegistered)
+      : Boolean(gst.gstEnabled ?? taxRate > 0);
+  const taxLabel = gst.taxLabel || "GST";
+  const amountInPaise = Math.round(Number(gst.totalAmount) * 100);
 
   const rzpPlan = await razorpay.plans.create({
     period: cfg.period,
@@ -342,17 +349,17 @@ export async function getOrCreateRazorpayPlanForSubscriptionPlan(
       amount: amountInPaise,
       currency: "INR",
       description: `${plan.description || plan.name} - ${cfg.label} Subscription${
-        gst.gstRegistered ? ` (Incl. ${gst.taxRate}% ${gst.taxLabel})` : ""
+        gstRegistered ? ` (Incl. ${taxRate}% ${taxLabel})` : ""
       }`,
     },
     notes: {
       kind: "SUBSCRIPTION_PLAN",
       planId: plan.id,
-      slug: plan.slug,
+      planName: plan.name,
       billingCycle,
       baseAmount: String(baseAmount),
-      taxRate: String(gst.taxRate),
-      taxAmount: String(gst.taxAmount),
+      taxRate: String(taxRate),
+      taxAmount: String(taxAmount),
       totalAmount: String(gst.totalAmount),
     },
   });
@@ -366,7 +373,7 @@ export async function getOrCreateRazorpayPlanForSubscriptionPlan(
 
   logger.info("Created Razorpay plan for SubscriptionPlan", {
     planId: plan.id,
-    slug: plan.slug,
+    planName: plan.name,
     billingCycle,
     razorpayPlanId: rzpPlan.id,
     totalAmount: gst.totalAmount,
@@ -413,7 +420,14 @@ export async function getOrCreateRazorpayPlanForAddOn(
   }
 
   const gst = await calculateGST(baseAmount);
-  const amountInPaise = Math.round(gst.totalAmount * 100);
+  const taxRate = Number(gst.taxRate ?? gst.gstPercent ?? 0);
+  const taxAmount = Number(gst.taxAmount ?? gst.gstAmount ?? 0);
+  const gstRegistered =
+    gst.gstRegistered !== undefined
+      ? Boolean(gst.gstRegistered)
+      : Boolean(gst.gstEnabled ?? taxRate > 0);
+  const taxLabel = gst.taxLabel || "GST";
+  const amountInPaise = Math.round(Number(gst.totalAmount) * 100);
 
   const rzpPlan = await razorpay.plans.create({
     period: cfg.period,
@@ -423,17 +437,17 @@ export async function getOrCreateRazorpayPlanForAddOn(
       amount: amountInPaise,
       currency: "INR",
       description: `${addOn.description || addOn.name} - ${cfg.label} Add-On${
-        gst.gstRegistered ? ` (Incl. ${gst.taxRate}% ${gst.taxLabel})` : ""
+        gstRegistered ? ` (Incl. ${taxRate}% ${taxLabel})` : ""
       }`,
     },
     notes: {
       kind: "PLAN_ADDON",
       addOnId: addOn.id,
-      slug: addOn.slug,
+      key: addOn.key,
       billingCycle: addOn.billingCycle,
       baseAmount: String(baseAmount),
-      taxRate: String(gst.taxRate),
-      taxAmount: String(gst.taxAmount),
+      taxRate: String(taxRate),
+      taxAmount: String(taxAmount),
       totalAmount: String(gst.totalAmount),
     },
   });
@@ -447,7 +461,7 @@ export async function getOrCreateRazorpayPlanForAddOn(
 
   logger.info("Created Razorpay plan for PlanAddOn", {
     addOnId: addOn.id,
-    slug: addOn.slug,
+    key: addOn.key,
     billingCycle: addOn.billingCycle,
     razorpayPlanId: rzpPlan.id,
     totalAmount: gst.totalAmount,
@@ -488,6 +502,28 @@ export async function cancelRazorpaySubscriptionBestEffort(
       error: err?.error?.description || err?.message || "Cancel failed",
     };
   }
+}
+
+/**
+ * Extracts numeric units from PlanAddOn.entitlementValue (handles number, numeric string,boolean, or JSON object).
+ */
+export function extractAddOnUnits(addOn) {
+  if (!addOn) return 0;
+  const val = addOn.entitlementValue;
+  if (typeof val === "number" && Number.isFinite(val)) return val;
+  if (typeof val === "boolean") return val ? 1 : 0;
+  if (typeof val === "string") {
+    const parsed = Number(val);
+    return Number.isFinite(parsed) ? parsed : 1;
+  }
+  if (val && typeof val === "object") {
+    const candidate = val.value ?? val.amount ?? val.units ?? val.count;
+    if (typeof candidate === "number" && Number.isFinite(candidate)) {
+      return candidate;
+    }
+  }
+  if (typeof addOn.amountPerUnit === "number") return addOn.amountPerUnit;
+  return 1;
 }
 
 // Aliases for billing period calculations

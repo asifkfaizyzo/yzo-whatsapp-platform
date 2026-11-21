@@ -73,14 +73,18 @@ const SUBSCRIPTION_INCLUDE = {
   subscription: {
     select: {
       planId: true,
+      currentPlan: true,
       subscriptionStatus: true,
       billingCycle: true,
-      isFreeTrial: true,
-      isComplimentary: true,
+      planActivatedAt: true,
       planPeriodStart: true,
       planPeriodEnd: true,
+      gracePeriodDays: true,
       gracePeriodEnd: true,
-      cancelAtPeriodEnd: true,
+      freeUntilDate: true,
+      autopayEnabled: true,
+      cancelRequestedAt: true,
+      cancellationReason: true,
       pendingPlanId: true,
       pendingBillingCycle: true,
       dataDeletionDate: true,
@@ -88,8 +92,10 @@ const SUBSCRIPTION_INCLUDE = {
         select: {
           id: true,
           name: true,
-          slug: true,
-          type: true,
+          planType: true,
+          visibility: true,
+          status: true,
+          badgeText: true,
         },
       },
     },
@@ -103,21 +109,38 @@ const sanitizeTenant = (tenant) => {
     if (key in tenant) safe[key] = tenant[key];
   }
   if (tenant.subscription) {
-    safe.planId = tenant.subscription.planId || null;
-    safe.planName = tenant.subscription.plan?.name || null;
-    safe.planSlug = tenant.subscription.plan?.slug || null;
-    safe.subscriptionStatus = tenant.subscription.subscriptionStatus || null;
-    safe.billingCycle = tenant.subscription.billingCycle || null;
-    safe.isFreeTrial = Boolean(tenant.subscription.isFreeTrial);
-    safe.isComplimentary = Boolean(tenant.subscription.isComplimentary);
-    safe.planPeriodStart = tenant.subscription.planPeriodStart || null;
-    safe.planPeriodEnd = tenant.subscription.planPeriodEnd || null;
-    safe.gracePeriodEnd = tenant.subscription.gracePeriodEnd || null;
-    safe.cancelAtPeriodEnd = Boolean(tenant.subscription.cancelAtPeriodEnd);
-    safe.pendingPlanId = tenant.subscription.pendingPlanId || null;
-    safe.pendingBillingCycle = tenant.subscription.pendingBillingCycle || null;
-    safe.dataDeletionDate = tenant.subscription.dataDeletionDate || null;
-    safe.subscription = tenant.subscription;
+    const sub = tenant.subscription;
+    const isTrialing = sub.subscriptionStatus === "trialing";
+    const isComp = Boolean(
+      sub.freeUntilDate && new Date(sub.freeUntilDate) > new Date(),
+    );
+    const isCancelAtEnd =
+      sub.subscriptionStatus === "cancel_at_period_end" ||
+      Boolean(sub.cancelRequestedAt);
+
+    safe.planId = sub.planId || null;
+    safe.planName = sub.plan?.name || sub.currentPlan || null;
+    safe.planType = sub.plan?.planType || null;
+    safe.subscriptionStatus = sub.subscriptionStatus || "expired";
+    safe.billingCycle = sub.billingCycle || null;
+    safe.isFreeTrial = isTrialing;
+    safe.isComplimentary = isComp;
+    safe.freeUntilDate = sub.freeUntilDate || null;
+    safe.autopayEnabled = Boolean(sub.autopayEnabled);
+    safe.planPeriodStart = sub.planPeriodStart || null;
+    safe.planPeriodEnd = sub.planPeriodEnd || null;
+    safe.gracePeriodEnd = sub.gracePeriodEnd || null;
+    safe.cancelAtPeriodEnd = isCancelAtEnd;
+    safe.cancelRequestedAt = sub.cancelRequestedAt || null;
+    safe.pendingPlanId = sub.pendingPlanId || null;
+    safe.pendingBillingCycle = sub.pendingBillingCycle || null;
+    safe.dataDeletionDate = sub.dataDeletionDate || null;
+    safe.subscription = {
+      ...sub,
+      isFreeTrial: isTrialing,
+      isComplimentary: isComp,
+      cancelAtPeriodEnd: isCancelAtEnd,
+    };
   }
   safe.setup = getSetupStatus(tenant);
   return safe;
