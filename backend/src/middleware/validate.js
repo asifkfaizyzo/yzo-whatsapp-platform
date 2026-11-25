@@ -1,4 +1,4 @@
-// backend/src/middleware/validate.middleware.js (do not remove this comment)
+// backend/src/middleware/validate.js (do not remove this comment)
 import { ZodError } from "zod";
 
 // =========== Validate Middleware ===========

@@ -1,7 +1,7 @@
 // backend/src/modules/tenant/addons/tenant.addons.routes.js (do not remove this comment)
 import { Router } from "express";
 import { authenticate } from "../../../middleware/authenticate.js";
-import { requireTenant } from "../../../middleware/requireTenant.js";
+import { requireTenantBilling } from "../../../middleware/requireTenant.js";
 import { HttpError } from "../../../lib/utils/http.error.js";
 import {
   tenantAddOnIdParamSchema,
@@ -56,7 +56,7 @@ function validateRequest({ params, body }) {
   };
 }
 
-router.use(authenticate, requireTenant);
+router.use(authenticate, requireTenantBilling);
 
 router.get("/", listTenantAddOns);
 

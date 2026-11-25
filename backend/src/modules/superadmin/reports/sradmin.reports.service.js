@@ -156,14 +156,17 @@ export const getReportKPIsService = async ({ startDate, endDate }) => {
   // Active tenants count
   const [totalTenantsCount, activeTenantsCount, prevActiveTenantsCount] =
     await Promise.all([
-      prisma.tenant.count(),
+      prisma.tenant.count({ where: { accountStatus: { not: "DELETED" } } }),
       prisma.tenant.count({
-        where: { status: "APPROVED", isActive: true },
+        where: {
+          accountStatus: "ACTIVE",
+          subscription: { subscriptionStatus: { in: ["TRIALING", "ACTIVE"] } },
+        },
       }),
       prisma.tenant.count({
         where: {
-          status: "APPROVED",
-          isActive: true,
+          accountStatus: "ACTIVE",
+          subscription: { subscriptionStatus: { in: ["TRIALING", "ACTIVE"] } },
           createdAt: { lte: prevEnd },
         },
       }),
@@ -211,8 +214,10 @@ export const getReportKPIsService = async ({ startDate, endDate }) => {
     }),
     prisma.tenant.count({
       where: {
-        OR: [{ status: "BLOCKED" }, { isActive: false }],
-        updatedAt: { gte: start, lte: end },
+        OR: [
+          { blockedAt: { gte: start, lte: end } },
+          { deletedAt: { gte: start, lte: end } },
+        ],
       },
     }),
   ]);
@@ -220,8 +225,13 @@ export const getReportKPIsService = async ({ startDate, endDate }) => {
   // Gateway Nodes online (tenants with whatsappPhoneId configured)
   const configuredNodesCount = await prisma.tenant.count({
     where: {
-      whatsapp: { whatsappPhoneId: { not: null, not: "" } },
-      isActive: true,
+      whatsapp: {
+        AND: [
+          { whatsappPhoneId: { not: null } },
+          { whatsappPhoneId: { not: "" } },
+        ],
+      },
+      accountStatus: "ACTIVE",
     },
   });
 
@@ -564,7 +574,7 @@ export const getReportDeliveryService = async ({ startDate, endDate }) => {
 
   // Low delivery rate tenants (< 85%) with at least 5 messages dispatched
   const tenants = await prisma.tenant.findMany({
-    where: { isActive: true },
+    where: { accountStatus: "ACTIVE" },
     select: { id: true, tenantName: true },
   });
 
@@ -629,7 +639,7 @@ export const getReportTenantsService = async ({
 }) => {
   const { start, end } = getPeriodDates(startDate, endDate);
 
-  const tenantWhere = {};
+  const tenantWhere = { accountStatus: { not: "DELETED" } };
   if (search) {
     tenantWhere.OR = [
       { tenantName: { contains: search, mode: "insensitive" } },
@@ -651,7 +661,6 @@ export const getReportTenantsService = async ({
 
   const tenantRows = await Promise.all(
     tenants.map(async (t) => {
-      Object.assign(t, t?.subscription);
       const totalMsgs = await prisma.message.count({
         where: {
           createdAt: { gte: start, lte: end },
@@ -704,7 +713,7 @@ export const getReportTenantsService = async ({
         deliveryRate: deliveryPct, // null when 0 messages sent
         lastActive: latestMsg?.createdAt || t.updatedAt,
         status:
-          !t.isActive || t.status === "BLOCKED"
+          t.accountStatus !== "ACTIVE"
             ? "BLOCKED"
             : deliveryPct !== null && deliveryPct < 85
               ? "ATTENTION"
@@ -717,23 +726,28 @@ export const getReportTenantsService = async ({
     .sort((a, b) => b.messagesDispatched - a.messagesDispatched)
     .slice(0, 10);
 
-  const plans = await prisma.plan.findMany({
-    where: { status: { not: "DISCONTINUED" } },
+  const plans = await prisma.subscriptionPlan.findMany({
+    where: { status: { not: "ARCHIVED" } },
     orderBy: { sortOrder: "asc" },
-    include: { _count: { select: { subscriptions: true } } },
+    include: { _count: { select: { tenantSubscriptions: true } } },
   });
 
   const totalTenantCount = tenants.length || 1;
   const planDistribution = plans.map((p) => ({
     name: p.name,
-    count: p._count.subscriptions,
-    pct: Number(((p._count.subscriptions / totalTenantCount) * 100).toFixed(1)),
+    count: p._count.tenantSubscriptions,
+    pct: Number(((p._count.tenantSubscriptions / totalTenantCount) * 100).toFixed(1)),
   }));
 
   const [newTenantsCount, churnedTenants] = await Promise.all([
     prisma.tenant.count({ where: { createdAt: { gte: start, lte: end } } }),
     prisma.tenant.count({
-      where: { isActive: false, updatedAt: { gte: start, lte: end } },
+      where: {
+        OR: [
+          { blockedAt: { gte: start, lte: end } },
+          { deletedAt: { gte: start, lte: end } },
+        ],
+      },
     }),
   ]);
 
@@ -755,11 +769,19 @@ export const getReportTenantsService = async ({
 export const getReportSystemHealthService = async () => {
   // Query tenants that have configured whatsappPhoneId
   const tenantsWithWabaRaw = await prisma.tenant.findMany({
-    where: { whatsapp: { whatsappPhoneId: { not: null, not: "" } } },
+    where: {
+      accountStatus: { not: "DELETED" },
+      whatsapp: {
+        AND: [
+          { whatsappPhoneId: { not: null } },
+          { whatsappPhoneId: { not: "" } },
+        ],
+      },
+    },
     select: {
       id: true,
       tenantName: true,
-      isActive: true,
+      accountStatus: true,
       whatsapp: { select: { whatsappPhoneId: true } },
     },
     take: 10,
@@ -779,7 +801,7 @@ export const getReportSystemHealthService = async () => {
         id: `Node-${String(idx + 1).padStart(2, "0")}`,
         tenantName: t.tenantName || "Tenant Connection",
         phoneId: t.whatsappPhoneId,
-        status: t.isActive ? "Online" : "Offline",
+        status: t.accountStatus === "ACTIVE" ? "Online" : "Offline",
         dispatches: msgCount,
       };
     }),

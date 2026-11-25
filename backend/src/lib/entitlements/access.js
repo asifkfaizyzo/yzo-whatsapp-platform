@@ -16,6 +16,8 @@ import {
   markMediaAssetDeleted,
   removeMediaAssetRow,
 } from "./storage.service.js";
+import { ACCESS_CODES } from "../access/index.js";
+
 
 export {
   BYTES_PER_MB,
@@ -26,7 +28,9 @@ export {
   removeMediaAssetRow,
 };
 
+
 const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+
 
 /**
  * Normalizes optional context argument so callers can pass either `{ ctx }` or `ctx` directly.
@@ -43,6 +47,30 @@ const resolveContextArg = async (tenantId, ctxOrOpts) => {
   return getTenantSubscriptionContext(tenantId);
 };
 
+
+const NOT_OPERATIONAL_REASON =
+  "Your account is not active right now. Renew your plan or contact your account owner.";
+
+
+/**
+ * Fail-closed gate. The context must carry an `access` verdict (set by
+ * getTenantSubscriptionContext) saying the tenant may use the app.
+ * A missing verdict is treated as "no".
+ * Returns null when allowed, or a ready-made denial result.
+ */
+const operationalGate = (context) => {
+  if (context?.access?.canUseApp === true) return null;
+  return {
+    allowed: false,
+    status: 403,
+    code: ACCESS_CODES.ACCOUNT_NOT_OPERATIONAL,
+    value: null,
+    reason: NOT_OPERATIONAL_REASON,
+    message: NOT_OPERATIONAL_REASON,
+  };
+};
+
+
 export const checkFeatureAccess = async (tenantId, featureKey, ctxOrOpts) => {
   if (typeof featureKey !== "string" || !featureKey.trim()) {
     const reason = "A feature key is required";
@@ -57,6 +85,9 @@ export const checkFeatureAccess = async (tenantId, featureKey, ctxOrOpts) => {
   }
   const key = featureKey.trim();
   const context = await resolveContextArg(tenantId, ctxOrOpts);
+  const denied = operationalGate(context);
+  if (denied) return denied;
+
 
   const meta = getEntitlementMeta(key);
   if (meta) {
@@ -66,6 +97,7 @@ export const checkFeatureAccess = async (tenantId, featureKey, ctxOrOpts) => {
     else if (meta.type === "STRING_ARRAY")
       allowed = Array.isArray(ent.value) && ent.value.length > 0;
     else allowed = ent.isUnlimited || Number(ent.value) > 0;
+
 
     const reason = allowed
       ? null
@@ -79,6 +111,7 @@ export const checkFeatureAccess = async (tenantId, featureKey, ctxOrOpts) => {
       message: reason,
     };
   }
+
 
   // By name: an integration or a channel
   const upper = key.toUpperCase();
@@ -125,6 +158,7 @@ export const checkFeatureAccess = async (tenantId, featureKey, ctxOrOpts) => {
   };
 };
 
+
 /** Checks whether a specific messaging channel (WHATSAPP | INSTAGRAM | MESSENGER) is allowed. */
 export const checkChannelAccess = async (tenantId, channel, ctxOrOpts) => {
   if (typeof channel !== "string" || !channel.trim()) {
@@ -140,6 +174,10 @@ export const checkChannelAccess = async (tenantId, channel, ctxOrOpts) => {
   }
   const upper = channel.trim().toUpperCase();
   const context = await resolveContextArg(tenantId, ctxOrOpts);
+  const denied = operationalGate(context);
+  if (denied) return { ...denied, value: false };
+
+
   const list =
     resolveEntitlementFromContext(context, "allowedChannels").value ?? [];
   const allowed = Array.isArray(list) && list.includes(upper);
@@ -155,6 +193,7 @@ export const checkChannelAccess = async (tenantId, channel, ctxOrOpts) => {
     message: reason,
   };
 };
+
 
 /** Read-only check for STATIC / METERED limits (never writes). `requiredCount` may be fractional (storage MB). */
 export const checkLimitAccess = async (
@@ -184,12 +223,20 @@ export const checkLimitAccess = async (
       message: reason,
     };
   }
+
+
+  const ctx = await resolveContextArg(tenantId, ctxOrOpts);
+  const denied = operationalGate(ctx);
+  if (denied) return denied;
+
+
   if (meta.usage !== "STATIC" && meta.usage !== "METERED") {
     return { allowed: true, status: 200, code: null, reason: null, message: null };
   }
 
-  const ctx = await resolveContextArg(tenantId, ctxOrOpts);
+
   const u = await getUsage(tenantId, limitKey, { ctx });
+
 
   if (meta.usage === "STATIC") {
     if (u.isUnlimited) {
@@ -221,6 +268,7 @@ export const checkLimitAccess = async (
       message: reason,
     };
   }
+
 
   if (u.isUnlimited) {
     return {
@@ -256,7 +304,9 @@ export const checkLimitAccess = async (
   };
 };
 
+
 export const checkMeteredAccess = checkLimitAccess;
+
 
 /** Pre-upload storage check, in exact bytes. Call after multer (size known); delete the file if denied. */
 export const checkStorageAccess = async (
@@ -265,10 +315,15 @@ export const checkStorageAccess = async (
   ctxOrOpts,
 ) => {
   const context = await resolveContextArg(tenantId, ctxOrOpts);
+  const denied = operationalGate(context);
+  if (denied) return denied;
+
+
   const ent = resolveEntitlementFromContext(context, "maxStorageMb");
   const usedBytes = await getStorageUsedBytes(tenantId);
   const usedMb = round2(usedBytes / BYTES_PER_MB);
   const incomingMb = round2(incomingBytes / BYTES_PER_MB);
+
 
   if (ent.isUnlimited) {
     return {
@@ -303,6 +358,7 @@ export const checkStorageAccess = async (
   };
 };
 
+
 /** Check + consume in ONE atomic step (no separate check). Use this for metered actions. */
 export const enforceAndConsumeQuota = async (
   tenantId,
@@ -322,6 +378,10 @@ export const enforceAndConsumeQuota = async (
     };
   }
   const ctx = await resolveContextArg(tenantId, ctxOrOpts);
+  const denied = operationalGate(ctx);
+  if (denied) return denied;
+
+
   const result = await consumeQuota(tenantId, limitKey, count, { ctx });
   if (!result.success) {
     const reason = `Monthly ${meta.label} quota exhausted (${result.remaining} remaining, ${count} needed). Buy a top-up or upgrade your plan.`;

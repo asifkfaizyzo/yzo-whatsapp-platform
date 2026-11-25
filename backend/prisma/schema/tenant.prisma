@@ -27,15 +27,36 @@ model Tenant {
   googleId         String?   @unique
   facebookId       String?   @unique
   timezone    String?  @default("Asia/Kolkata")
-  status      TenantStatus @default(PENDING)
-  isActive    Boolean  @default(true)
-  onboardingStep      Int     @default(1)
-  onboardingCompleted Boolean @default(false)
+  // ── Status axes ──
+  onboardingStatus      OnboardingStatus @default(PENDING)
+  accountStatus         AccountStatus    @default(ACTIVE)
+  onboardingStep        Int              @default(1) // UI resume pointer for the profile wizard only
+  onboardingCompletedAt DateTime?
+  pendingExpiresAt      DateTime?
+  staleWarningSentAt    DateTime?
+  createdVia            TenantCreatedVia @default(SELF)
+  // ── Activity ──
+  lastLoginAt           DateTime?
+  // ── Account block / delete ──
+  blockedAt             DateTime?
+  blockedBy             String?
+  blockedReason         String?   @db.Text
+  lastUnblockedAt       DateTime?
+  deletedBy             String?
+  // Original identifiers, filled only on delete. The live columns above are nulled so they can be reused.
+  deletedEmail          String?
+  deletedUsername       String?
+  deletedGoogleId       String?
+  deletedFacebookId     String?
+  // ── Password lifecycle ──
+  mustChangePassword    Boolean   @default(false)
+  passwordChangedAt     DateTime?
+  tempPasswordEnc       String?   @db.Text
+  tempPasswordExpiresAt DateTime?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
   // ── 1:1 Related Tables ──
-  auth         TenantAuth?
   whatsapp     TenantWhatsApp?
   social       TenantSocial?
   zoho         TenantZoho?
@@ -63,7 +84,7 @@ model Tenant {
   mediaAssets   MediaAsset[]
   invoices          Invoice[]
   cancellationSurvey    CancellationSurvey?
-  dataDeletions         TenantDataDeletion[]
+  subscriptionIntents   SubscriptionIntent[]
   auditLogs         AuditLog[] @relation("TenantAuditLogs")
   emailLogs         EmailLog[]
   googleSheetConnection GoogleSheetConnection?
@@ -74,25 +95,15 @@ model Tenant {
   ecommerceOrders       EcommerceOrder[]
   botFaqs               BotFaq[]
 
-  @@index([status])
+  @@index([onboardingStatus])
+  @@index([accountStatus])
+  @@index([pendingExpiresAt])
+  @@index([lastLoginAt])
+  @@index([createdAt])
   @@map("tenants")
 }
 
-// ─────────────────────────────────────────────
-// Auth — login providers, email verification, OTP
-// ─────────────────────────────────────────────
-model TenantAuth {
-  tenantId       String    @id @unique
-  tenant         Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  googleId       String?   @unique
-  facebookId     String?   @unique
-  authProvider   String    @default("LOCAL")
-  isEmailVerified Boolean  @default(false)
-  otpHash        String?
-  otpExpiresAt   DateTime?
 
-  @@map("tenant_auth")
-}
 
 // ─────────────────────────────────────────────
 // WhatsApp — Meta Business API credentials

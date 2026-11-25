@@ -1,83 +1,28 @@
 // backend/src/middleware/requireUser.js (do not remove this comment)
 
 /**
- * User (Agent) role guard.
+ * User (agent) role guards.
  *
- * Must be used AFTER authenticate middleware.
- * Loads the user from DB and checks:
- *   - Actor type is USER
- *   - User exists and is active
- *   - Parent tenant is not BLOCKED and is active
+ * Must be used AFTER authenticate. Same guard, different route class:
  *
- * Sets on req:
- *   req.user     � User record with tenant info
- *   req.userId   � user's database ID
- *   req.tenantId � parent tenant's ID (for scoping queries)
+ *   requireUser                - FULL_APP (blocked with ACCOUNT_NOT_OPERATIONAL
+ *                                when the workspace is expired / not operational)
+ *   requireUserMinimal         - AUTH_ONLY (still works on an expired workspace)
+ *   requireUserPasswordChange  - AUTH_ONLY, and still usable while a
+ *                                password change is forced
+ *
+ * Agents never get billing or setup routes.
+ *
+ * Sets on req: user, userId, tenantId, access.
  */
 
-import prisma from "../config/prisma.js";
-import { error } from "../utils/response.js";
+import { agentGuard } from "./access.guard.js";
+import { ROUTE_CLASS } from "../lib/access/access.constants.js";
 
-export const requireUser = async (req, res, next) => {
-  if (req.actorType !== "USER") {
-    return error(res, "Agent access required", 403);
-  }
+export const requireUser = agentGuard(ROUTE_CLASS.FULL_APP);
 
-  try {
-    const user = await prisma.user.findUnique({
-      where: { id: req.actorId },
-      select: {
-        id: true,
-        tenantId: true,
-        name: true,
-        email: true,
-        username: true,
-        isActive: true,
-        availabilityStatus: true,
-        createdAt: true,
-        updatedAt: true,
-        tenant: {
-          select: {
-            id: true,
-            tenantName: true,
-            status: true,
-            isActive: true,
-          },
-        },
-      },
-    });
+export const requireUserMinimal = agentGuard(ROUTE_CLASS.AUTH_ONLY);
 
-    if (!user) {
-      return error(res, "Agent account not found", 404);
-    }
-
-    if (!user.isActive) {
-      return error(res, "Your account has been deactivated", 403);
-    }
-
-    // Check parent tenant status
-    if (!user.tenant) {
-      return error(res, "Your workspace no longer exists", 403);
-    }
-
-    if (user.tenant.status === "BLOCKED") {
-      return error(
-        res,
-        "Your workspace has been blocked. Contact your admin.",
-        403,
-      );
-    }
-
-    if (!user.tenant.isActive) {
-      return error(res, "Your workspace has been deactivated", 403);
-    }
-
-    req.user = user;
-    req.userId = user.id;
-    req.tenantId = user.tenantId;
-
-    next();
-  } catch (err) {
-    return error(res, "Failed to verify agent account", 500);
-  }
-};
+export const requireUserPasswordChange = agentGuard(ROUTE_CLASS.AUTH_ONLY, {
+  allowPasswordChange: true,
+});

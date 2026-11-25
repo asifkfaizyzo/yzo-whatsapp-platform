@@ -1,6 +1,8 @@
 // backend/src/lib/entitlements/entitlement.service.js (do not remove this comment)
 import prisma from "../../config/prisma.js";
+import { evaluateAccess } from "../access/index.js";
 import { ENTITLEMENT_REGISTRY, getEntitlementMeta } from "./registry.js";
+
 
 // Narrow on purpose: gateway keys / OAuth tokens on tenant_subscription are never loaded here.
 const SUBSCRIPTION_CONTEXT_SELECT = {
@@ -8,24 +10,63 @@ const SUBSCRIPTION_CONTEXT_SELECT = {
   planId: true,
   billingCycle: true,
   subscriptionStatus: true,
+  planSource: true,
   planPeriodStart: true,
   planPeriodEnd: true,
-  freeUntilDate: true,
-  gracePeriodEnd: true,
+  graceEndsAt: true,
   customLimitsOverride: true,
   plan: { select: { id: true, name: true, status: true, entitlements: true } },
 };
 
+
+const NO_SUBSCRIPTION = Object.freeze({
+  subscriptionStatus: "NONE",
+  planPeriodEnd: null,
+  graceEndsAt: null,
+});
+
+
 /**
- * One round of two queries. Pass the result as `ctx` to the pure resolvers below
+ * Tenant-level verdict (not "the logged-in person"): the owner's personal
+ * mustChangePassword flag is ignored, otherwise an admin-created tenant whose owner
+ * has not changed the temp password yet would stop messaging once a plan is assigned.
+ * Returns null on any failure so that every check fails closed.
+ */
+const computeTenantAccess = (tenant, subscription, now) => {
+  try {
+    const deleted = !tenant || Boolean(tenant.deletedAt);
+    const row = {
+      onboardingStatus: tenant?.onboardingStatus ?? "PENDING",
+      accountStatus: deleted ? "DELETED" : tenant.accountStatus,
+      deletedAt: tenant?.deletedAt ?? null,
+      mustChangePassword: false,
+    };
+    return evaluateAccess(row, subscription ?? NO_SUBSCRIPTION, now);
+  } catch (err) {
+    console.error("[entitlements] evaluateAccess failed, denying:", err?.message);
+    return null;
+  }
+};
+
+
+/**
+ * One round of three queries. Pass the result as `ctx` to the pure resolvers below
  * (and to getUsage / checkLimitAccess / consumeQuota) to avoid re-fetching.
+ *
+ * `access` is the evaluateAccess verdict for the tenant; the check*()/enforce*()
+ * functions in access.js deny when access.canUseApp is not true.
  *
  * Only RECURRING add-ons shape entitlements. One-time top-ups live in TenantCreditPool.
  * PlanAddOn.isActive only controls whether an add-on can be SOLD; existing holders keep it.
+ * A cancelled add-on stays ACTIVE (AutoPay CANCELLED) until its end date.
  */
 export const getTenantSubscriptionContext = async (tenantId) => {
   const now = new Date();
-  const [subscription, activeAddOns] = await Promise.all([
+  const [tenant, subscription, activeAddOns] = await Promise.all([
+    prisma.tenant.findUnique({
+      where: { id: tenantId },
+      select: { onboardingStatus: true, accountStatus: true, deletedAt: true },
+    }),
     prisma.tenantSubscription.findUnique({
       where: { tenantId },
       select: SUBSCRIPTION_CONTEXT_SELECT,
@@ -33,7 +74,7 @@ export const getTenantSubscriptionContext = async (tenantId) => {
     prisma.tenantAddOn.findMany({
       where: {
         tenantId,
-        status: { in: ["active", "cancel_at_period_end"] },
+        status: "ACTIVE",
         addOn: { type: "RECURRING" },
         OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
       },
@@ -48,11 +89,14 @@ export const getTenantSubscriptionContext = async (tenantId) => {
       },
     }),
   ]);
-  return { subscription, activeAddOns };
+  const access = computeTenantAccess(tenant, subscription, now);
+  return { subscription, activeAddOns, access };
 };
+
 
 const unknownKey = (key) =>
   Object.assign(new Error(`Unknown entitlement key "${key}"`), { code: "UNKNOWN_ENTITLEMENT" });
+
 
 const build = (key, meta, value, source, isUnlimited = false) => ({
   key,
@@ -62,7 +106,9 @@ const build = (key, meta, value, source, isUnlimited = false) => ({
   meta,
 });
 
+
 const toArray = (v) => (Array.isArray(v) ? v : []);
+
 
 /**
  * Pure resolver. Precedence:
@@ -75,18 +121,22 @@ export const resolveEntitlementFromContext = (ctx, key) => {
   const meta = getEntitlementMeta(key);
   if (!meta) throw unknownKey(key);
 
+
   const subscription = ctx?.subscription ?? null;
   const addOns = (ctx?.activeAddOns ?? []).filter((a) => a.addOn?.entitlementKey === key);
+
 
   const override = subscription?.customLimitsOverride?.[key];
   if (override !== undefined && override !== null) {
     return build(key, meta, override, "CUSTOM_OVERRIDE", meta.type === "INT" && override === -1);
   }
 
+
   const planValue = subscription?.plan?.entitlements?.[key];
   const hasPlanValue = planValue !== undefined && planValue !== null;
   const base = hasPlanValue ? planValue : meta.default;
   const baseSource = hasPlanValue ? "BASE_PLAN" : "REGISTRY_DEFAULT";
+
 
   switch (meta.type) {
     case "INT": {
@@ -105,12 +155,14 @@ export const resolveEntitlementFromContext = (ctx, key) => {
       return build(key, meta, total, total - 0 > 0 && baseNum > 0 ? "PLAN_PLUS_ADDONS" : "ADD_ON");
     }
 
+
     case "BOOLEAN": {
       const addOnGrants = addOns.some((a) => a.addOn.entitlementValue === true);
       if (base === true) return build(key, meta, true, baseSource);
       if (addOnGrants) return build(key, meta, true, "ADD_ON");
       return build(key, meta, false, baseSource);
     }
+
 
     case "STRING_ARRAY": {
       const baseArr = toArray(base);
@@ -120,11 +172,13 @@ export const resolveEntitlementFromContext = (ctx, key) => {
       return build(key, meta, union, baseArr.length > 0 ? "PLAN_PLUS_ADDONS" : "ADD_ON");
     }
 
+
     default:
       // Unknown value type: return the base untouched rather than guessing how add-ons combine.
       return build(key, meta, base, baseSource);
   }
 };
+
 
 export const resolveAllEntitlementsFromContext = (ctx) => {
   const out = {};
@@ -134,10 +188,12 @@ export const resolveAllEntitlementsFromContext = (ctx) => {
   return out;
 };
 
+
 export const resolveEntitlement = async (tenantId, key) => {
   const ctx = await getTenantSubscriptionContext(tenantId);
   return resolveEntitlementFromContext(ctx, key);
 };
+
 
 export const resolveAllEntitlements = async (tenantId) => {
   const ctx = await getTenantSubscriptionContext(tenantId);

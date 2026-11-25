@@ -3,12 +3,34 @@
 
 // ── Tenant & Auth ──
 
-enum TenantStatus {
+enum OnboardingStatus {
   PENDING
-  ONBOARDING   
-  ACTIVE       
-  APPROVED     
+  ONBOARDING
+  COMPLETED
+}
+enum AccountStatus {
+  ACTIVE
   BLOCKED
+  DELETED
+}
+enum TenantCreatedVia {
+  SELF
+  ADMIN
+}
+// ── Sessions ──
+enum SessionPlatform {
+  WEB
+  MOBILE
+}
+enum SessionRevokeReason {
+  LOGOUT
+  REPLACED
+  FORCE_LOGOUT
+  ACCOUNT_BLOCKED
+  ACCOUNT_DELETED
+  USER_DEACTIVATED
+  PASSWORD_CHANGED
+  EXPIRED
 }
 
 enum AvailabilityStatus {
@@ -119,6 +141,7 @@ enum BroadcastStatus {
 enum PlanStatus {
   ACTIVE
   INACTIVE
+  ARCHIVED
 }
 
 enum BillingCycle {
@@ -140,18 +163,71 @@ enum AddOnType {
 }
 
 enum PaymentStatus {
+  CREATED
   PENDING
-  SUCCESS
+  AUTHORIZED
+  CAPTURED
   FAILED
+  REFUNDED
+  PARTIALLY_REFUNDED
+  CANCELLED
 }
 
 enum SubscriptionStatus {
-  trialing
-  active
-  cancel_at_period_end
-  payment_failed
-  expired
-  paused
+  NONE
+  TRIALING
+  ACTIVE
+  BLOCKED
+  EXPIRED
+}
+enum AutopayStatus {
+  PENDING
+  ENABLED
+  PAUSED
+  FAILED
+  CANCELLED
+  NOT_APPLICABLE
+}
+enum PlanSource {
+  TRIAL
+  PURCHASE
+  ADMIN_ASSIGNED
+}
+enum PaymentSource {
+  ONLINE
+  AUTOPAY
+  OFFLINE
+}
+enum PurchaseType {
+  PLAN
+  ADDON
+  TOPUP
+}
+enum PaymentFlag {
+  CHARGE_AFTER_BLOCK
+  NO_INTENT
+  PLAN_ARCHIVED
+  AMOUNT_MISMATCH
+}
+enum IntentStatus {
+  PENDING
+  FULFILLED
+  CANCELLED
+  EXPIRED
+}
+enum AddOnStatus {
+  ACTIVE
+  EXPIRED
+  REVOKED
+}
+enum AddOnSource {
+  PURCHASE
+  ADMIN_GRANT
+}
+enum CancelTaskStatus {
+  PENDING
+  DONE
+  GAVE_UP
 }
 
 enum InvoiceStatus {
@@ -340,11 +416,8 @@ enum AuditAction {
   TENANT_CREATED
   TENANT_UPDATED
   TENANT_DELETED
-  TENANT_APPROVED
   TENANT_BLOCKED
   TENANT_UNBLOCKED
-  TENANT_DEACTIVATED
-  TENANT_REACTIVATED
 
   // User Management
   USER_DEACTIVATED
@@ -415,6 +488,18 @@ enum AuditAction {
   GRACE_PERIOD_STARTED
   SUBSCRIPTION_BLOCKED
   TENANT_DATA_PURGED
+  // Tenant status rebuild
+  SESSION_REVOKED
+  FORCE_LOGOUT
+  TEMP_PASSWORD_REVEALED
+  TEMP_PASSWORD_REGENERATED
+  PLAN_ASSIGNED
+  PLAN_ARCHIVED
+  SUBSCRIPTION_UNBLOCKED
+  AUTOPAY_STATUS_CHANGED
+  PAYMENT_REFUNDED
+  PENDING_PURGED
+  CHARGE_AFTER_BLOCK
 }
 
 enum AuditModule {
@@ -427,6 +512,7 @@ enum AuditModule {
   CONVERSATIONS
   SETTINGS
   INTEGRATIONS
+  SECURITY
 }
 
 // ── Quick Replies ──

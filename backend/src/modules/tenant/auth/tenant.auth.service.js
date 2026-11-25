@@ -1,5 +1,6 @@
 // backend/src/modules/tenant/auth/tenant.auth.service.js (do not remove this comment)
 
+
 import prisma from "../../../config/prisma.js";
 import { hashPassword, comparePassword } from "../../../utils/hash.js";
 import { createTokenPair } from "../../../utils/tokens.js";
@@ -18,7 +19,7 @@ import {
   validateUsernameFormat,
   isUsernameAvailable,
   generateSuggestions,
-  parseEmailForName,            
+  parseEmailForName,
 } from "../../../utils/username.js";
 import {
   saveRefreshToken,
@@ -31,27 +32,40 @@ import { createAuditLog } from "../../audit/audit.service.js";
 import { createSuperAdminNotification } from "../../superadmin-notifications/superadminNotification.service.js";
 import { emitToSuperAdmin } from "../../../lib/socket.js";
 import { getSetupStatus } from "./tenant.setup.service.js";
+import { AuthError } from "../../../lib/access/access.errors.js";
+import {
+  ONBOARDING,
+  ACCOUNT,
+  CREATED_VIA,
+  SUBSCRIPTION_GRACE,
+} from "../../../lib/access/access.constants.js";
+import {
+  evaluateAccess,
+  effectiveSubscription,
+} from "../../../lib/access/evaluateAccess.js";
+import { getAccessSettings } from "../../../lib/access/settings.js";
+import {
+  completeCredentials,
+  pendingExpiryFrom,
+} from "../../../lib/access/writers/onboarding.writer.js";
+import {
+  runInTx,
+  lockTenant,
+} from "../../../lib/access/writers/writer.shared.js";
 
-// -----------------------------------------------------------
-// CUSTOM ERROR
-// -----------------------------------------------------------
-class AuthError extends Error {
-  constructor(message, statusCode = 400, code = null) {
-    super(message);
-    this.statusCode = statusCode;
-    this.code = code;
-    this.name = "AuthError";
-  }
-}
 
 // -----------------------------------------------------------
 // ENV GUARD
 // -----------------------------------------------------------
 const isDev = process.env.NODE_ENV !== "production";
 
+
 // -----------------------------------------------------------
 // CONSTANTS & HELPERS
 // -----------------------------------------------------------
+
+// The fields that may be returned to a client. sanitizeTenant copies ONLY
+// these keys out of a row.
 const SAFE_TENANT_SELECT = {
   id: true,
   email: true,
@@ -59,14 +73,24 @@ const SAFE_TENANT_SELECT = {
   lastName: true,
   username: true,
   tenantName: true,
-  status: true,
-  isActive: true,
+  onboardingStatus: true,
+  accountStatus: true,
   onboardingStep: true,
-  onboardingCompleted: true,
+  onboardingCompletedAt: true,
+  createdVia: true,
+  mustChangePassword: true,
   isEmailVerified: true,
   authProvider: true,
+  phone: true,
+  companySize: true,
   createdAt: true,
 };
+
+
+// What queries select. The password hash is loaded only so getSetupStatus can
+// see whether a password exists; it is never copied into a response.
+const TENANT_SELECT = { ...SAFE_TENANT_SELECT, password: true };
+
 
 // Include V2 subscription fields alongside tenant queries
 const SUBSCRIPTION_INCLUDE = {
@@ -79,14 +103,11 @@ const SUBSCRIPTION_INCLUDE = {
       planActivatedAt: true,
       planPeriodStart: true,
       planPeriodEnd: true,
-      gracePeriodDays: true,
-      gracePeriodEnd: true,
-      freeUntilDate: true,
-      autopayEnabled: true,
+      planSource: true,
+      moneyReceived: true,
+      graceEndsAt: true,
+      autopayStatus: true,
       cancelRequestedAt: true,
-      cancellationReason: true,
-      pendingPlanId: true,
-      pendingBillingCycle: true,
       dataDeletionDate: true,
       plan: {
         select: {
@@ -102,55 +123,87 @@ const SUBSCRIPTION_INCLUDE = {
   },
 };
 
+
+// A tenant with no subscription row yet is treated as subscription NONE.
+const NO_SUBSCRIPTION = Object.freeze({
+  subscriptionStatus: "NONE",
+  planPeriodEnd: null,
+  graceEndsAt: null,
+});
+
+
+// The one place this service turns a tenant row into an access decision.
+// Callers must have proven identity (password or provider token) first.
+const accessFor = (tenant, now = new Date()) =>
+  evaluateAccess(tenant, tenant.subscription || NO_SUBSCRIPTION, now);
+
+
 const sanitizeTenant = (tenant) => {
   if (!tenant) return null;
+  const now = new Date();
+
+
   const safe = {};
   for (const key of Object.keys(SAFE_TENANT_SELECT)) {
     if (key in tenant) safe[key] = tenant[key];
   }
-  if (tenant.subscription) {
-    const sub = tenant.subscription;
-    const isTrialing = sub.subscriptionStatus === "trialing";
-    const isComp = Boolean(
-      sub.freeUntilDate && new Date(sub.freeUntilDate) > new Date(),
-    );
-    const isCancelAtEnd =
-      sub.subscriptionStatus === "cancel_at_period_end" ||
-      Boolean(sub.cancelRequestedAt);
 
-    safe.planId = sub.planId || null;
-    safe.planName = sub.plan?.name || sub.currentPlan || null;
-    safe.planType = sub.plan?.planType || null;
-    safe.subscriptionStatus = sub.subscriptionStatus || "expired";
-    safe.billingCycle = sub.billingCycle || null;
-    safe.isFreeTrial = isTrialing;
-    safe.isComplimentary = isComp;
-    safe.freeUntilDate = sub.freeUntilDate || null;
-    safe.autopayEnabled = Boolean(sub.autopayEnabled);
-    safe.planPeriodStart = sub.planPeriodStart || null;
-    safe.planPeriodEnd = sub.planPeriodEnd || null;
-    safe.gracePeriodEnd = sub.gracePeriodEnd || null;
-    safe.cancelAtPeriodEnd = isCancelAtEnd;
-    safe.cancelRequestedAt = sub.cancelRequestedAt || null;
-    safe.pendingPlanId = sub.pendingPlanId || null;
-    safe.pendingBillingCycle = sub.pendingBillingCycle || null;
-    safe.dataDeletionDate = sub.dataDeletionDate || null;
-    safe.subscription = {
-      ...sub,
-      isFreeTrial: isTrialing,
-      isComplimentary: isComp,
-      cancelAtPeriodEnd: isCancelAtEnd,
-    };
-  }
+
+  const sub = tenant.subscription || null;
+  const eff = effectiveSubscription(sub || NO_SUBSCRIPTION, now);
+  const access = accessFor(tenant, now);
+
+
+  const summary = {
+    planId: sub?.planId || null,
+    planName: sub?.plan?.name || sub?.currentPlan || null,
+    planType: sub?.plan?.planType || null,
+    // Stored value, except EXPIRED / GRACE_PERIOD which follow the dates.
+    subscriptionStatus: eff.inGrace ? SUBSCRIPTION_GRACE : eff.state,
+    inGrace: eff.inGrace,
+    billingCycle: sub?.billingCycle || null,
+    planSource: sub?.planSource || null,
+    moneyReceived: Boolean(sub?.moneyReceived),
+    planActivatedAt: sub?.planActivatedAt || null,
+    planPeriodStart: sub?.planPeriodStart || null,
+    planPeriodEnd: sub?.planPeriodEnd || null,
+    graceEndsAt: sub?.graceEndsAt || null,
+    autopayStatus: sub?.autopayStatus || "NOT_APPLICABLE",
+    cancelRequestedAt: sub?.cancelRequestedAt || null,
+    dataDeletionDate: sub?.dataDeletionDate || null,
+  };
+
+
+  Object.assign(safe, summary);
+  safe.subscription = sub ? { ...summary, plan: sub.plan || null } : null;
+
+
+  // What the client may do right now. The client never derives this.
+  safe.access = {
+    state: access.state,
+    code: access.code,
+    message: access.message,
+    notice: access.notice,
+    canUseApp: access.canUseApp,
+    canUseBilling: access.canUseBilling,
+    canUseSetup: access.canUseSetup,
+    passwordChangeOnly: access.passwordChangeOnly,
+    billingOnly: access.billingOnly,
+  };
+
+
+  // `tenant` here is the full row (TENANT_SELECT), so password presence is known.
   safe.setup = getSetupStatus(tenant);
   return safe;
 };
+
 
 const buildTokenPayload = (tenant) => ({
   id: tenant.id,
   email: tenant.email,
   type: "TENANT",
 });
+
 
 const issueTokens = async (tenant) => {
   const payload = buildTokenPayload(tenant);
@@ -159,11 +212,104 @@ const issueTokens = async (tenant) => {
   return { accessToken, refreshToken };
 };
 
+
+// Throws the coded error when the tenant may not log in at all.
+const assertCanLogin = (access) => {
+  if (!access.canLogin) {
+    throw AuthError.fromCode(access.code, access.message);
+  }
+};
+
+
+// Written on every successful login. A PENDING signup also gets its
+// time limit restarted, so someone actively in the wizard is not purged.
+const touchLogin = async (tenant, now = new Date()) => {
+  const data = { lastLoginAt: now };
+  if (tenant.onboardingStatus === ONBOARDING.PENDING) {
+    const settings = await getAccessSettings({});
+    data.pendingExpiresAt = pendingExpiryFrom(now, settings);
+  }
+  await prisma.tenant.update({ where: { id: tenant.id }, data });
+};
+
+
+// PENDING -> ONBOARDING the moment username AND password both exist.
+// Call inside a transaction after the tenant row is locked.
+const completeCredentialsIfReady = async (tx, tenantId) => {
+  const row = await tx.tenant.findUnique({
+    where: { id: tenantId },
+    select: { onboardingStatus: true, username: true, password: true },
+  });
+  if (
+    row &&
+    row.onboardingStatus === ONBOARDING.PENDING &&
+    row.username &&
+    row.password
+  ) {
+    await completeCredentials(tx, tenantId);
+    return true;
+  }
+  return false;
+};
+
+
+// -- Onboarding wizard order (V2) --
+// onboardingStep is the next step the user should be shown:
+// 1 account, 2 verify email, 3 credentials/profile, 4 company, 5 workspace.
+// A submit for step N is accepted only once the pointer has reached N, and
+// the pointer never moves backwards. COMPLETED tenants re-running the setup
+// wizard (SETUP_GATE) are not bound by it.
+const MAX_WIZARD_STEP = 5;
+
+
+const assertStepReached = (tenant, step) => {
+  if (tenant.onboardingStatus === ONBOARDING.COMPLETED) return;
+  if ((tenant.onboardingStep || 1) < step) {
+    throw AuthError.fromCode(
+      "ILLEGAL_TRANSITION",
+      `Please finish the previous onboarding step first (current step ${tenant.onboardingStep || 1}, requested ${step}).`,
+    );
+  }
+};
+
+
+const nextPointer = (current, submitted) =>
+  Math.min(Math.max(current || 1, submitted + 1), MAX_WIZARD_STEP);
+
+
+// What to write on an existing tenant when a provider login/signup matches it.
+// An unverified LOCAL signup is taken over by the provider: the provider proves
+// who owns the email, so whoever typed a password at signup loses it.
+const providerLinkData = (tenant, provider, providerId) => {
+  const providerIdField = provider === "GOOGLE" ? "googleId" : "facebookId";
+  const data = {};
+
+
+  if (!tenant[providerIdField] && providerId) {
+    data[providerIdField] = providerId;
+  }
+
+
+  if (tenant.authProvider === "LOCAL" && !tenant.isEmailVerified) {
+    data.password = null;
+    data.isEmailVerified = true;
+    data.authProvider = provider;
+    data.mustChangePassword = false;
+    data.tempPasswordEnc = null;
+    data.tempPasswordExpiresAt = null;
+    data.otpHash = null;
+    data.otpExpiresAt = null;
+    data.otpAttempts = 0;
+  }
+  return data;
+};
+
+
 const checkEmailAcrossActors = async (email) => {
   const [tenant, user, superAdmin] = await Promise.all([
     prisma.tenant.findFirst({
       where: { email, deletedAt: null },
-      select: { id: true, status: true },
+      select: { id: true },
     }),
     prisma.user.findFirst({
       where: { email, deletedAt: null },
@@ -177,12 +323,14 @@ const checkEmailAcrossActors = async (email) => {
   return { tenant, user, superAdmin };
 };
 
+
 const logAuth = (fields) =>
   createAuditLog({
     module: "AUTH",
     actorName: fields.actorName || fields.actorEmail || "unknown",
     ...fields,
   }).catch(() => {});
+
 
 const notifySRAdmin = async (type, title, message, metadata) => {
   try {
@@ -192,6 +340,7 @@ const notifySRAdmin = async (type, title, message, metadata) => {
     // Non-blocking
   }
 };
+
 
 // -----------------------------------------------------------
 // 1. SIGNUP (Email + Password)
@@ -207,25 +356,27 @@ export const signupService = async ({
   const captchaOk = await verifyRecaptcha(recaptchaToken, "signup");
   if (!captchaOk) throw new AuthError("reCAPTCHA verification failed", 403);
 
+
   // -- Normalize --
   const normalizedEmail = email.toLowerCase().trim();
+
 
   // -- Check existence across all actor tables --
   const { tenant, user, superAdmin } =
     await checkEmailAcrossActors(normalizedEmail);
 
+
   if (tenant) {
     const fullTenant = await prisma.tenant.findFirst({
       where: { id: tenant.id, deletedAt: null },
       select: {
-        ...SAFE_TENANT_SELECT,
-        password: true,
-        onboardingCompleted: true,
+        ...TENANT_SELECT,
         ...SUBSCRIPTION_INCLUDE,
       },
     });
 
-    // ── Refuse email signup on OAuth-only (no-password) accounts ──
+
+    // -- Refuse email signup on OAuth-only (no-password) accounts --
     if (fullTenant && !fullTenant.password) {
       throw new AuthError(
         "This email is registered with a social login. Please sign in with your social provider.",
@@ -234,19 +385,26 @@ export const signupService = async ({
       );
     }
 
-    // ── Auto-resume incomplete onboarding ──
+
+    // -- Auto-resume an unfinished SELF signup --
+    // Only when the password proves it is the same person. A wrong password,
+    // a finished account, a blocked account and an admin-created account all
+    // fall through to the same "already exists" answer below, so this
+    // endpoint reveals no state. Admin-created tenants must use the login
+    // path (temp-password expiry and forced change are enforced there).
     if (
       fullTenant &&
-      fullTenant.status === "ONBOARDING" &&
-      !fullTenant.onboardingCompleted
+      fullTenant.createdVia === CREATED_VIA.SELF &&
+      fullTenant.onboardingStatus !== ONBOARDING.COMPLETED &&
+      fullTenant.accountStatus === ACCOUNT.ACTIVE &&
+      (await comparePassword(password, fullTenant.password))
     ) {
-      // Password is guaranteed to exist here (no-password rejected above)
-      const match = await comparePassword(password, fullTenant.password);
-      if (!match) {
-        throw new AuthError("Invalid credentials", 401);
-      }
+      assertCanLogin(accessFor(fullTenant));
+      await touchLogin(fullTenant);
+
 
       const tokens = await issueTokens(fullTenant);
+
 
       logAuth({
         actorId: fullTenant.id,
@@ -259,6 +417,7 @@ export const signupService = async ({
         tenantId: fullTenant.id,
       });
 
+
       return {
         tenant: sanitizeTenant(fullTenant),
         ...tokens,
@@ -267,6 +426,7 @@ export const signupService = async ({
         onboardingStep: fullTenant.onboardingStep,
       };
     }
+
 
     throw new AuthError(
       "An account with this email already exists. Please log in.",
@@ -286,31 +446,55 @@ export const signupService = async ({
     );
   }
 
+
   // -- Hash password --
   const hashedPassword = await hashPassword(password);
 
-  // -- Create tenant --
-  const newTenant = await prisma.tenant.create({
-    data: {
-      email: normalizedEmail,
-      password: hashedPassword,
-      status: "ONBOARDING",
-      onboardingStep: 1,
-      isActive: true,
-      isEmailVerified: false,
-    },
-    select: { ...SAFE_TENANT_SELECT, password: true, ...SUBSCRIPTION_INCLUDE },
-  });
 
-  // -- Generate and send first verification OTP --
+  // -- Generate the first verification OTP --
   const plainOtp = generateOTP();
   const hashedOtp = hashOTP(plainOtp);
   const otpExpiry = getOTPExpiry();
 
-  await prisma.tenant.update({
-    where: { id: newTenant.id },
-    data: { otpHash: hashedOtp, otpExpiresAt: otpExpiry, otpAttempts: 0 },
-  });
+
+  // -- Create tenant: PENDING until username + password both exist --
+  const now = new Date();
+  const settings = await getAccessSettings({});
+
+
+  let newTenant;
+  try {
+    newTenant = await prisma.tenant.create({
+      data: {
+        email: normalizedEmail,
+        password: hashedPassword,
+        onboardingStatus: ONBOARDING.PENDING,
+        accountStatus: ACCOUNT.ACTIVE,
+        createdVia: CREATED_VIA.SELF,
+        onboardingStep: 2, // next step to show: verify email
+        isEmailVerified: false,
+        pendingExpiresAt: pendingExpiryFrom(now, settings),
+        lastLoginAt: now,
+        otpHash: hashedOtp,
+        otpExpiresAt: otpExpiry,
+        otpAttempts: 0,
+      },
+      select: {
+        ...TENANT_SELECT,
+        ...SUBSCRIPTION_INCLUDE,
+      },
+    });
+  } catch (err) {
+    // Two simultaneous signups with the same email: the unique index decides.
+    if (err?.code === "P2002") {
+      throw new AuthError(
+        "An account with this email already exists. Please log in.",
+        409,
+      );
+    }
+    throw err;
+  }
+
 
   try {
     await sendVerificationOtpEmail(normalizedEmail, plainOtp);
@@ -321,11 +505,13 @@ export const signupService = async ({
     } else {
       console.error("[signup] OTP email send failed:", err.message);
     }
-    // Don't throw — account is created, user can request a resend
+    // Don't throw: account is created, user can request a resend
   }
+
 
   // -- Issue tokens --
   const tokens = await issueTokens(newTenant);
+
 
   // -- Audit + Notify (non-blocking) --
   logAuth({
@@ -340,6 +526,7 @@ export const signupService = async ({
     tenantId: newTenant.id,
   });
 
+
   notifySRAdmin(
     "tenant_registered",
     "New Tenant Signup",
@@ -347,12 +534,14 @@ export const signupService = async ({
     { tenantId: newTenant.id, email: normalizedEmail },
   );
 
+
   return {
     tenant: sanitizeTenant(newTenant),
     ...tokens,
     requiresOnboarding: true,
   };
 };
+
 
 // -----------------------------------------------------------
 // 2. LOGIN (Email or Username + Password)
@@ -369,30 +558,35 @@ export const loginService = async ({
   const captchaOk = await verifyRecaptcha(recaptchaToken, "login");
   if (!captchaOk) throw new AuthError("reCAPTCHA verification failed", 403);
 
+
   const loginId = identifier || email;
   if (!loginId) throw new AuthError("Email or username is required", 400);
+
 
   // -- Detect identifier type --
   const trimmed = loginId.trim();
   const isEmail = trimmed.includes("@");
 
+
   const where = isEmail
     ? { email: trimmed.toLowerCase(), deletedAt: null }
     : { username: { equals: trimmed, mode: "insensitive" }, deletedAt: null };
 
+
   const tenant = await prisma.tenant.findFirst({
     where,
     select: {
-      ...SAFE_TENANT_SELECT,
-      password: true,
+      ...TENANT_SELECT,
       ...SUBSCRIPTION_INCLUDE,
     },
   });
+
 
   // -- Not found --
   if (!tenant) {
     throw new AuthError("Invalid credentials", 401);
   }
+
 
   // -- OAuth-only account (no password set) --
   if (!tenant.password) {
@@ -402,6 +596,7 @@ export const loginService = async ({
       400,
     );
   }
+
 
   // -- Verify password --
   const passwordMatch = await comparePassword(password, tenant.password);
@@ -420,35 +615,22 @@ export const loginService = async ({
     throw new AuthError("Invalid credentials", 401);
   }
 
-  // -- Status checks --
-  if (tenant.status === "BLOCKED") {
-    throw new AuthError(
-      "Your account has been suspended. Please contact support.",
-      403,
-    );
-  }
-  if (tenant.status === "PENDING") {
-    throw new AuthError(
-      "Your account is pending approval. You will be notified once approved.",
-      403,
-    );
-  }
-  if (!tenant.isActive) {
-    throw new AuthError(
-      "Your account has been deactivated. Please contact support.",
-      403,
-    );
-  }
+
+  // -- Account state (only now that the password is proven) --
+  const access = accessFor(tenant);
+  assertCanLogin(access);
+
+
+  await touchLogin(tenant);
+
 
   // -- Issue tokens --
   const tokens = await issueTokens(tenant);
 
-  // -- Legacy guard: NULL username --
-  const requiresUsername = !tenant.username;
 
-  // -- Onboarding gate --
-  const requiresOnboarding =
-    tenant.status === "ONBOARDING" || tenant.status === "APPROVED";
+  // -- Onboarding gate (PENDING and ONBOARDING both resume the wizard) --
+  const requiresOnboarding = tenant.onboardingStatus !== ONBOARDING.COMPLETED;
+
 
   // -- Audit --
   logAuth({
@@ -465,13 +647,16 @@ export const loginService = async ({
     tenantId: tenant.id,
   });
 
+
   return {
     tenant: sanitizeTenant(tenant),
     ...tokens,
-    requiresUsername,
+    requiresUsername: false, // legacy field kept for shape; usernames are mandatory now
     requiresOnboarding,
+    passwordChangeRequired: access.passwordChangeOnly,
   };
 };
+
 
 // -----------------------------------------------------------
 // 3. LOGOUT
@@ -480,8 +665,9 @@ export const logoutService = async ({ refreshToken, tenantId }) => {
   try {
     await deleteRefreshToken(refreshToken);
   } catch {
-    // Token already deleted or invalid � still return success
+    // Token already deleted or invalid: still return success
   }
+
 
   logAuth({
     actorId: tenantId,
@@ -492,8 +678,10 @@ export const logoutService = async ({ refreshToken, tenantId }) => {
     tenantId,
   });
 
+
   return { message: "Logged out successfully" };
 };
+
 
 // -----------------------------------------------------------
 // 4. REFRESH TOKEN
@@ -505,38 +693,46 @@ export const refreshTokenService = async ({ refreshToken }) => {
     throw new AuthError("Invalid or expired refresh token", 401);
   }
 
+
   // -- Verify JWT signature + expiry --
   let decoded;
   try {
     decoded = verifyRefreshToken(refreshToken);
   } catch {
-    // JWT expired or tampered � clean up DB
+    // JWT expired or tampered: clean up DB
     await deleteRefreshToken(refreshToken).catch(() => {});
     throw new AuthError("Invalid or expired refresh token", 401);
   }
 
-  // -- Verify tenant still exists and is active --
+
+  // -- Verify tenant still exists and may still log in --
   const tenant = await prisma.tenant.findFirst({
     where: { id: decoded.id, deletedAt: null },
-    select: { ...SAFE_TENANT_SELECT, ...SUBSCRIPTION_INCLUDE },
+    select: { ...TENANT_SELECT, ...SUBSCRIPTION_INCLUDE },
   });
+
 
   if (!tenant) {
     await deleteRefreshToken(refreshToken).catch(() => {});
     throw new AuthError("Tenant account not found", 401);
   }
 
-  if (tenant.status === "BLOCKED" || !tenant.isActive) {
+
+  const access = accessFor(tenant);
+  if (!access.canLogin) {
     await deleteRefreshToken(refreshToken).catch(() => {});
-    throw new AuthError("Account is no longer active", 403);
+    throw AuthError.fromCode(access.code, access.message);
   }
+
 
   // -- Rotate tokens --
   await deleteRefreshToken(refreshToken).catch(() => {});
   const tokens = await issueTokens(tenant);
 
+
   return { ...tokens, tenant: sanitizeTenant(tenant) };
 };
+
 
 // -----------------------------------------------------------
 // 5. OAUTH SIGNUP (Google / Facebook)
@@ -556,20 +752,22 @@ export const oauthSignupService = async ({
   const captchaOk = await verifyRecaptcha(recaptchaToken, "signup");
   if (!captchaOk) throw new AuthError("reCAPTCHA verification failed", 403);
 
+
   const normalizedEmail = email ? email.toLowerCase().trim() : null;
   const providerIdField = provider === "GOOGLE" ? "googleId" : "facebookId";
 
+
   const tenantSelect = {
-    ...SAFE_TENANT_SELECT,
-    password: true,
+    ...TENANT_SELECT,
     googleId: true,
     facebookId: true,
-    status: true,
     ...SUBSCRIPTION_INCLUDE,
   };
 
-  // ── 1. Lookup by provider ID first (source of truth) ──
+
+  // -- 1. Lookup by provider ID first (source of truth) --
   let existingTenant = null;
+
 
   if (providerId) {
     existingTenant = await prisma.tenant.findFirst({
@@ -578,7 +776,8 @@ export const oauthSignupService = async ({
     });
   }
 
-  // ── 2. Fallback: lookup by email ──
+
+  // -- 2. Fallback: lookup by email --
   if (!existingTenant && normalizedEmail) {
     existingTenant = await prisma.tenant.findFirst({
       where: { email: normalizedEmail, deletedAt: null },
@@ -586,7 +785,8 @@ export const oauthSignupService = async ({
     });
   }
 
-  // ── 3. No email and no provider-ID match → need email from user ──
+
+  // -- 3. No email and no provider-ID match: need email from user --
   if (!existingTenant && !normalizedEmail) {
     throw new AuthError(
       "We couldn't get your email from Facebook. Please provide it manually.",
@@ -595,34 +795,21 @@ export const oauthSignupService = async ({
     );
   }
 
-  if (existingTenant) {
-    // -- Status checks --
-    if (existingTenant.status === "BLOCKED") {
-      throw new AuthError(
-        "Your account has been suspended. Please contact support.",
-        403,
-      );
-    }
-    if (existingTenant.status === "PENDING") {
-      throw new AuthError(
-        "Your account is pending approval. You will be notified once approved.",
-        403,
-      );
-    }
-    if (!existingTenant.isActive) {
-      throw new AuthError(
-        "Your account has been deactivated. Please contact support.",
-        403,
-      );
-    }
 
-    // -- Link rules --
+  if (existingTenant) {
+    // Account state. The provider proved who this is (Google's
+    // email_verified is checked in the controller), so the real reason is
+    // shown. A deleted account gets the generic invalid-credentials answer.
+    assertCanLogin(accessFor(existingTenant));
+
+
+    // Same provider, different ID: reject
     const existingProviderId =
       provider === "GOOGLE"
         ? existingTenant.googleId
         : existingTenant.facebookId;
 
-    // Same provider, different ID → reject
+
     if (existingProviderId && existingProviderId !== providerId) {
       throw new AuthError(
         `This email is already linked to a different ${provider.toLowerCase()} account.`,
@@ -631,52 +818,56 @@ export const oauthSignupService = async ({
       );
     }
 
-    const linkData = {};
 
-    // Link provider ID if not already set
-    if (!existingProviderId && providerId) {
-      if (provider === "GOOGLE") linkData.googleId = providerId;
-      else linkData.facebookId = providerId;
-    }
+    // Provider ID linking and the unverified-LOCAL takeover rule live in
+    // providerLinkData.
+    const linkData = providerLinkData(existingTenant, provider, providerId);
 
-    // Unverified LOCAL → provider proves email ownership
-    if (
-      existingTenant.authProvider === "LOCAL" &&
-      !existingTenant.isEmailVerified
-    ) {
-      linkData.password = null;
-      linkData.isEmailVerified = true;
-      linkData.authProvider = provider;
-    }
 
     if (Object.keys(linkData).length > 0) {
       await prisma.tenant.update({
         where: { id: existingTenant.id },
         data: linkData,
       });
+      // The squatter's password is gone; so are their sessions (B7 formalises this).
+      if (linkData.password === null) {
+        await prisma.refreshToken.deleteMany({
+          where: { tenantId: existingTenant.id },
+        });
+      }
     }
+
 
     // Re-fetch with updated fields
     const linkedTenant = await prisma.tenant.findFirst({
       where: { id: existingTenant.id, deletedAt: null },
-      select: { ...SAFE_TENANT_SELECT, ...SUBSCRIPTION_INCLUDE },
+      select: { ...TENANT_SELECT, ...SUBSCRIPTION_INCLUDE },
     });
+
+
+    const linkedAccess = accessFor(linkedTenant);
+    assertCanLogin(linkedAccess);
+    await touchLogin(linkedTenant);
+
 
     const tokens = await issueTokens(linkedTenant);
     const requiresOnboarding =
-      linkedTenant.status === "ONBOARDING" ||
-      linkedTenant.status === "APPROVED";
+      linkedTenant.onboardingStatus !== ONBOARDING.COMPLETED;
+
 
     return {
       tenant: sanitizeTenant(linkedTenant),
       ...tokens,
       isNew: false,
       requiresOnboarding,
+      passwordChangeRequired: linkedAccess.passwordChangeOnly,
     };
   }
 
+
   // -- Check other actor tables --
   const { user, superAdmin } = await checkEmailAcrossActors(normalizedEmail);
+
 
   if (user) {
     throw new AuthError(
@@ -688,25 +879,46 @@ export const oauthSignupService = async ({
     throw new AuthError("An account with this email already exists.", 409);
   }
 
-  // -- Create new ONBOARDING tenant --
-  const newTenant = await prisma.tenant.create({
-    data: {
-      email: normalizedEmail,
-      firstName: firstName || null,
-      lastName: lastName || null,
-      password: null, // OAuth-only, no password
-      authProvider: provider,
-      ...(provider === "GOOGLE" ? { googleId: providerId || null } : {}),
-      ...(provider === "FACEBOOK" ? { facebookId: providerId || null } : {}),
-      status: "ONBOARDING",
-      onboardingStep: 1,
-      isActive: true,
-      isEmailVerified: true, // OAuth email is pre-verified by provider
-    },
-    select: { ...SAFE_TENANT_SELECT, ...SUBSCRIPTION_INCLUDE },
-  });
+
+  // -- Create new tenant: PENDING until username + password both exist --
+  const now = new Date();
+  const settings = await getAccessSettings({});
+  const newTenant = await prisma.tenant
+    .create({
+      data: {
+        email: normalizedEmail,
+        firstName: firstName || null,
+        lastName: lastName || null,
+        password: null, // OAuth-only, no password
+        authProvider: provider,
+        ...(provider === "GOOGLE" ? { googleId: providerId || null } : {}),
+        ...(provider === "FACEBOOK" ? { facebookId: providerId || null } : {}),
+        onboardingStatus: ONBOARDING.PENDING,
+        accountStatus: ACCOUNT.ACTIVE,
+        createdVia: CREATED_VIA.SELF,
+        // The provider already proved the email, so there is no OTP step:
+        // the wizard starts at the credentials step.
+        onboardingStep: 3,
+        isEmailVerified: true, // OAuth email is pre-verified by provider
+        pendingExpiresAt: pendingExpiryFrom(now, settings),
+        lastLoginAt: now,
+      },
+      select: { ...TENANT_SELECT, ...SUBSCRIPTION_INCLUDE },
+    })
+    .catch((err) => {
+      // Two simultaneous signups: the unique indexes decide.
+      if (err?.code === "P2002") {
+        throw new AuthError(
+          "An account with this email already exists. Please log in.",
+          409,
+        );
+      }
+      throw err;
+    });
+
 
   const tokens = await issueTokens(newTenant);
+
 
   // -- Audit + Notify --
   logAuth({
@@ -721,12 +933,14 @@ export const oauthSignupService = async ({
     tenantId: newTenant.id,
   });
 
+
   notifySRAdmin(
     "tenant_registered",
     "New Tenant Signup (OAuth)",
     `${normalizedEmail} signed up via ${provider}`,
     { tenantId: newTenant.id, email: normalizedEmail, provider },
   );
+
 
   return {
     tenant: sanitizeTenant(newTenant),
@@ -735,6 +949,7 @@ export const oauthSignupService = async ({
     requiresOnboarding: true,
   };
 };
+
 
 // -----------------------------------------------------------
 // 6. OAUTH LOGIN (Google / Facebook)
@@ -751,17 +966,19 @@ export const oauthLoginService = async ({
   const normalizedEmail = email ? email.toLowerCase().trim() : null;
   const providerIdField = provider === "GOOGLE" ? "googleId" : "facebookId";
 
+
   const tenantSelect = {
-    ...SAFE_TENANT_SELECT,
-    password: true,
+    ...TENANT_SELECT,
     googleId: true,
     facebookId: true,
     ...SUBSCRIPTION_INCLUDE,
   };
 
+
   let tenant = null;
 
-  // ── 1. Lookup by provider ID (source of truth) ──
+
+  // -- 1. Lookup by provider ID (source of truth) --
   if (providerId) {
     tenant = await prisma.tenant.findFirst({
       where: { [providerIdField]: providerId, deletedAt: null },
@@ -769,24 +986,17 @@ export const oauthLoginService = async ({
     });
   }
 
-  // ── 2. Fallback: lookup by email ──
+
+  // -- 2. Fallback: lookup by email (linking happens after the state check) --
   if (!tenant && normalizedEmail) {
     tenant = await prisma.tenant.findFirst({
       where: { email: normalizedEmail, deletedAt: null },
       select: tenantSelect,
     });
-
-    // Link provider ID if found by email but not yet linked
-    if (tenant && !tenant[providerIdField] && providerId) {
-      await prisma.tenant.update({
-        where: { id: tenant.id },
-        data: { [providerIdField]: providerId },
-      });
-      tenant[providerIdField] = providerId;
-    }
   }
 
-  // ── 3. No match ──
+
+  // -- 3. No match --
   if (!tenant) {
     throw new AuthError(
       "No account found. Please sign up first.",
@@ -795,24 +1005,48 @@ export const oauthLoginService = async ({
     );
   }
 
-  // -- Status checks --
-  if (tenant.status === "BLOCKED") {
+
+  // -- A different provider account on the same email is not this person --
+  if (
+    tenant[providerIdField] &&
+    providerId &&
+    tenant[providerIdField] !== providerId
+  ) {
     throw new AuthError(
-      "Your account has been suspended. Please contact support.",
-      403,
+      `This email is already linked to a different ${provider.toLowerCase()} account.`,
+      409,
+      "PROVIDER_MISMATCH",
     );
   }
-  if (tenant.status === "PENDING") {
-    throw new AuthError("Your account is pending approval.", 403);
-  }
-  if (!tenant.isActive) {
-    throw new AuthError("Your account has been deactivated.", 403);
+
+
+  // -- Account state (the provider token already proved identity) --
+  assertCanLogin(accessFor(tenant));
+
+
+  // -- Link the provider, then re-read so the response reflects it --
+  const linkData = providerLinkData(tenant, provider, providerId);
+  if (Object.keys(linkData).length > 0) {
+    await prisma.tenant.update({ where: { id: tenant.id }, data: linkData });
+    if (linkData.password === null) {
+      await prisma.refreshToken.deleteMany({ where: { tenantId: tenant.id } });
+    }
+    tenant = await prisma.tenant.findFirst({
+      where: { id: tenant.id, deletedAt: null },
+      select: tenantSelect,
+    });
   }
 
+
   // -- Issue tokens --
+  const access = accessFor(tenant);
+  assertCanLogin(access);
+  await touchLogin(tenant);
+
+
   const tokens = await issueTokens(tenant);
-  const requiresOnboarding =
-    tenant.status === "ONBOARDING" || tenant.status === "APPROVED";
+  const requiresOnboarding = tenant.onboardingStatus !== ONBOARDING.COMPLETED;
+
 
   logAuth({
     actorId: tenant.id,
@@ -828,12 +1062,15 @@ export const oauthLoginService = async ({
     tenantId: tenant.id,
   });
 
+
   return {
     tenant: sanitizeTenant(tenant),
     ...tokens,
     requiresOnboarding,
+    passwordChangeRequired: access.passwordChangeOnly,
   };
 };
+
 
 // -----------------------------------------------------------
 // 7. FORGOT PASSWORD
@@ -841,10 +1078,12 @@ export const oauthLoginService = async ({
 export const forgotPasswordService = async ({ email, ip, userAgent }) => {
   const normalizedEmail = email.toLowerCase().trim();
 
+
   const tenant = await prisma.tenant.findFirst({
     where: { email: normalizedEmail, deletedAt: null },
-    select: { id: true, email: true, status: true, isActive: true },
+    select: { id: true, email: true, accountStatus: true },
   });
+
 
   // -- Always return success (don't reveal if email exists) --
   if (!tenant) {
@@ -854,16 +1093,19 @@ export const forgotPasswordService = async ({ email, ip, userAgent }) => {
     };
   }
 
-  // -- Don't send for blocked/inactive accounts --
-  if (tenant.status === "BLOCKED" || !tenant.isActive) {
+
+  // -- A blocked account gets the same answer as an unknown email --
+  if (tenant.accountStatus !== ACCOUNT.ACTIVE) {
     return {
       message:
         "If an account with this email exists, a password reset link has been sent.",
     };
   }
 
+
   // -- Generate token (plain for email, hash for DB) --
   const { token: plainToken, hash, expiresAt } = generateResetToken();
+
 
   // -- Store hash in DB --
   await prisma.tenant.update({
@@ -874,13 +1116,15 @@ export const forgotPasswordService = async ({ email, ip, userAgent }) => {
     },
   });
 
+
   // -- Send email with plain token --
   try {
     await sendPasswordResetEmail(normalizedEmail, plainToken, "TENANT");
   } catch (err) {
     console.error("[forgotPassword] Email send failed:", err.message);
-    // Don't throw � don't reveal email delivery failures
+    // Don't throw: don't reveal email delivery failures
   }
+
 
   logAuth({
     actorId: tenant.id,
@@ -893,11 +1137,13 @@ export const forgotPasswordService = async ({ email, ip, userAgent }) => {
     tenantId: tenant.id,
   });
 
+
   return {
     message:
       "If an account with this email exists, a password reset link has been sent.",
   };
 };
+
 
 // -----------------------------------------------------------
 // 8. RESET PASSWORD
@@ -911,6 +1157,7 @@ export const resetPasswordService = async ({
   // -- Hash the incoming plain token --
   const hashedToken = hashResetToken(token);
 
+
   // -- Find tenant by hashed token + valid expiry --
   const tenant = await prisma.tenant.findFirst({
     where: {
@@ -921,27 +1168,37 @@ export const resetPasswordService = async ({
     select: { id: true, email: true },
   });
 
+
   if (!tenant) {
     throw new AuthError("Invalid or expired reset token", 400);
   }
 
+
   // -- Hash new password --
   const hashedPassword = await hashPassword(newPassword);
+
 
   // -- Update password + clear reset fields --
   await prisma.tenant.update({
     where: { id: tenant.id },
     data: {
       password: hashedPassword,
+      passwordChangedAt: new Date(),
+      mustChangePassword: false,
+      tempPasswordEnc: null,
+      tempPasswordExpiresAt: null,
       resetToken: null,
       resetTokenExpiry: null,
     },
   });
 
+
   // -- Revoke all existing refresh tokens (force re-login) --
+  // (B7 replaces this with the session service)
   await prisma.refreshToken.deleteMany({
     where: { tenantId: tenant.id },
   });
+
 
   logAuth({
     actorId: tenant.id,
@@ -954,27 +1211,34 @@ export const resetPasswordService = async ({
     tenantId: tenant.id,
   });
 
+
   return { message: "Password has been reset successfully. Please log in." };
 };
+
 
 // -----------------------------------------------------------
 // 9. CHECK USERNAME AVAILABILITY
 // -----------------------------------------------------------
-export const checkUsernameService = async ({ username, email }) => {
+export const checkUsernameService = async ({ username, email, tenantId }) => {
   const formatError = validateUsernameFormat(username);
   if (formatError) {
     return { available: false, reason: formatError };
   }
 
-  const available = await isUsernameAvailable(username);
+
+  const available = await isUsernameAvailable(username, {
+    excludeTenantId: tenantId,
+  });
   if (available) {
     return { available: true };
   }
 
-  // Username taken — generate 3 alternatives for the frontend
+
+  // Username taken: generate 3 alternatives for the frontend
   const suggestions = await generateSuggestions("", "", email || "");
   return { available: false, suggestions };
 };
+
 
 // -----------------------------------------------------------
 // 10. USERNAME SUGGESTIONS
@@ -987,6 +1251,7 @@ export const usernameSuggestionsService = async ({
   let fn = firstName;
   let ln = lastName;
 
+
   // If names are empty but email is provided, derive from email
   if ((!fn || !fn.trim()) && (!ln || !ln.trim()) && email) {
     const parsed = parseEmailForName(email);
@@ -994,12 +1259,14 @@ export const usernameSuggestionsService = async ({
     ln = parsed.lastName;
   }
 
+
   const suggestions = await generateSuggestions(fn, ln, email);
   return { suggestions };
 };
 
+
 // -----------------------------------------------------------
-// 11. UPDATE PROFILE (Onboarding Step 2)
+// 11. UPDATE PROFILE (wizard step 3)
 //     firstName + lastName + username
 // -----------------------------------------------------------
 export const updateProfileService = async ({
@@ -1013,6 +1280,8 @@ export const updateProfileService = async ({
   if (formatError) {
     throw new AuthError(formatError, 422);
   }
+  const wanted = username.toLowerCase().trim();
+
 
   const available = await isUsernameAvailable(username, {
     excludeTenantId: tenantId,
@@ -1021,17 +1290,81 @@ export const updateProfileService = async ({
     throw new AuthError("This username is already taken", 409);
   }
 
-  // -- Update tenant --
-  const updated = await prisma.tenant.update({
-    where: { id: tenantId },
-    data: {
+
+  // -- Update tenant: step guard, username freeze and PENDING -> ONBOARDING
+  // all decided under the tenant row lock --
+  const updated = await runInTx(async (tx) => {
+    await lockTenant(tx, tenantId);
+
+
+    const current = await tx.tenant.findFirst({
+      where: { id: tenantId, deletedAt: null },
+      select: {
+        id: true,
+        username: true,
+        password: true,
+        onboardingStatus: true,
+        onboardingStep: true,
+        createdVia: true,
+      },
+    });
+    if (!current) throw new AuthError("Tenant not found", 404);
+
+
+    assertStepReached(current, 3);
+
+
+    // Username: changeable until COMPLETED [D10]; admin-created tenants
+    // never change it [D12]. Re-sending the same value is a no-op.
+    const changing = (current.username || "").toLowerCase() !== wanted;
+    if (current.username && changing) {
+      const frozen =
+        current.onboardingStatus === ONBOARDING.COMPLETED ||
+        current.createdVia === CREATED_VIA.ADMIN;
+      if (frozen) {
+        throw AuthError.fromCode(
+          "INVALID_ARGUMENT",
+          "Your username can no longer be changed.",
+        );
+      }
+    }
+
+
+    // Credentials are done once a username (set just now) and a password exist.
+    const credentialsDone =
+      current.onboardingStatus !== ONBOARDING.PENDING ||
+      Boolean(current.password);
+
+
+    const data = {
       firstName: firstName.trim(),
       lastName: lastName.trim(),
-      username: username.toLowerCase().trim(),
-      onboardingStep: 4,
-    },
-    select: { ...SAFE_TENANT_SELECT, ...SUBSCRIPTION_INCLUDE },
+    };
+    if (!current.username || changing) data.username = wanted;
+    if (credentialsDone && (current.onboardingStep || 1) < 4) {
+      data.onboardingStep = 4;
+    }
+
+
+    try {
+      await tx.tenant.update({ where: { id: tenantId }, data });
+    } catch (err) {
+      if (err?.code === "P2002") {
+        throw new AuthError("This username is already taken", 409);
+      }
+      throw err;
+    }
+
+
+    await completeCredentialsIfReady(tx, tenantId);
+
+
+    return tx.tenant.findFirst({
+      where: { id: tenantId, deletedAt: null },
+      select: { ...TENANT_SELECT, ...SUBSCRIPTION_INCLUDE },
+    });
   });
+
 
   logAuth({
     actorId: tenantId,
@@ -1039,15 +1372,17 @@ export const updateProfileService = async ({
     actorName: `${firstName} ${lastName}`.trim(),
     actorEmail: updated.email,
     action: "PROFILE_UPDATED",
-    description: "Onboarding step 2: profile and username set",
+    description: "Onboarding profile: name and username set",
     tenantId,
   });
+
 
   return { tenant: sanitizeTenant(updated) };
 };
 
+
 // -----------------------------------------------------------
-// 12. VERIFY EMAIL OTP (Onboarding Step 3)
+// 12. VERIFY EMAIL OTP (wizard step 2)
 // -----------------------------------------------------------
 export const verifyEmailOtpService = async ({ tenantId, otp }) => {
   const tenant = await prisma.tenant.findFirst({
@@ -1059,29 +1394,48 @@ export const verifyEmailOtpService = async ({ tenantId, otp }) => {
       otpExpiresAt: true,
       otpAttempts: true,
       isEmailVerified: true,
+      onboardingStep: true,
     },
   });
+
 
   if (!tenant) {
     throw new AuthError("Tenant not found", 404);
   }
 
+
   if (tenant.isEmailVerified) {
-    return { message: "Email already verified", alreadyVerified: true };
+    // A provider login can verify the email while the wizard pointer is still
+    // on "verify email". Catch the pointer up so step 3 is not refused forever.
+    const caughtUp = nextPointer(tenant.onboardingStep, 2);
+    const row = await prisma.tenant.update({
+      where: { id: tenantId },
+      data: caughtUp !== tenant.onboardingStep ? { onboardingStep: caughtUp } : {},
+      select: { ...TENANT_SELECT, ...SUBSCRIPTION_INCLUDE },
+    });
+    return {
+      message: "Email already verified",
+      alreadyVerified: true,
+      tenant: sanitizeTenant(row),
+    };
   }
+
 
   // -- Dev fallback: accept "0000" when SES sandbox blocks emails --
   // Must be checked BEFORE expiry/attempt/hash validation
   const isDevBypass = isDev && otp === "0000";
+
 
   if (!isDevBypass) {
     if (!tenant.otpHash || !tenant.otpExpiresAt) {
       throw new AuthError("No OTP found. Please request a new one.", 400);
     }
 
+
     if (new Date() > tenant.otpExpiresAt) {
       throw new AuthError("OTP has expired. Please request a new one.", 400);
     }
+
 
     // -- Attempt limiting --
     const MAX_OTP_ATTEMPTS = 3;
@@ -1091,6 +1445,7 @@ export const verifyEmailOtpService = async ({ tenantId, otp }) => {
         429,
       );
     }
+
 
     const isValid = verifyOTP(otp, tenant.otpHash);
     if (!isValid) {
@@ -1108,6 +1463,7 @@ export const verifyEmailOtpService = async ({ tenantId, otp }) => {
     }
   }
 
+
   // -- Mark verified + advance step --
   const updated = await prisma.tenant.update({
     where: { id: tenantId },
@@ -1116,10 +1472,11 @@ export const verifyEmailOtpService = async ({ tenantId, otp }) => {
       otpHash: null,
       otpExpiresAt: null,
       otpAttempts: 0,
-      onboardingStep: 3,
+      onboardingStep: nextPointer(tenant.onboardingStep, 2),
     },
-    select: { ...SAFE_TENANT_SELECT, ...SUBSCRIPTION_INCLUDE },
+    select: { ...TENANT_SELECT, ...SUBSCRIPTION_INCLUDE },
   });
+
 
   logAuth({
     actorId: tenantId,
@@ -1130,8 +1487,10 @@ export const verifyEmailOtpService = async ({ tenantId, otp }) => {
     tenantId,
   });
 
+
   return { tenant: sanitizeTenant(updated) };
 };
+
 
 // -----------------------------------------------------------
 // 13. RESEND OTP
@@ -1147,10 +1506,12 @@ export const resendOtpService = async ({ tenantId }) => {
     },
   });
 
+
   if (!tenant) throw new AuthError("Tenant not found", 404);
   if (tenant.isEmailVerified) {
     throw new AuthError("Email is already verified", 400);
   }
+
 
   // -- Rate limit: don't resend if last OTP is still fresh (< 60s old) --
   if (tenant.otpExpiresAt) {
@@ -1162,15 +1523,18 @@ export const resendOtpService = async ({ tenantId }) => {
     }
   }
 
+
   // -- Generate + store + send --
   const plainOtp = generateOTP();
   const hashedOtp = hashOTP(plainOtp);
   const expiry = getOTPExpiry();
 
+
   await prisma.tenant.update({
     where: { id: tenantId },
     data: { otpHash: hashedOtp, otpExpiresAt: expiry, otpAttempts: 0 },
   });
+
 
   try {
     await sendVerificationOtpEmail(tenant.email, plainOtp);
@@ -1178,7 +1542,7 @@ export const resendOtpService = async ({ tenantId }) => {
     if (isDev) {
       console.error("[resendOtp] Email send failed (sandbox?):", err.message);
       console.log(`[DEV] 🔑 Real OTP: ${plainOtp} | Fallback: 0000`);
-      // Don't throw — user can enter 0000 or the real OTP from console
+      // Don't throw: user can enter 0000 or the real OTP from console
     } else {
       console.error("[resendOtp] Email send failed:", err.message);
       throw new AuthError(
@@ -1188,43 +1552,63 @@ export const resendOtpService = async ({ tenantId }) => {
     }
   }
 
+
   return { message: "Verification OTP sent to your email" };
 };
 
+
 // -----------------------------------------------------------
-// 14. UPDATE ONBOARDING STEP (Generic, Steps 4�7)
+// 14. UPDATE ONBOARDING STEP (company = 4, workspace = 5)
 // -----------------------------------------------------------
 export const updateOnboardingStepService = async ({ tenantId, step, data = {} }) => {
   const tenant = await prisma.tenant.findFirst({
     where: { id: tenantId, deletedAt: null },
-    select: { id: true, email: true, onboardingStep: true, status: true },
+    select: {
+      id: true,
+      email: true,
+      onboardingStep: true,
+      onboardingStatus: true,
+    },
   });
+
 
   if (!tenant) throw new AuthError("Tenant not found", 404);
 
+
   // -- Validate step progression --
   const targetStep = Number(step);
-  if (targetStep < 1 || targetStep > 7 || !Number.isInteger(targetStep)) {
+  if (
+    !Number.isInteger(targetStep) ||
+    targetStep < 4 ||
+    targetStep > MAX_WIZARD_STEP
+  ) {
     throw new AuthError("Invalid onboarding step", 422);
   }
 
-  // Allow advancing by up to 2 steps (OAuth flow skips email verify step)
-  if (targetStep > tenant.onboardingStep + 2) {
-    throw new AuthError(
-      `Cannot skip steps. Current step: ${tenant.onboardingStep}, requested: ${targetStep}`,
-      422,
+
+  // Credentials must exist before the company/workspace steps.
+  if (tenant.onboardingStatus === ONBOARDING.PENDING) {
+    throw AuthError.fromCode(
+      "ILLEGAL_TRANSITION",
+      "Please set your username and password first.",
     );
   }
+  assertStepReached(tenant, targetStep);
+
 
   // -- Whitelist of allowed Tenant fields per step --
   const ALLOWED_FIELDS = {
     4: ["tenantName", "websiteUrl"],
     5: ["phone", "companySize", "useCase", "industry", "country", "address"],
-    6: ["industry", "country", "address"],
-    7: [],
   };
 
-  const updateData = { onboardingStep: targetStep };
+
+  // Finishing step 5 does NOT complete onboarding. COMPLETED happens only on
+  // the first plan activation (trial, purchase or admin assignment).
+  const updateData = {
+    onboardingStep: nextPointer(tenant.onboardingStep, targetStep),
+  };
+
 
   // Save step-specific data fields
   const allowed = ALLOWED_FIELDS[targetStep] || [];
@@ -1234,29 +1618,27 @@ export const updateOnboardingStepService = async ({ tenantId, step, data = {} })
     }
   }
 
-  // Final step (5+) → complete onboarding and transition to ACTIVE
-  if (targetStep >= 5 && tenant.status === "ONBOARDING") {
-    updateData.status = "ACTIVE";
-    updateData.onboardingCompleted = true;
-  }
 
   const updated = await prisma.tenant.update({
     where: { id: tenantId },
     data: updateData,
-    select: { ...SAFE_TENANT_SELECT, ...SUBSCRIPTION_INCLUDE },
+    select: { ...TENANT_SELECT, ...SUBSCRIPTION_INCLUDE },
   });
+
 
   logAuth({
     actorId: tenantId,
     actorType: "TENANT",
     actorEmail: tenant.email,
     action: "ONBOARDING_STEP_UPDATED",
-    description: `Onboarding advanced to step ${targetStep}${targetStep >= 5 ? " (COMPLETE → ACTIVE)" : ""}`,
+    description: `Onboarding step ${targetStep} saved`,
     tenantId,
   });
 
+
   return { tenant: sanitizeTenant(updated) };
 };
+
 
 // -----------------------------------------------------------
 // 15. SET PASSWORD (OAuth users setting password for first time)
@@ -1264,26 +1646,63 @@ export const updateOnboardingStepService = async ({ tenantId, step, data = {} })
 export const setPasswordService = async ({ tenantId, newPassword }) => {
   const tenant = await prisma.tenant.findFirst({
     where: { id: tenantId, deletedAt: null },
-    select: { id: true, email: true, password: true, onboardingCompleted: true },
+    select: {
+      id: true,
+      email: true,
+      password: true,
+      onboardingStatus: true,
+    },
   });
+
 
   if (!tenant) throw new AuthError("Tenant not found", 404);
 
-  // Only block after onboarding is complete — during onboarding,
-  // retries are expected (e.g. after a failed profile step)
-  if (tenant.password && tenant.onboardingCompleted) {
+
+  // While PENDING, retries are expected (e.g. after a failed profile step).
+  // Once the credentials exist and the tenant has moved on, the normal
+  // forgot/change-password flows apply.
+  if (tenant.password && tenant.onboardingStatus !== ONBOARDING.PENDING) {
     throw new AuthError(
       "Password is already set. Use forgot password to change it.",
       400,
     );
   }
 
+
   const hashedPassword = await hashPassword(newPassword);
 
-  await prisma.tenant.update({
-    where: { id: tenantId },
-    data: { password: hashedPassword },
+
+  await runInTx(async (tx) => {
+    await lockTenant(tx, tenantId);
+
+
+    const current = await tx.tenant.findUnique({
+      where: { id: tenantId },
+      select: { onboardingStatus: true, onboardingStep: true },
+    });
+
+
+    await tx.tenant.update({
+      where: { id: tenantId },
+      data: { password: hashedPassword },
+    });
+
+
+    // PENDING -> ONBOARDING the moment username and password both exist.
+    const justCompleted = await completeCredentialsIfReady(tx, tenantId);
+
+
+    if (
+      (justCompleted || current.onboardingStatus !== ONBOARDING.PENDING) &&
+      (current.onboardingStep || 1) < 4
+    ) {
+      await tx.tenant.update({
+        where: { id: tenantId },
+        data: { onboardingStep: 4 },
+      });
+    }
   });
+
 
   logAuth({
     actorId: tenantId,
@@ -1294,50 +1713,6 @@ export const setPasswordService = async ({ tenantId, newPassword }) => {
     tenantId,
   });
 
+
   return { message: "Password set successfully" };
-};
-
-// -----------------------------------------------------------
-// 16. SET USERNAME (Legacy guard � NULL username users)
-// -----------------------------------------------------------
-export const setUsernameService = async ({ tenantId, username }) => {
-  const tenant = await prisma.tenant.findFirst({
-    where: { id: tenantId, deletedAt: null },
-    select: { id: true, email: true, username: true },
-  });
-
-  if (!tenant) throw new AuthError("Tenant not found", 404);
-
-  // -- Only for tenants with NULL username --
-  if (tenant.username) {
-    throw new AuthError("Username is already set and cannot be changed", 400);
-  }
-
-  // -- Validate --
-  const formatError = validateUsernameFormat(username);
-  if (formatError) throw new AuthError(formatError, 422);
-
-  const available = await isUsernameAvailable(username, {
-    excludeTenantId: tenantId,
-  });
-  if (!available) {
-    throw new AuthError("This username is already taken", 409);
-  }
-
-  const updated = await prisma.tenant.update({
-    where: { id: tenantId },
-    data: { username: username.toLowerCase().trim() },
-    select: SAFE_TENANT_SELECT,
-  });
-
-  logAuth({
-    actorId: tenantId,
-    actorType: "TENANT",
-    actorEmail: tenant.email,
-    action: "USERNAME_SET",
-    description: `Legacy username set: ${username}`,
-    tenantId,
-  });
-
-  return { tenant: sanitizeTenant(updated) };
 };

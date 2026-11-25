@@ -1,7 +1,7 @@
 // backend/src/modules/tenant/billing/tenant.billing.routes.js (do not remove this comment)
 import { Router } from "express";
 import { authenticate } from "../../../middleware/authenticate.js";
-import { requireTenant } from "../../../middleware/requireTenant.js";
+import { requireTenantBilling } from "../../../middleware/requireTenant.js";
 import { HttpError } from "../../../lib/utils/http.error.js";
 import {
   cancelSubscriptionSchema,
@@ -72,7 +72,7 @@ function validateRequest({ params, query, body }) {
   };
 }
 
-router.use(authenticate, requireTenant);
+router.use(authenticate, requireTenantBilling);
 
 // ── Overview & Details ──────────────────────────────────────────
 router.get("/overview", getBillingOverview);

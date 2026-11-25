@@ -6,7 +6,7 @@ import prisma from "../config/prisma.js";
  * Username rules:
  * - 4 to 30 characters
  * - Lowercase letters, numbers, and underscores only
- * - Globally unique across Tenant, User, and SuperAdmin tables
+ * - Unique across Tenant and User (SuperAdmin excluded unless includeSuperAdmin)
  * - Case-insensitive (stored lowercase)
  */
 
@@ -48,29 +48,30 @@ export const validateUsernameFormat = (username) => {
  */
 export const isUsernameAvailable = async (username, options = {}) => {
   const lower = username.toLowerCase().trim();
-
+  const db = options.db || prisma; // pass a tx client to check inside a transaction
   const tenantWhere = { username: lower };
   if (options.excludeTenantId) {
     tenantWhere.id = { not: options.excludeTenantId };
   }
-
   const userWhere = { username: lower };
   if (options.excludeUserId) {
     userWhere.id = { not: options.excludeUserId };
   }
-
-  const adminWhere = { username: lower };
-  if (options.excludeAdminId) {
-    adminWhere.id = { not: options.excludeAdminId };
+  // Unique across Tenant and User. SuperAdmin logs in through its own
+  // endpoint, so it is only checked when a caller opts in.
+  const checks = [
+    db.tenant.findFirst({ where: tenantWhere, select: { id: true } }),
+    db.user.findFirst({ where: userWhere, select: { id: true } }),
+  ];
+  if (options.includeSuperAdmin) {
+    const adminWhere = { username: lower };
+    if (options.excludeAdminId) {
+      adminWhere.id = { not: options.excludeAdminId };
+    }
+    checks.push(db.superAdmin.findFirst({ where: adminWhere, select: { id: true } }));
   }
-
-  const [tenant, user, admin] = await Promise.all([
-    prisma.tenant.findFirst({ where: tenantWhere }),
-    prisma.user.findFirst({ where: userWhere }),
-    prisma.superAdmin.findFirst({ where: adminWhere }),
-  ]);
-
-  return !tenant && !user && !admin;
+  const found = await Promise.all(checks);
+  return found.every((row) => !row);
 };
 
 /**

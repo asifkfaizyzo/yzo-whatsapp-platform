@@ -15,12 +15,14 @@ model SubscriptionPlan {
   sortOrder               Int            @default(0)
   badgeText               String?
   customTenantId          String?        // set only when planType = CUSTOM
+  archivedAt              DateTime?
+  archivedBy              String?
 
-  // Pricing (null cycle price = cycle not offered)
-  monthlyPrice            Float          @default(0)
-  quarterlyPrice          Float?
-  annualPrice             Float?
-  originalPrice           Float?         // strikethrough price for promos
+  // Pricing in integer PAISE (null cycle price = cycle not offered)
+  monthlyPrice            Int            @default(0)
+  quarterlyPrice          Int?
+  annualPrice             Int?
+  originalPrice           Int?           // strikethrough price for promos
   offerValidUntil         DateTime?
 
   // Trial
@@ -52,7 +54,8 @@ model SubscriptionPlan {
 // TenantSubscription — platform subscription + merchant gateway
 // NOTE: merchant Razorpay sections (keys, OAuth, KYC) are the tenant's
 // OWN payment-collection config — unrelated to plan billing. Untouched.
-// Grace period = subscriptionStatus "payment_failed" + gracePeriodEnd in future.
+// Grace is DERIVED, never stored as a status: planPeriodEnd < now <= graceEndsAt.
+// autopayStatus never decides access; it is written only by Razorpay webhooks.
 // ─────────────────────────────────────────────
 model TenantSubscription {
   tenantId             String              @id @unique
@@ -71,21 +74,24 @@ model TenantSubscription {
   pendingPlan          SubscriptionPlan?   @relation("PendingPlan", fields: [pendingPlanId], references: [id], onDelete: SetNull)
   pendingBillingCycle  BillingCycle?
 
-  // Lifecycle
-  subscriptionStatus   SubscriptionStatus  @default(expired)
+  // Lifecycle (stored: NONE | TRIALING | ACTIVE | BLOCKED | EXPIRED)
+  subscriptionStatus   SubscriptionStatus  @default(NONE)
+  planSource           PlanSource?         // null while NONE
+  moneyReceived        Boolean             @default(false)
   planPeriodStart      DateTime?
-  planPeriodEnd        DateTime?
+  planPeriodEnd        DateTime?           // paid-through date (trial end while TRIALING)
   cancelRequestedAt    DateTime?
   cancellationReason   String?
-  reactivatedAt        DateTime?
-  freeUntilDate        DateTime?           // admin-granted free access until date
   dataDeletionDate     DateTime?
-
-  // Grace period & debt
+  // Subscription block (admin only, reason required)
+  subscriptionBlockedAt   DateTime?
+  subscriptionBlockedBy   String?
+  subscriptionBlockReason String?          @db.Text
+  // Grace
   gracePeriodDays      Int?                // per-tenant override; null = PlatformSettings.defaultGraceDays
-  gracePeriodEnd       DateTime?
+  graceEndsAt          DateTime?
   graceDebtDays        Int                 @default(0)
-  graceDebtPlanPrice   Float?              // monthly-equivalent price snapshot at block time
+  graceDebtPlanPrice   Int?                // paise, monthly-equivalent snapshot monthly-equivalent price snapshot at block time
 
   // SuperAdmin per-tenant entitlement overrides
   customLimitsOverride Json?               @default("{}")
@@ -93,7 +99,7 @@ model TenantSubscription {
   // Platform billing (how tenant pays US)
   razorpayCustomerId     String?
   razorpaySubscriptionId String?   @unique
-  autopayEnabled         Boolean   @default(false)
+  autopayStatus          AutopayStatus @default(NOT_APPLICABLE)
   autopayMethod          String?
 
   // Merchant gateway (how tenant collects from THEIR customers) — UNCHANGED
@@ -123,6 +129,8 @@ model TenantSubscription {
   @@index([planId])
   @@index([pendingPlanId])
   @@index([subscriptionStatus])
+  @@index([planPeriodEnd])
+  @@index([graceEndsAt])
   @@map("tenant_subscription")
 }
 
@@ -155,7 +163,7 @@ model PlanAddOn {
   description      String?      @db.Text
   type             AddOnType    @default(RECURRING)
   billingCycle     BillingCycle @default(MONTHLY)
-  price            Float
+  price            Int          // paise
   isActive         Boolean      @default(true)
   sortOrder        Int          @default(0)
 
@@ -183,11 +191,16 @@ model TenantAddOn {
   id                     String       @id @default(cuid())
   tenantId               String
   addOnId                String
-  status                 String       @default("active") // active | cancelled | expired
-  source                 String       @default("PURCHASE") // PURCHASE | ADMIN_GRANT
+  status                 AddOnStatus  @default(ACTIVE)
+  source                 AddOnSource  @default(PURCHASE)
+  autopayStatus          AutopayStatus @default(NOT_APPLICABLE)
   quantity               Int          @default(1)
   startsAt               DateTime     @default(now())
-  expiresAt              DateTime?
+  expiresAt              DateTime?    // days never pause; the add-on runs to this date
+  cancelRequestedAt      DateTime?
+  grantedBy              String?      // SuperAdmin id when source = ADMIN_GRANT
+  revokedAt              DateTime?
+  revokedBy              String?
   razorpaySubscriptionId String?      @unique
 
   tenant                 Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -197,6 +210,7 @@ model TenantAddOn {
   updatedAt              DateTime     @updatedAt
 
   @@index([tenantId, status])
+  @@index([status, expiresAt])
   @@map("tenant_add_ons")
 }
 
@@ -218,45 +232,55 @@ model TrialEmailRegistry {
 model Payment {
   id          String   @id @default(cuid())
   tenantId    String
-
-  razorpayOrderId    String?
-  razorpayPaymentId  String?  @unique
-  razorpaySignature  String?
-
-  paymentType        String   @default("ONLINE")
-  offlineReference   String?
-
-  // What was purchased
-  purchaseType String     @default("PLAN") // PLAN | ADDON | TOPUP
-  planId       String?                     // plain string reference (no FK) — set when PLAN
+  tenant      Tenant   @relation(fields: [tenantId], references: [id])
+  // What was bought
+  purchaseType PurchaseType  @default(PLAN)
+  planId       String?       // plain reference (no FK); plans can be archived
+  planName     String        // snapshot
   addOnId      String?
-  addOn        PlanAddOn? @relation(fields: [addOnId], references: [id], onDelete: Restrict)
-  planName     String
-  billingType  String
-
-  baseAmount   Float
-  gstPercent   Float    @default(18)
-  gstAmount    Float
-  totalAmount  Float
-  currency     String   @default("INR")
-
-  paymentMethod  String?
-  status         PaymentStatus @default(PENDING)
-  paidAt         DateTime?
-
+  addOn        PlanAddOn?    @relation(fields: [addOnId], references: [id], onDelete: Restrict)
+  billingCycle BillingCycle?
+  quantity     Int           @default(1)
+  // How it was paid and where it stands (status is set only from Razorpay data)
+  source        PaymentSource       @default(ONLINE)
+  status        PaymentStatus       @default(CREATED)
+  paymentMethod String?
+  intentId      String?
+  intent        SubscriptionIntent? @relation(fields: [intentId], references: [id], onDelete: SetNull)
+  // Razorpay references
+  razorpayOrderId        String?
+  razorpayPaymentId      String?  @unique
+  razorpaySubscriptionId String?
+  // Offline payments recorded by an admin
+  offlineMethod    String?
+  offlineReference String?
+  recordedBy       String?
+  // Money, integer PAISE
+  baseAmount     Int
+  gstPercent     Float   @default(18)
+  gstAmount      Int
+  totalAmount    Int
+  refundedAmount Int     @default(0)
+  currency       String  @default("INR")
+  failureCode    String?
+  failureReason  String?
+  // Flags for admin attention (charge after block, no matching intent, archived plan, mismatch)
+  flag           PaymentFlag?
+  flagNote       String?   @db.Text
+  flagResolvedAt DateTime?
+  paidAt     DateTime?
+  refundedAt DateTime?
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
-
-  invoiceUrl    String?
-
+  invoice Invoice?
   @@index([tenantId])
+  @@index([tenantId, createdAt])
   @@index([status])
+  @@index([razorpayOrderId])
+  @@index([razorpaySubscriptionId])
   @@index([offlineReference])
   @@index([addOnId])
-
-  tenant  Tenant  @relation(fields: [tenantId], references: [id])
-  invoice Invoice?
-
+  @@index([intentId])
   @@map("payments")
 }
 
@@ -267,22 +291,21 @@ model Invoice {
   id                   String        @id @default(uuid())
   tenantId             String
   invoiceNumber        String        @unique
-
-  purchaseType         String        @default("PLAN") // PLAN | ADDON | TOPUP
+  purchaseType         PurchaseType  @default(PLAN)
   addOnId              String?
   addOn                PlanAddOn?    @relation(fields: [addOnId], references: [id], onDelete: Restrict)
   planName             String
-  amount               Decimal       @db.Decimal(10, 2)
   billingCycle         BillingCycle? // PLAN: plan cycle | ADDON: add-on cycle | TOPUP: ONE_TIME
   paymentId            String?       @unique
   payment              Payment?      @relation(fields: [paymentId], references: [id], onDelete: SetNull)
-
-  baseAmount           Decimal?      @db.Decimal(10, 2)
+  // Money, integer PAISE
+  amount               Int           // total
+  baseAmount           Int?
   gstEnabled           Boolean       @default(true)
   gstPercent           Float?        @default(18)
-  gstAmount            Decimal?      @db.Decimal(10, 2)
+  gstAmount            Int?
   gstType              String?       @default("CGST_SGST")
-
+  pricingType          String?       // INCLUSIVE | EXCLUSIVE, snapshot at issue time
   currency             String        @default("INR")
   status               InvoiceStatus @default(paid)
   billingPeriodStart   DateTime
@@ -291,11 +314,22 @@ model Invoice {
   paymentMethodBrand   String?
   offlineReference     String?
   pdfUrl               String?
+  // Bill-to snapshot (survives tenant delete; the PDF renders from these, never from live data)
+  billToName           String?
+  billToEmail          String?
+  billToPhone          String?
+  billToAddress        String?       @db.Text
+  billToCountry        String?
+  // Seller / tax snapshot
+  sellerName           String?
+  sellerAddress        String?       @db.Text
+  sellerGstNumber      String?
+  sacCode              String?
   createdAt            DateTime      @default(now())
   updatedAt            DateTime      @updatedAt
   tenant               Tenant        @relation(fields: [tenantId], references: [id])
-
   @@index([tenantId])
+  @@index([tenantId, createdAt])
   @@index([addOnId])
   @@map("invoices")
 }
@@ -322,15 +356,51 @@ model CancellationSurvey {
   @@map("cancellation_surveys")
 }
 
-model TenantDataDeletion {
-  id                   String    @id @default(uuid())
-  tenantId             String
-  deletedAt            DateTime  @default(now())
-  deletedBy            String    @default("system")
-  note                 String?
-  tenant               Tenant    @relation(fields: [tenantId], references: [id])
+// Recorded BEFORE we call Razorpay. Verify/webhook compare Razorpay's plan, amount and
+// quantity against this row, never against anything the browser sent.
+model SubscriptionIntent {
+  id                     String       @id @default(cuid())
+  tenantId               String
+  tenant                 Tenant       @relation(fields: [tenantId], references: [id])
+  purchaseType           PurchaseType @default(PLAN)
+  planId                 String?      // plain reference (no FK)
+  addOnId                String?      // plain reference (no FK)
+  billingCycle           BillingCycle?
+  quantity               Int          @default(1)
+  expectedAmount         Int          // paise per charge, GST included
+  isTrial                Boolean      @default(false) // card-required trial: mandate first, charge after trial
+  razorpayPlanId         String?
+  razorpaySubscriptionId String?      @unique
+  status                 IntentStatus @default(PENDING)
+  fulfilledAt            DateTime?
+  expiresAt              DateTime?
+  payments               Payment[]
+  createdAt              DateTime     @default(now())
+  updatedAt              DateTime     @updatedAt
+  @@index([tenantId, status])
+  @@map("subscription_intents")
+}
+// Razorpay cancellations that must not be lost. A failed cancel call is retried by a cron.
+// tenantId is a plain string so the row survives tenant deletion.
 
-  @@map("tenant_data_deletions")
+
+model RazorpayCancelTask {
+  id                     String           @id @default(cuid())
+  tenantId               String
+  razorpaySubscriptionId String           @unique
+  tenantAddOnId          String?          // set when the mandate belongs to an add-on
+  atCycleEnd             Boolean          @default(false)
+  reason                 String?
+  status                 CancelTaskStatus @default(PENDING)
+  attempts               Int              @default(0)
+  lastError              String?          @db.Text
+  nextAttemptAt          DateTime         @default(now())
+  completedAt            DateTime?
+  createdAt              DateTime         @default(now())
+  updatedAt              DateTime         @updatedAt
+  @@index([status, nextAttemptAt])
+  @@index([tenantId])
+  @@map("razorpay_cancel_tasks")
 }
 
 

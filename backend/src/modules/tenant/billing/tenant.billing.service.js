@@ -28,6 +28,7 @@ import {
 } from "../../email/index.js";
 import { HttpError } from "../../../lib/utils/http.error.js";
 import logger from "../../../config/logger.js";
+import { effectiveSubscription, evaluateAccess, SUBSCRIPTION_GRACE } from "../../../lib/access/index.js";
 
 const INVOICE_DIR = path.resolve("uploads/invoices");
 
@@ -103,7 +104,10 @@ export async function getBillingOverviewService(tenantId) {
           email: true,
           phone: true,
           address: true,
-          status: true,
+          onboardingStatus: true,
+          accountStatus: true,
+          mustChangePassword: true,
+          deletedAt: true,
           createdAt: true,
           subscription: {
             include: {
@@ -124,7 +128,7 @@ export async function getBillingOverviewService(tenantId) {
       prisma.tenantAddOn.findMany({
         where: {
           tenantId,
-          status: { in: ["active", "cancel_at_period_end"] },
+          status: "ACTIVE",
           OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
         },
         include: { addOn: true },
@@ -165,20 +169,27 @@ export async function getBillingOverviewService(tenantId) {
     daysRemaining = Math.max(0, Math.ceil(diff / DAY_MS));
   }
 
-  const isInGracePeriod = Boolean(
-    sub?.subscriptionStatus === "payment_failed" &&
-    sub?.gracePeriodEnd &&
-    new Date(sub.gracePeriodEnd).getTime() > now.getTime(),
-  );
-
+  const subForAccess = sub ?? {
+    subscriptionStatus: "NONE",
+    planPeriodEnd: null,
+    graceEndsAt: null,
+  };
+  const eff = effectiveSubscription(subForAccess, now);
+  const isInGracePeriod = eff.inGrace === true;
   let graceDaysRemaining = 0;
-  if (isInGracePeriod && sub?.gracePeriodEnd) {
-    const diff = new Date(sub.gracePeriodEnd).getTime() - now.getTime();
+  if (isInGracePeriod && sub?.graceEndsAt) {
+    const diff = new Date(sub.graceEndsAt).getTime() - now.getTime();
     graceDaysRemaining = Math.max(0, Math.ceil(diff / DAY_MS));
   }
-
-  const isFreeOverrideActive = Boolean(
-    sub?.freeUntilDate && new Date(sub.freeUntilDate).getTime() > now.getTime(),
+  const access = evaluateAccess(
+    {
+      onboardingStatus: tenant.onboardingStatus,
+      accountStatus: tenant.accountStatus,
+      deletedAt: tenant.deletedAt,
+      mustChangePassword: Boolean(tenant.mustChangePassword),
+    },
+    subForAccess,
+    now,
   );
 
   let currentCyclePricing = null;
@@ -206,7 +217,8 @@ export async function getBillingOverviewService(tenantId) {
       email: tenant.email,
       phone: tenant.phone,
       address: tenant.address,
-      status: tenant.status,
+      onboardingStatus: tenant.onboardingStatus,
+      accountStatus: tenant.accountStatus,
       createdAt: tenant.createdAt,
     },
     subscription: {
@@ -216,12 +228,15 @@ export async function getBillingOverviewService(tenantId) {
       currentPlan: sub?.plan?.name || sub?.currentPlan || null,
       planSlug: toSlug(sub?.plan?.name || sub?.currentPlan),
       billingCycle: sub?.billingCycle || null,
-      subscriptionStatus: sub?.subscriptionStatus || "expired",
+      subscriptionStatus: isInGracePeriod ? SUBSCRIPTION_GRACE : eff.state,
+      storedSubscriptionStatus: sub?.subscriptionStatus || "NONE",
+      planSource: sub?.planSource || null,
+      moneyReceived: Boolean(sub?.moneyReceived),
       planActivatedAt: sub?.planActivatedAt || null,
       planPeriodStart: sub?.planPeriodStart || null,
       planPeriodEnd: sub?.planPeriodEnd || null,
       daysRemaining,
-      autopayEnabled: Boolean(sub?.autopayEnabled),
+      autopayStatus: sub?.autopayStatus || "NOT_APPLICABLE",
       autopayMethod: sub?.autopayMethod || null,
       razorpaySubscriptionId: sub?.razorpaySubscriptionId || null,
       pendingPlanId: sub?.pendingPlanId || null,
@@ -229,12 +244,18 @@ export async function getBillingOverviewService(tenantId) {
       pendingPlan: pendingPlanPayload,
       isInGracePeriod,
       gracePeriodDays: sub?.gracePeriodDays ?? null,
-      gracePeriodEnd: sub?.gracePeriodEnd || null,
+      graceEndsAt: sub?.graceEndsAt || null,
       graceDaysRemaining,
       graceDebtDays: sub?.graceDebtDays || 0,
-      isFreeOverrideActive,
-      freeUntilDate: sub?.freeUntilDate || null,
-      freeAccessNote: null,
+      access: {
+        state: access.state,
+        code: access.code,
+        message: access.message,
+        notice: access.notice,
+        canUseApp: access.canUseApp,
+        canUseBilling: access.canUseBilling,
+        billingOnly: access.billingOnly,
+      },
       cancelRequestedAt: sub?.cancelRequestedAt || null,
       cancellationReason: sub?.cancellationReason || null,
       dataDeletionDate: sub?.dataDeletionDate || null,
@@ -277,15 +298,10 @@ export async function getBillingOverviewService(tenantId) {
         billingCycle: ta.addOn?.billingCycle || null,
         status: ta.status,
         source: ta.source,
-        autopayEnabled: Boolean(
-          ta.razorpaySubscriptionId && ta.status === "active",
-        ),
+        autopayStatus: ta.autopayStatus,
         startsAt: ta.startsAt,
         expiresAt: ta.expiresAt,
-        cancelledAt:
-          ta.status === "cancelled" || ta.status === "cancel_at_period_end"
-            ? ta.updatedAt
-            : null,
+        cancelRequestedAt: ta.cancelRequestedAt || null,
       };
     }),
     invoices,
@@ -870,6 +886,58 @@ export async function resumeSubscriptionService(tenantId, meta = {}) {
   };
 }
 
+const INVOICE_STATUSES = ["paid", "failed", "refunded"];
+const PURCHASE_TYPES = ["PLAN", "ADDON", "TOPUP"];
+const PAYMENT_STATUSES = [
+  "CREATED",
+  "PENDING",
+  "AUTHORIZED",
+  "CAPTURED",
+  "FAILED",
+  "REFUNDED",
+  "PARTIALLY_REFUNDED",
+  "CANCELLED",
+];
+// Payments where money was actually received (an invoice exists for these).
+const INVOICEABLE_PAYMENT_STATUSES = [
+  "CAPTURED",
+  "PARTIALLY_REFUNDED",
+  "REFUNDED",
+];
+
+function badFilter(name, value) {
+  return new HttpError(
+    400,
+    `Invalid ${name} filter: ${value}`,
+    "VALIDATION_ERROR",
+  );
+}
+
+function invoiceStatusFilter(status) {
+  if (!status) return undefined;
+  const v = String(status).toLowerCase();
+  if (!INVOICE_STATUSES.includes(v)) throw badFilter("status", status);
+  return v;
+}
+
+function purchaseTypeFilter(value) {
+  if (!value) return undefined;
+  const v = String(value).toUpperCase();
+  if (!PURCHASE_TYPES.includes(v)) throw badFilter("purchaseType", value);
+  return v;
+}
+
+function paymentStatusFilter(status) {
+  if (!status) return undefined;
+  const v = String(status).toUpperCase();
+  // Old clients sent SUCCESS / PAID for "money received".
+  if (v === "SUCCESS" || v === "PAID") {
+    return { in: ["CAPTURED", "PARTIALLY_REFUNDED"] };
+  }
+  if (!PAYMENT_STATUSES.includes(v)) throw badFilter("status", status);
+  return v;
+}
+
 /**
  * GET /tenant/billing/invoices
  */
@@ -878,8 +946,10 @@ export async function listTenantInvoicesService(
   { page = 1, limit = 20, status, purchaseType },
 ) {
   const where = { tenantId };
-  if (status) where.status = status;
-  if (purchaseType) where.purchaseType = purchaseType;
+  const statusValue = invoiceStatusFilter(status);
+  const typeValue = purchaseTypeFilter(purchaseType);
+  if (statusValue) where.status = statusValue;
+  if (typeValue) where.purchaseType = typeValue;
 
   const skip = (page - 1) * limit;
 
@@ -912,8 +982,10 @@ export async function listTenantPaymentsService(
   { page = 1, limit = 20, status, purchaseType },
 ) {
   const where = { tenantId };
-  if (status) where.status = status;
-  if (purchaseType) where.purchaseType = purchaseType;
+  const statusValue = paymentStatusFilter(status);
+  const typeValue = purchaseTypeFilter(purchaseType);
+  if (statusValue) where.status = statusValue;
+  if (typeValue) where.purchaseType = typeValue;
 
   const skip = (page - 1) * limit;
 
@@ -1016,7 +1088,7 @@ export async function getTenantInvoicePdfByPaymentIdService(
   if (!tenant) {
     throw new HttpError(404, "Tenant not found.", "TENANT_NOT_FOUND");
   }
-  if (!payment || payment.status !== "SUCCESS") {
+  if (!payment || !INVOICEABLE_PAYMENT_STATUSES.includes(payment.status)) {
     throw new HttpError(
       404,
       "Completed payment record not found.",

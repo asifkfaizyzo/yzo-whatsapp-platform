@@ -86,17 +86,3 @@ export const googleLoginSchema = z.object({
   }),
 });
 
-// -----------------------------------------------------------
-// SET USERNAME (Legacy guard)
-// -----------------------------------------------------------
-export const setUsernameSchema = z.object({
-  body: z.object({
-    username: z
-      .string({ required_error: "Username is required" })
-      .min(4, "Username must be at least 4 characters")
-      .regex(
-        /^[a-z0-9_]+$/,
-        "Username can only contain lowercase letters, numbers, and underscores",
-      ),
-  }),
-});

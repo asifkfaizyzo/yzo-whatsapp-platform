@@ -3,7 +3,6 @@ import express from "express";
 import { authenticate } from "../../middleware/authenticate.js";
 import { requireTenant } from "../../middleware/requireTenant.js";
 import { requireTenantOrUser } from "../../middleware/requireTenantOrUser.js";
-import { checkSubscriptionAccess } from "../../middleware/subscriptionAccess.js";
 import {
   getTemplates,
   createTemplate,
@@ -12,10 +11,13 @@ import {
 } from "./template.controller.js";
 import templateUpload from "../../middleware/uploadTemplate.js";
 
+
 const router = express.Router();
 
+
 // Fetching templates is allowed for both tenants and agent users
-router.get("/", authenticate, requireTenantOrUser, checkSubscriptionAccess, getTemplates);
+router.get("/", authenticate, requireTenantOrUser, getTemplates);
+
 
 // Restrict creation, sync, and deletion to Tenant Admins
 // templateUpload.single('headerMedia') handles multipart/form-data for media header types.
@@ -23,12 +25,13 @@ router.get("/", authenticate, requireTenantOrUser, checkSubscriptionAccess, getT
 router.post(
   "/create",
   authenticate, requireTenant,
-  checkSubscriptionAccess,
   templateUpload.single("headerMedia"),
   createTemplate,
 );
 
-router.post("/sync", authenticate, requireTenant, checkSubscriptionAccess, syncTemplates);
-router.delete("/:id", authenticate, requireTenant, checkSubscriptionAccess, deleteTemplate);
+
+router.post("/sync", authenticate, requireTenant, syncTemplates);
+router.delete("/:id", authenticate, requireTenant, deleteTemplate);
+
 
 export default router;

@@ -1,13 +1,24 @@
 // backend/src/modules/tenant/profile/tenant.profile.controller.js (do not remove this comment)
 import prisma from "../../../config/prisma.js";
-import { updateTenantByIdService } from "./tenant.profile.service.js";
 import {
+  updateTenantByIdService,
   updateTenantPasswordService,
   uploadTenantLogoService,
   deleteTenantLogoService,
 } from "./tenant.profile.service.js";
 import { extractRequestMeta } from "../../../lib/utils/request.meta.js";
 import { getSetupStatus } from "../auth/tenant.setup.service.js";
+import {
+  SUBSCRIPTION,
+  SUBSCRIPTION_GRACE,
+  effectiveSubscription,
+} from "../../../lib/access/index.js";
+
+const NO_SUBSCRIPTION = Object.freeze({
+  subscriptionStatus: SUBSCRIPTION.NONE,
+  planPeriodEnd: null,
+  graceEndsAt: null,
+});
 
 export const getLoggedInTenant = async (req, res) => {
   try {
@@ -16,23 +27,20 @@ export const getLoggedInTenant = async (req, res) => {
     if (!tenantId) {
       return res.status(401).json({
         success: false,
-        message: "Tenant not authenticated",
+        message: "Invalid credentials",
+        code: "INVALID_CREDENTIALS",
       });
     }
 
-    const tenantRow = await prisma.tenant.findUnique({
+    const row = await prisma.tenant.findUnique({
       where: { id: tenantId },
       select: {
         id: true,
         tenantName: true,
         email: true,
         username: true,
-        status: true,
-        isActive: true,
         phone: true,
         address: true,
-        onboardingStep: true,
-        onboardingCompleted: true,
         firstName: true,
         lastName: true,
         password: true,
@@ -45,6 +53,14 @@ export const getLoggedInTenant = async (req, res) => {
         timezone: true,
         authProvider: true,
         isEmailVerified: true,
+        onboardingStatus: true,
+        accountStatus: true,
+        onboardingStep: true,
+        onboardingCompletedAt: true,
+        createdVia: true,
+        mustChangePassword: true,
+        deletedAt: true,
+        createdAt: true,
         subscription: {
           select: {
             planId: true,
@@ -54,12 +70,11 @@ export const getLoggedInTenant = async (req, res) => {
             planActivatedAt: true,
             planPeriodStart: true,
             planPeriodEnd: true,
-            gracePeriodEnd: true,
-            freeUntilDate: true,
-            autopayEnabled: true,
+            planSource: true,
+            moneyReceived: true,
+            graceEndsAt: true,
+            autopayStatus: true,
             cancelRequestedAt: true,
-            pendingPlanId: true,
-            pendingBillingCycle: true,
             dataDeletionDate: true,
             plan: {
               select: {
@@ -75,45 +90,58 @@ export const getLoggedInTenant = async (req, res) => {
         },
       },
     });
-    const subData = tenantRow?.subscription
-      ? {
-          ...tenantRow.subscription,
-          planName:
-            tenantRow.subscription.plan?.name ||
-            tenantRow.subscription.currentPlan ||
-            null,
-          isTrial: tenantRow.subscription.subscriptionStatus === "trialing",
-          trialEndsAt:
-            tenantRow.subscription.subscriptionStatus === "trialing"
-              ? tenantRow.subscription.planPeriodEnd
-              : null,
-        }
-      : {};
-    const tenant = tenantRow
-      ? {
-          ...tenantRow,
-          ...subData,
-          subscription: tenantRow.subscription ? subData : null,
-        }
-      : null;
 
-    if (!tenant) {
-      return res.status(404).json({
+    if (!row || row.deletedAt) {
+      return res.status(401).json({
         success: false,
-        message: "Tenant not found",
+        message: "Invalid credentials",
+        code: "INVALID_CREDENTIALS",
       });
     }
 
-    const { password, ...safeTenant } = tenant;
-    const tenantData = {
-      ...safeTenant,
-      hasPassword: !!password,
-      setup: getSetupStatus(tenant),
+    const {
+      password,
+      subscription: sub,
+      deletedAt: _deletedAt,
+      ...tenantFields
+    } = row;
+
+    const eff = effectiveSubscription(sub ?? NO_SUBSCRIPTION, new Date());
+    const isTrial = eff.state === SUBSCRIPTION.TRIALING;
+
+    const subData = {
+      ...(sub || {}),
+      planName: sub?.plan?.name || sub?.currentPlan || null,
+      subscriptionStatus: eff.inGrace ? SUBSCRIPTION_GRACE : eff.state,
+      inGrace: eff.inGrace,
+      isTrial,
+      trialEndsAt: isTrial ? sub?.planPeriodEnd || null : null,
     };
+
+    const a = req.access;
 
     return res.status(200).json({
       success: true,
-      data: tenantData,
+      data: {
+        ...tenantFields,
+        ...subData,
+        subscription: sub ? subData : null,
+        hasPassword: !!password,
+        setup: getSetupStatus(row),
+        access: a
+          ? {
+              state: a.state,
+              code: a.code,
+              message: a.message,
+              notice: a.notice,
+              canUseApp: a.canUseApp,
+              canUseBilling: a.canUseBilling,
+              canUseSetup: a.canUseSetup,
+              passwordChangeOnly: a.passwordChangeOnly,
+              billingOnly: a.billingOnly,
+            }
+          : null,
+      },
     });
   } catch (error) {
     return res.status(500).json({
@@ -183,67 +211,6 @@ export const updateTenantProfile = async (req, res) => {
   }
 };
 
-export const completeOnboarding = async (req, res) => {
-  try {
-    const tenantId = req.tenant?.id;
-    const {
-      tenantName,
-      websiteUrl,
-      industry,
-      companySize,
-      country,
-      phone,
-      address,
-    } = req.body;
-
-    const updatedTenant = await prisma.tenant.update({
-      where: { id: tenantId },
-      data: {
-        tenantName: tenantName || undefined,
-        websiteUrl: websiteUrl || undefined,
-        industry: industry || undefined,
-        companySize: companySize || undefined,
-        country: country || undefined,
-        phone: phone || undefined,
-        address: address || undefined,
-        onboardingStep: 6,
-        onboardingCompleted: true,
-      },
-      include: { subscription: true },
-    });
-    Object.assign(updatedTenant, updatedTenant?.subscription);
-
-    const { password: _, ...safeTenant } = updatedTenant;
-
-    return res.status(200).json({
-      success: true,
-      message: "Onboarding completed successfully",
-      data: {
-        user: {
-          id: safeTenant.id,
-          name: safeTenant.tenantName,
-          email: safeTenant.email,
-          type: "TENANT",
-          status: safeTenant.status,
-          planId: safeTenant.planId || null,
-          subscriptionStatus: safeTenant.subscriptionStatus || "inactive",
-          billingCycle: safeTenant.billingCycle || null,
-          tenantName: safeTenant.tenantName,
-          firstName: safeTenant.firstName,
-          lastName: safeTenant.lastName,
-          onboardingStep: safeTenant.onboardingStep,
-          onboardingCompleted: safeTenant.onboardingCompleted,
-        },
-      },
-    });
-  } catch (error) {
-    return res.status(400).json({
-      success: false,
-      message: error.message,
-    });
-  }
-};
-
 export const updateTenantPassword = async (req, res) => {
   try {
     const tenantId = req.tenant?.id;
@@ -255,11 +222,11 @@ export const updateTenantPassword = async (req, res) => {
     }
 
     const { currentPassword, newPassword, confirmPassword } = req.body;
-    const result = await updateTenantPasswordService(tenantId, {
-      currentPassword,
-      newPassword,
-      confirmPassword,
-    });
+    const result = await updateTenantPasswordService(
+      tenantId,
+      { currentPassword, newPassword, confirmPassword },
+      extractRequestMeta(req),
+    );
 
     return res.status(200).json({
       success: true,

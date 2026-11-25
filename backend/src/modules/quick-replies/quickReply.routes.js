@@ -3,17 +3,20 @@ import express from "express";
 import * as quickReplyController from "./quickReply.controller.js";
 import { authenticate } from "../../middleware/authenticate.js";
 import { requireTenantOrUser } from "../../middleware/requireTenantOrUser.js";
-import { checkSubscriptionAccess } from "../../middleware/subscriptionAccess.js";
 import uploadQuickReply from "./quickReply.upload.js";
+
 
 const router = express.Router();
 
-// Apply auth & subscription check on all quick reply endpoints
-router.use(authenticate, requireTenantOrUser, checkSubscriptionAccess);
+
+// Apply auth & access check (FULL_APP) on all quick reply endpoints
+router.use(authenticate, requireTenantOrUser);
+
 
 // 1. Static and custom endpoints FIRST (prevents clash with /:id)
 router.get("/categories", quickReplyController.listCategories);
 router.get("/by-shortcut/:shortcut", quickReplyController.getByShortcut);
+
 
 // 2. Collection endpoints
 router.get("/", quickReplyController.listQuickReplies);
@@ -23,6 +26,7 @@ router.post(
   quickReplyController.createQuickReply,
 );
 
+
 // 3. Parameterized /:id endpoints
 router.get("/:id", quickReplyController.getQuickReply);
 router.put(
@@ -31,5 +35,6 @@ router.put(
   quickReplyController.updateQuickReply,
 );
 router.delete("/:id", quickReplyController.deleteQuickReply);
+
 
 export default router;

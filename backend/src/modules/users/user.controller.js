@@ -1,11 +1,6 @@
 // backend/src/modules/users/user.controller.js (do not remove this comment)
-import bcrypt from "bcrypt";
-import pkg from "@prisma/client";
+import prisma from "../../config/prisma.js";
 
-import {
-  generateAccessToken,
-  generateRefreshToken,
-} from "../auth/jwt.service.js";
 import {
   loginUserService,
   logoutUserService,
@@ -18,34 +13,48 @@ import {
   updateAvailabilityService,
   getDashboardStatsService,
   getUnreadBadgeCountService,
-  loginUserWithGoogleService,
 } from "./user.service.js";
 
 import { extractRequestMeta } from "../../lib/utils/request.meta.js";
+
+// -- helpers (legacy `-user` URLs keep their status codes; `code` is additive) --
+const REFRESH_COOKIE_OPTIONS = {
+  httpOnly: true,
+  secure: process.env.NODE_ENV === "production",
+  sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
+  maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+  path: "/",
+};
+
+const CLEAR_COOKIE_OPTIONS = {
+  httpOnly: true,
+  secure: process.env.NODE_ENV === "production",
+  sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
+  path: "/",
+};
+
+const fail = (res, err, status) => {
+  if (err?.name === "AuthError") {
+    return res.status(status).json({
+      success: false,
+      message: err.message,
+      ...(err.code ? { code: err.code } : {}),
+    });
+  }
+  console.error("[UserAuth:legacy]", err);
+  return res
+    .status(500)
+    .json({ success: false, message: "Internal server error" });
+};
 
 // ===============User Login Controller===============
 export const loginUser = async (req, res) => {
   try {
     const meta = extractRequestMeta(req);
     const result = await loginUserService(req.body, meta);
-    const { accessToken, refreshToken, user } = result;
+    const { accessToken, refreshToken, user, passwordChangeRequired } = result;
 
-    // ?? DIAGNOSTIC � remove after confirming
-    console.log("?? Login tokens:", {
-      hasAccess: !!accessToken,
-      accessLen: accessToken?.length,
-      hasRefresh: !!refreshToken,
-      refreshLen: refreshToken?.length,
-    });
-
-    // Set HTTP-Only Cookie for the refresh token
-    res.cookie("user_refreshToken", refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
-      maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
-      path: "/",
-    });
+    res.cookie("user_refreshToken", refreshToken, REFRESH_COOKIE_OPTIONS);
 
     return res.status(200).json({
       success: true,
@@ -54,49 +63,42 @@ export const loginUser = async (req, res) => {
         user,
         accessToken,
         refreshToken,
+        passwordChangeRequired,
+        requiresUsername: false,
       },
     });
   } catch (error) {
-    return res.status(400).json({
-      success: false,
-      message: error.message,
-    });
+    return fail(res, error, 400);
   }
 };
 
 // ===============User Logout Controller===============
 export const logoutUser = async (req, res) => {
   try {
-    const refreshToken = req.cookies.user_refreshToken || req.body.refreshToken;
+    const meta = extractRequestMeta(req);
+    const refreshToken =
+      req.cookies?.user_refreshToken || req.body?.refreshToken;
 
     if (refreshToken) {
-      await logoutUserService(refreshToken, meta); // ? pass meta only
+      await logoutUserService(refreshToken, meta);
     }
 
-    // Clear cookie
-    res.clearCookie("user_refreshToken", {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
-      path: "/",
-    });
+    res.clearCookie("user_refreshToken", CLEAR_COOKIE_OPTIONS);
 
     return res.status(200).json({
       success: true,
       message: "Logout successful",
     });
   } catch (error) {
-    return res.status(400).json({
-      success: false,
-      message: error.message,
-    });
+    return fail(res, error, 400);
   }
 };
 
 //===========user access token refresh controller===========
 export const refreshUserAccessToken = async (req, res) => {
   try {
-    const refreshToken = req.cookies.user_refreshToken || req.body.refreshToken;
+    const refreshToken =
+      req.cookies?.user_refreshToken || req.body?.refreshToken;
 
     if (!refreshToken) {
       return res.status(401).json({
@@ -112,10 +114,7 @@ export const refreshUserAccessToken = async (req, res) => {
       data: result,
     });
   } catch (error) {
-    return res.status(401).json({
-      success: false,
-      message: error.message,
-    });
+    return fail(res, error, 401);
   }
 };
 
@@ -123,16 +122,16 @@ export const refreshUserAccessToken = async (req, res) => {
 export const forgotPasswordUser = async (req, res) => {
   try {
     const { email } = req.body;
-    const result = await forgotPasswordUserService(email);
+    const result = await forgotPasswordUserService(
+      email,
+      extractRequestMeta(req),
+    );
     return res.status(200).json({
       success: true,
       data: result,
     });
   } catch (error) {
-    return res.status(400).json({
-      success: false,
-      message: error.message,
-    });
+    return fail(res, error, 400);
   }
 };
 
@@ -144,23 +143,20 @@ export const resetPasswordUser = async (req, res) => {
       token,
       newPassword,
       confirmPassword,
+      extractRequestMeta(req),
     );
     return res.status(200).json({
       success: true,
       data: result,
     });
   } catch (error) {
-    return res.status(400).json({
-      success: false,
-      message: error.message,
-    });
+    return fail(res, error, 400);
   }
 };
 
 // ===================== ASSIGNED CONTACTS =====================
 export const getMyAssignedContacts = async (req, res) => {
   try {
-    // Safety check � make sure auth middleware ran properly
     if (!req.user || !req.user.id || !req.user.tenantId) {
       return res.status(401).json({
         success: false,
@@ -184,7 +180,7 @@ export const getMyAssignedContacts = async (req, res) => {
       ...result,
     });
   } catch (error) {
-    console.error("? Error in getMyAssignedContacts:", error);
+    console.error("Error in getMyAssignedContacts:", error);
     return res.status(500).json({
       success: false,
       message: "Failed to fetch assigned contacts",
@@ -213,7 +209,7 @@ export const getUserProfile = async (req, res) => {
       data: user,
     });
   } catch (error) {
-    console.error("? Error in getUserProfile:", error);
+    console.error("Error in getUserProfile:", error);
     return res.status(400).json({
       success: false,
       message: error.message,
@@ -240,16 +236,17 @@ export const updateUserPassword = async (req, res) => {
       ...result,
     });
   } catch (error) {
-    console.error("? Error in updateUserPassword:", error);
+    console.error("Error in updateUserPassword:", error);
     return res.status(400).json({
       success: false,
       message: error.message,
+      ...(error.code ? { code: error.code } : {}),
     });
   }
 };
 
 // ============================================================
-// ?? UPDATE AGENT AVAILABILITY STATUS
+// UPDATE AGENT AVAILABILITY STATUS
 // ============================================================
 export const updateAvailability = async (req, res) => {
   try {
@@ -278,7 +275,7 @@ export const updateAvailability = async (req, res) => {
       data: result,
     });
   } catch (error) {
-    console.error("? Error in updateAvailability:", error);
+    console.error("Error in updateAvailability:", error);
     return res.status(400).json({
       success: false,
       message: error.message,
@@ -287,7 +284,7 @@ export const updateAvailability = async (req, res) => {
 };
 
 // ============================================================
-// ?? AGENT DASHBOARD STATS
+// AGENT DASHBOARD STATS
 // ============================================================
 export const getDashboardStats = async (req, res) => {
   try {
@@ -305,7 +302,7 @@ export const getDashboardStats = async (req, res) => {
       data: result,
     });
   } catch (error) {
-    console.error("? Error in getDashboardStats:", error);
+    console.error("Error in getDashboardStats:", error);
     return res.status(500).json({
       success: false,
       message: "Failed to fetch dashboard stats",
@@ -314,7 +311,7 @@ export const getDashboardStats = async (req, res) => {
 };
 
 // ============================================================
-// ?? GLOBAL UNREAD BADGE COUNT
+// GLOBAL UNREAD BADGE COUNT
 // ============================================================
 export const getUnreadBadgeCount = async (req, res) => {
   try {
@@ -332,7 +329,7 @@ export const getUnreadBadgeCount = async (req, res) => {
       data: result,
     });
   } catch (error) {
-    console.error("? Error in getUnreadBadgeCount:", error);
+    console.error("Error in getUnreadBadgeCount:", error);
     return res.status(500).json({
       success: false,
       message: "Failed to fetch unread count",
@@ -340,53 +337,8 @@ export const getUnreadBadgeCount = async (req, res) => {
   }
 };
 
-// ============================================================
-// ?? GOOGLE LOGIN FOR AGENT
-// ============================================================
-export const googleLoginUser = async (req, res) => {
-  try {
-    const { credential } = req.body;
-    const result = await loginUserWithGoogleService(credential);
-    const { accessToken, refreshToken, user } = result;
-
-    // ?? ADD THIS ONE LINE
-    console.log("?? GOOGLE LOGIN RESULT:", {
-      hasAccess: !!accessToken,
-      hasRefresh: !!refreshToken,
-      refreshLen: refreshToken?.length,
-    });
-
-    // ?? DIAGNOSTIC � remove after confirming
-    console.log("?? Login tokens:", {
-      hasAccess: !!accessToken,
-      accessLen: accessToken?.length,
-      hasRefresh: !!refreshToken,
-      refreshLen: refreshToken?.length,
-    });
-
-    res.cookie("user_refreshToken", refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-      path: "/",
-    });
-
-    return res.status(200).json({
-      success: true,
-      message: "Google login successful",
-      data: { user, accessToken, refreshToken },
-    });
-  } catch (error) {
-    return res.status(400).json({
-      success: false,
-      message: error.message || "Google Auth failed",
-    });
-  }
-};
-
 // -----------------------------------------
-// ?? PUSH TOKEN REGISTRATION
+// PUSH TOKEN REGISTRATION
 // -----------------------------------------
 export const registerPushToken = async (req, res) => {
   try {
@@ -409,8 +361,6 @@ export const registerPushToken = async (req, res) => {
         .json({ success: false, message: "Invalid push token format" });
     }
 
-    const prisma = (await import("../../config/prisma.js")).default;
-
     await prisma.user.update({
       where: { id: userId },
       data: {
@@ -420,7 +370,7 @@ export const registerPushToken = async (req, res) => {
     });
 
     console.log(
-      `?? Push token saved for agent ${userId}: ${pushToken.substring(0, 30)}...`,
+      `Push token saved for agent ${userId}: ${pushToken.substring(0, 30)}...`,
     );
 
     return res.status(200).json({
@@ -428,7 +378,7 @@ export const registerPushToken = async (req, res) => {
       message: "Push token registered",
     });
   } catch (error) {
-    console.error("? registerPushToken error:", error.message);
+    console.error("registerPushToken error:", error.message);
     return res
       .status(500)
       .json({ success: false, message: "Failed to register push token" });
@@ -443,8 +393,6 @@ export const clearPushToken = async (req, res) => {
       return res.status(401).json({ success: false, message: "Unauthorized" });
     }
 
-    const prisma = (await import("../../config/prisma.js")).default;
-
     await prisma.user.update({
       where: { id: userId },
       data: {
@@ -453,14 +401,14 @@ export const clearPushToken = async (req, res) => {
       },
     });
 
-    console.log(`?? Push token cleared for agent ${userId}`);
+    console.log(`Push token cleared for agent ${userId}`);
 
     return res.status(200).json({
       success: true,
       message: "Push token cleared",
     });
   } catch (error) {
-    console.error("? clearPushToken error:", error.message);
+    console.error("clearPushToken error:", error.message);
     return res
       .status(500)
       .json({ success: false, message: "Failed to clear push token" });

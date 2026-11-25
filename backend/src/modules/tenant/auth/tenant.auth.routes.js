@@ -3,7 +3,6 @@
 import { Router } from "express";
 import * as ctrl from "./tenant.auth.controller.js";
 import { authenticate } from "../../../middleware/authenticate.js";
-import { requireTenant } from "../../../middleware/requireTenant.js";
 import { requireSetupAccess } from "../../../middleware/requireSetupAccess.js";
 import {
   authLimiter,
@@ -28,7 +27,6 @@ import {
   resetPasswordSchema,
   checkUsernameSchema,
   usernameSuggestionsSchema,
-  setUsernameSchema,
   profileSchema,
   verifyOtpSchema,
   onboardingStepSchema,
@@ -191,16 +189,5 @@ router.put(
   ctrl.setPassword,
 );
 
-// ═══════════════════════════════════════════════════════════
-// LEGACY GUARD (for ACTIVE tenants with NULL username)
-// ═══════════════════════════════════════════════════════════
-
-router.put(
-  "/set-username",
-  authenticate,
-  requireTenant,
-  validate(setUsernameSchema),
-  ctrl.setUsername,
-);
 
 export default router;

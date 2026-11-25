@@ -3,6 +3,7 @@
 import { OAuth2Client } from "google-auth-library";
 import axios from "axios";
 import { success, error } from "../../../utils/response.js";
+import { AuthError } from "../../../lib/access/access.errors.js";
 import {
   signupService,
   loginService,
@@ -19,7 +20,6 @@ import {
   resendOtpService,
   updateOnboardingStepService,
   setPasswordService,
-  setUsernameService,
 } from "./tenant.auth.service.js";
 import { sendVerificationOtpEmail } from "../../email/index.js";
 import {
@@ -95,6 +95,8 @@ const verifyGoogleCredential = async (credential) => {
     );
     payload = {
       email: userInfo.email,
+      email_verified:
+        userInfo.verified_email === true || userInfo.email_verified === true,
       given_name: userInfo.given_name,
       family_name: userInfo.family_name,
       sub: userInfo.id,
@@ -110,6 +112,14 @@ const verifyGoogleCredential = async (credential) => {
 
   if (!payload.email) {
     throw new Error("Google account does not have an email address");
+  }
+  // Without this, anyone could claim an email address they don't own.
+  if (payload.email_verified !== true && payload.email_verified !== "true") {
+    throw new AuthError(
+      "Your Google email address is not verified. Please verify it with Google and try again.",
+      403,
+      "EMAIL_NOT_VERIFIED",
+    );
   }
   return {
     email: payload.email,
@@ -201,8 +211,9 @@ export const login = handle(async (req, res) => {
   return success(res, {
     tenant: buildUserPayload(result.tenant),
     accessToken: result.accessToken,
-    requiresUsername: result.requiresUsername,
+    requiresUsername: false, // legacy field; usernames are mandatory now
     requiresOnboarding: result.requiresOnboarding,
+    passwordChangeRequired: Boolean(result.passwordChangeRequired),
   });
 });
 
@@ -504,6 +515,7 @@ export const checkUsername = handle(async (req, res) => {
 
   const result = await checkUsernameService({
     username: q || username,
+    tenantId: req.actorId,
     email,                                          // ← pass through
   });
 
@@ -602,17 +614,3 @@ export const setPassword = handle(async (req, res) => {
   return success(res, null, result.message);
 });
 
-// -----------------------------------------------------------
-// 18. SET USERNAME (Legacy guard)
-// -----------------------------------------------------------
-export const setUsername = handle(async (req, res) => {
-  const { username } = req.body;
-  const tenantId = req.actorId;
-
-  const result = await setUsernameService({ tenantId, username });
-
-  return success(res, {
-    ...result,
-    tenant: buildUserPayload(result.tenant),
-  }, "Username set successfully");
-});

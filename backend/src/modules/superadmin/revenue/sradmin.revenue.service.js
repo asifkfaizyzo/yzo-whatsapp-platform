@@ -1,70 +1,142 @@
 // backend/src/modules/superadmin/revenue/sradmin.revenue.service.js (do not remove this comment)
 
+
 import prisma from "../../../config/prisma.js";
 import { HttpError } from "../../../lib/utils/http.error.js";
+import {
+  effectiveSubscription,
+  SUBSCRIPTION_GRACE,
+} from "../../../lib/access/index.js";
 
-/**
- * Normalizes a subscription's recurring contribution to monthly equivalent (MRR).
- */
-const computeSubscriptionMrr = (sub) => {
-  if (!sub || sub.isFreeTrial || sub.isComplimentary || !sub.plan) return 0;
 
-  const cycle = sub.billingCycle || "MONTHLY";
+// All money here is integer paise (Payment / Invoice / plan prices).
+const PAID_STATUSES = ["CAPTURED", "PARTIALLY_REFUNDED"];
+const IN_FLIGHT_STATUSES = ["CREATED", "PENDING", "AUTHORIZED"];
+const ALL_PAYMENT_STATUSES = [
+  "CREATED",
+  "PENDING",
+  "AUTHORIZED",
+  "CAPTURED",
+  "FAILED",
+  "REFUNDED",
+  "PARTIALLY_REFUNDED",
+  "CANCELLED",
+];
+
+
+const netOf = (agg) =>
+  Number(agg?._sum?.totalAmount || 0) - Number(agg?._sum?.refundedAmount || 0);
+
+
+// "Paying" = ACTIVE, real money received (online or offline), and not lapsed.
+// Admin-assigned plans with no payment and trials never count as revenue.
+const payingWhere = (now) => ({
+  subscriptionStatus: "ACTIVE",
+  moneyReceived: true,
+  OR: [{ planPeriodEnd: null }, { planPeriodEnd: { gt: now } }],
+});
+
+
+const monthlyPaise = (plan, cycle) => {
+  if (!plan) return 0;
+  const monthly = Number(plan.monthlyPrice || 0);
   if (cycle === "ANNUAL") {
-    const annual = Number(sub.plan.annualPrice ?? 0);
-    return annual > 0
-      ? Math.round(annual / 12)
-      : Number(sub.plan.monthlyPrice ?? 0);
+    const annual = Number(plan.annualPrice || 0);
+    return annual > 0 ? Math.round(annual / 12) : monthly;
   }
   if (cycle === "QUARTERLY") {
-    const quarterly = Number(sub.plan.quarterlyPrice ?? 0);
-    return quarterly > 0
-      ? Math.round(quarterly / 3)
-      : Number(sub.plan.monthlyPrice ?? 0);
+    const quarterly = Number(plan.quarterlyPrice || 0);
+    return quarterly > 0 ? Math.round(quarterly / 3) : monthly;
   }
-  return Number(sub.plan.monthlyPrice ?? 0);
+  return monthly;
 };
+
+
+const PAYMENT_ROW_INCLUDE = {
+  tenant: {
+    select: {
+      id: true,
+      tenantName: true,
+      email: true,
+      deletedEmail: true,
+      phone: true,
+    },
+  },
+  addOn: { select: { id: true, name: true } },
+  invoice: { select: { id: true, invoiceNumber: true, pdfUrl: true } },
+};
+
+
+const mapPaymentRow = (p) => ({
+  id: p.id,
+  invoiceId: p.invoice?.id ?? null,
+  invoiceNumber: p.invoice?.invoiceNumber ?? null,
+  invoiceUrl: p.invoice?.pdfUrl ?? null,
+  tenantId: p.tenantId,
+  tenantName: p.tenant?.tenantName || "Unknown Tenant",
+  tenantEmail: p.tenant?.email || p.tenant?.deletedEmail || "",
+  purchaseType: p.purchaseType,
+  source: p.source,
+  planName: p.planName || p.addOn?.name || "Plan / Add-On",
+  billingCycle: p.billingCycle || null,
+  quantity: p.quantity,
+  baseAmount: Number(p.baseAmount || 0),
+  gstAmount: Number(p.gstAmount || 0),
+  amount: Number(p.totalAmount || 0),
+  refundedAmount: Number(p.refundedAmount || 0),
+  currency: p.currency || "INR",
+  status: p.status,
+  paymentMethod:
+    p.paymentMethod ||
+    (p.source === "OFFLINE" ? p.offlineMethod || "offline" : "razorpay"),
+  razorpayPaymentId: p.razorpayPaymentId,
+  razorpayOrderId: p.razorpayOrderId,
+  razorpaySubscriptionId: p.razorpaySubscriptionId,
+  offlineMethod: p.offlineMethod,
+  offlineReference: p.offlineReference,
+  flag: p.flag,
+  flagNote: p.flagNote,
+  failureReason: p.failureReason,
+  paidAt: p.paidAt,
+  createdAt: p.createdAt,
+});
+
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 1. PLATFORM REVENUE STATS (Dashboard summary widget)
 // ─────────────────────────────────────────────────────────────────────────────
 export const getPlatformRevenueStatsService = async () => {
-  const startOfMonth = new Date();
-  startOfMonth.setDate(1);
-  startOfMonth.setHours(0, 0, 0, 0);
+  const now = new Date();
+  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+
 
   const [totalAgg, monthlyAgg, activePlans] = await Promise.all([
-    prisma.invoice.aggregate({
-      where: { status: "PAID" },
-      _sum: { totalAmount: true },
+    prisma.payment.aggregate({
+      where: { status: { in: PAID_STATUSES } },
+      _sum: { totalAmount: true, refundedAmount: true },
     }),
-    prisma.invoice.aggregate({
-      where: {
-        status: "PAID",
-        paidAt: { gte: startOfMonth },
-      },
-      _sum: { totalAmount: true },
+    prisma.payment.aggregate({
+      where: { status: { in: PAID_STATUSES }, paidAt: { gte: startOfMonth } },
+      _sum: { totalAmount: true, refundedAmount: true },
     }),
-    prisma.subscription.count({
-      where: {
-        subscriptionStatus: { in: ["active", "payment_failed"] },
-        isFreeTrial: false,
-        isComplimentary: false,
-      },
-    }),
+    prisma.tenantSubscription.count({ where: payingWhere(now) }),
   ]);
 
-  const totalRevenue = Number(totalAgg._sum.totalAmount || 0);
-  const monthlyRevenue = Number(monthlyAgg._sum.totalAmount || 0);
+
+  const totalRevenue = netOf(totalAgg);
+  const monthlyRevenue = netOf(monthlyAgg);
   const arpu = activePlans > 0 ? Math.round(monthlyRevenue / activePlans) : 0;
+
 
   return {
     totalRevenue,
     monthlyRevenue,
     activePlans,
     arpu,
+    currency: "INR",
   };
 };
+
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 2. DETAILED REVENUE STATS (Revenue analytics page)
@@ -74,111 +146,110 @@ export const getRevenueStatsService = async () => {
   const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
   const sixMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 5, 1);
 
+
   const [
     totalPaidAgg,
     monthlyPaidAgg,
-    pendingInvoicesAgg,
-    voidOrRefundedCount,
-    activeSubs,
-    cancelledThisMonthCount,
-    totalSubsCount,
+    inFlightAgg,
+    failedPaymentsCount,
+    refundAgg,
+    payingSubs,
+    churnedThisMonth,
     plans,
-    recentPaidInvoices,
+    recentPayments,
   ] = await Promise.all([
-    prisma.invoice.aggregate({
-      where: { status: "PAID" },
+    prisma.payment.aggregate({
+      where: { status: { in: PAID_STATUSES } },
+      _sum: { totalAmount: true, refundedAmount: true },
+    }),
+    prisma.payment.aggregate({
+      where: { status: { in: PAID_STATUSES }, paidAt: { gte: startOfMonth } },
+      _sum: { totalAmount: true, refundedAmount: true },
+    }),
+    prisma.payment.aggregate({
+      where: { status: { in: IN_FLIGHT_STATUSES } },
       _sum: { totalAmount: true },
     }),
-    prisma.invoice.aggregate({
-      where: {
-        status: "PAID",
-        paidAt: { gte: startOfMonth },
-      },
-      _sum: { totalAmount: true },
+    prisma.payment.count({ where: { status: "FAILED" } }),
+    prisma.payment.aggregate({
+      where: { refundedAmount: { gt: 0 } },
+      _sum: { refundedAmount: true },
+      _count: { _all: true },
     }),
-    prisma.invoice.aggregate({
-      where: { status: { in: ["ISSUED", "DRAFT"] } },
-      _sum: { totalAmount: true },
-    }),
-    prisma.invoice.count({
-      where: { status: { in: ["VOID", "REFUNDED"] } },
-    }),
-    prisma.subscription.findMany({
-      where: {
-        subscriptionStatus: { in: ["active", "payment_failed"] },
-      },
-      include: {
+    prisma.tenantSubscription.findMany({
+      where: payingWhere(now),
+      select: {
+        billingCycle: true,
         plan: {
+          select: { monthlyPrice: true, quarterlyPrice: true, annualPrice: true },
+        },
+      },
+    }),
+    // Paying customers whose plan lapsed into EXPIRED this month (period end this month).
+    prisma.tenantSubscription.count({
+      where: {
+        subscriptionStatus: "EXPIRED",
+        moneyReceived: true,
+        planPeriodEnd: { gte: startOfMonth, lte: now },
+      },
+    }),
+    prisma.subscriptionPlan.findMany({
+      where: { status: { not: "ARCHIVED" } },
+      orderBy: { sortOrder: "asc" },
+      select: {
+        id: true,
+        name: true,
+        monthlyPrice: true,
+        _count: {
           select: {
-            id: true,
-            name: true,
-            monthlyPrice: true,
-            quarterlyPrice: true,
-            annualPrice: true,
+            tenantSubscriptions: {
+              where: { subscriptionStatus: { in: ["TRIALING", "ACTIVE"] } },
+            },
           },
         },
       },
     }),
-    prisma.subscription.count({
-      where: {
-        subscriptionStatus: { in: ["cancelled", "expired"] },
-        updatedAt: { gte: startOfMonth },
-      },
-    }),
-    prisma.subscription.count(),
-    prisma.plan.findMany({
-      where: { status: { not: "DISCONTINUED" } },
-      orderBy: { sortOrder: "asc" },
-      include: {
-        _count: {
-          select: { subscriptions: true },
-        },
-      },
-    }),
-    prisma.invoice.findMany({
-      where: {
-        status: "PAID",
-        paidAt: { gte: sixMonthsAgo },
-      },
+    prisma.payment.findMany({
+      where: { status: { in: PAID_STATUSES }, paidAt: { gte: sixMonthsAgo } },
       select: {
         totalAmount: true,
+        refundedAmount: true,
         paidAt: true,
         createdAt: true,
       },
     }),
   ]);
 
-  const totalConfirmed = Number(totalPaidAgg._sum.totalAmount || 0);
-  const monthlyConfirmed = Number(monthlyPaidAgg._sum.totalAmount || 0);
-  const pendingInvoicesAmount = Number(
-    pendingInvoicesAgg._sum.totalAmount || 0,
-  );
 
-  const payingSubs = activeSubs.filter(
-    (s) => !s.isFreeTrial && !s.isComplimentary,
-  );
+  const totalConfirmed = netOf(totalPaidAgg);
+  const monthlyConfirmed = netOf(monthlyPaidAgg);
+  const pendingInvoicesAmount = Number(inFlightAgg._sum.totalAmount || 0);
+
+
   const activeSubsCount = payingSubs.length;
-
   const mrr = payingSubs.reduce(
-    (sum, sub) => sum + computeSubscriptionMrr(sub),
+    (sum, s) => sum + monthlyPaise(s.plan, s.billingCycle),
     0,
   );
   const arr = mrr * 12;
   const arpu = activeSubsCount > 0 ? Math.round(mrr / activeSubsCount) : 0;
 
+
+  const churnBase = activeSubsCount + churnedThisMonth;
   const churnRate =
-    totalSubsCount > 0
-      ? Number(((cancelledThisMonthCount / totalSubsCount) * 100).toFixed(1))
+    churnBase > 0
+      ? Number(((churnedThisMonth / churnBase) * 100).toFixed(1))
       : 0;
+
 
   const planDistribution = plans.map((p) => ({
     id: p.id,
     name: p.name,
-    count: p._count.subscriptions,
+    count: p._count.tenantSubscriptions,
     monthlyPrice: Number(p.monthlyPrice || 0),
   }));
 
-  // Build 6-month revenue series
+
   const monthBuckets = new Map();
   for (let i = 5; i >= 0; i--) {
     const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
@@ -190,19 +261,24 @@ export const getRevenueStatsService = async () => {
     monthBuckets.set(key, { month: label, revenue: 0 });
   }
 
-  for (const inv of recentPaidInvoices) {
-    const dt = inv.paidAt || inv.createdAt;
+
+  for (const pay of recentPayments) {
+    const dt = pay.paidAt || pay.createdAt;
     const key = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}`;
     if (monthBuckets.has(key)) {
-      monthBuckets.get(key).revenue += Number(inv.totalAmount || 0);
+      monthBuckets.get(key).revenue +=
+        Number(pay.totalAmount || 0) - Number(pay.refundedAmount || 0);
     }
   }
+
 
   return {
     totalConfirmed,
     monthlyConfirmed,
-    pendingInvoicesAmount,
-    failedPaymentsCount: voidOrRefundedCount,
+    pendingInvoicesAmount, // payments still in flight (CREATED / PENDING / AUTHORIZED)
+    failedPaymentsCount,
+    refundedAmount: Number(refundAgg._sum.refundedAmount || 0),
+    refundedCount: Number(refundAgg._count?._all || 0),
     activeSubsCount,
     arpu,
     mrr,
@@ -210,98 +286,74 @@ export const getRevenueStatsService = async () => {
     churnRate,
     planDistribution,
     revenueByMonth: Array.from(monthBuckets.values()),
+    currency: "INR",
   };
 };
 
+
 // ─────────────────────────────────────────────────────────────────────────────
-// 3. PAGINATED REVENUE PAYMENTS / INVOICES LEDGER
+// 3. PAGINATED REVENUE PAYMENTS LEDGER (one row per Payment attempt)
 // ─────────────────────────────────────────────────────────────────────────────
+const buildStatusFilter = (status) => {
+  const normalized = String(status).trim().toUpperCase();
+  if (normalized === "PAID") return "CAPTURED";
+  if (normalized === "PENDING") return { in: IN_FLIGHT_STATUSES };
+  if (normalized === "FAILED") return { in: ["FAILED", "CANCELLED"] };
+  if (normalized === "REFUND" || normalized === "REFUNDED") {
+    return { in: ["REFUNDED", "PARTIALLY_REFUNDED"] };
+  }
+  if (ALL_PAYMENT_STATUSES.includes(normalized)) return normalized;
+  throw new HttpError(400, `Unknown payment status "${status}"`, "VALIDATION_ERROR");
+};
+
+
 export const getRevenuePaymentsService = async ({
   page = 1,
   limit = 20,
   search = "",
   status = "",
-}) => {
+} = {}) => {
   const pageNum = Math.max(1, Number(page) || 1);
   const limitNum = Math.min(100, Math.max(1, Number(limit) || 20));
   const skip = (pageNum - 1) * limitNum;
 
+
   const where = {};
 
-  if (status && status !== "all") {
-    const normalized = String(status).toUpperCase();
-    if (normalized === "PAID" || normalized === "CAPTURED") {
-      where.status = "PAID";
-    } else if (normalized === "PENDING" || normalized === "ISSUED") {
-      where.status = { in: ["ISSUED", "DRAFT"] };
-    } else if (
-      normalized === "FAILED" ||
-      normalized === "VOID" ||
-      normalized === "REFUNDED"
-    ) {
-      where.status = { in: ["VOID", "REFUNDED"] };
-    } else {
-      where.status = normalized;
-    }
+
+  if (status && String(status).toLowerCase() !== "all") {
+    where.status = buildStatusFilter(status);
   }
 
-  if (search && search.trim()) {
-    const q = search.trim();
+
+  if (search && String(search).trim()) {
+    const q = String(search).trim();
     where.OR = [
-      { invoiceNumber: { contains: q, mode: "insensitive" } },
       { planName: { contains: q, mode: "insensitive" } },
       { razorpayPaymentId: { contains: q, mode: "insensitive" } },
+      { razorpayOrderId: { contains: q, mode: "insensitive" } },
+      { offlineReference: { contains: q, mode: "insensitive" } },
+      { invoice: { invoiceNumber: { contains: q, mode: "insensitive" } } },
       { tenant: { tenantName: { contains: q, mode: "insensitive" } } },
       { tenant: { email: { contains: q, mode: "insensitive" } } },
     ];
   }
 
-  const [invoices, total] = await Promise.all([
-    prisma.invoice.findMany({
+
+  const [rows, total] = await Promise.all([
+    prisma.payment.findMany({
       where,
       skip,
       take: limitNum,
       orderBy: { createdAt: "desc" },
-      include: {
-        tenant: {
-          select: {
-            id: true,
-            tenantName: true,
-            email: true,
-            phone: true,
-          },
-        },
-      },
+      include: PAYMENT_ROW_INCLUDE,
     }),
-    prisma.invoice.count({ where }),
+    prisma.payment.count({ where }),
   ]);
 
-  const payments = invoices.map((inv) => ({
-    id: inv.id,
-    invoiceNumber: inv.invoiceNumber,
-    invoiceType: inv.invoiceType,
-    tenantId: inv.tenantId,
-    tenantName: inv.tenant?.tenantName || inv.buyerName || "Unknown Tenant",
-    tenantEmail: inv.tenant?.email || inv.buyerEmail || "",
-    planName: inv.planName || "Plan / Add-On",
-    billingType: inv.billingCycle || "MONTHLY",
-    billingCycle: inv.billingCycle || "MONTHLY",
-    baseAmount: Number(inv.subtotalAmount || 0),
-    discountAmount: Number(inv.discountAmount || 0),
-    gstAmount: Number(inv.taxAmount || 0),
-    amount: Number(inv.totalAmount || 0),
-    status: inv.status.toLowerCase(),
-    paymentMethod:
-      inv.paymentGateway || (inv.razorpayPaymentId ? "razorpay" : "offline"),
-    razorpayPaymentId: inv.razorpayPaymentId,
-    razorpayOrderId: inv.razorpayOrderId,
-    invoiceUrl: inv.pdfUrl,
-    paidAt: inv.paidAt || inv.createdAt,
-    createdAt: inv.createdAt,
-  }));
 
   return {
-    payments,
+    payments: rows.map(mapPaymentRow),
     pagination: {
       total,
       page: pageNum,
@@ -311,122 +363,160 @@ export const getRevenuePaymentsService = async ({
   };
 };
 
+
 // ─────────────────────────────────────────────────────────────────────────────
 // 4. TENANT BILLING DETAIL (SuperAdmin tenant drawer / detail view)
 // ─────────────────────────────────────────────────────────────────────────────
+const SUBSCRIPTION_DETAIL_SELECT = {
+  planId: true,
+  billingCycle: true,
+  subscriptionStatus: true,
+  planSource: true,
+  moneyReceived: true,
+  planActivatedAt: true,
+  planPeriodStart: true,
+  planPeriodEnd: true,
+  gracePeriodDays: true,
+  graceEndsAt: true,
+  graceDebtDays: true,
+  cancelRequestedAt: true,
+  cancellationReason: true,
+  dataDeletionDate: true,
+  subscriptionBlockedAt: true,
+  subscriptionBlockedBy: true,
+  subscriptionBlockReason: true,
+  customLimitsOverride: true,
+  autopayStatus: true,
+  autopayMethod: true,
+  plan: { select: { id: true, name: true, planType: true } },
+};
+
+
 export const getTenantBillingDetailService = async (tenantId) => {
+  const now = new Date();
+
+
   const tenant = await prisma.tenant.findUnique({
     where: { id: tenantId },
     select: {
       id: true,
       tenantName: true,
       email: true,
+      deletedEmail: true,
       phone: true,
-      status: true,
-      isActive: true,
+      onboardingStatus: true,
+      accountStatus: true,
       createdAt: true,
-      subscription: {
-        include: {
-          plan: true,
-          pendingPlan: {
-            select: { id: true, name: true, slug: true },
-          },
-        },
-      },
-      invoices: {
-        orderBy: { createdAt: "desc" },
-      },
-      addOns: {
-        include: { addOn: true },
-        orderBy: { createdAt: "desc" },
-      },
-      creditPools: true,
+      deletedAt: true,
+      subscription: { select: SUBSCRIPTION_DETAIL_SELECT },
     },
   });
+
 
   if (!tenant) {
     throw new HttpError(404, "Tenant not found");
   }
 
+
+  const [payments, invoices, addOns, creditPools, paidAgg] = await Promise.all([
+    prisma.payment.findMany({
+      where: { tenantId },
+      orderBy: { createdAt: "desc" },
+      take: 200,
+      include: PAYMENT_ROW_INCLUDE,
+    }),
+    prisma.invoice.findMany({
+      where: { tenantId },
+      orderBy: { createdAt: "desc" },
+      take: 200,
+      select: {
+        id: true,
+        invoiceNumber: true,
+        purchaseType: true,
+        planName: true,
+        billingCycle: true,
+        amount: true,
+        baseAmount: true,
+        gstAmount: true,
+        status: true,
+        billingPeriodStart: true,
+        billingPeriodEnd: true,
+        createdAt: true,
+      },
+    }),
+    prisma.tenantAddOn.findMany({
+      where: { tenantId },
+      include: { addOn: true },
+      orderBy: { createdAt: "desc" },
+    }),
+    prisma.tenantCreditPool.findMany({ where: { tenantId } }),
+    prisma.payment.aggregate({
+      where: { tenantId, status: { in: PAID_STATUSES } },
+      _sum: { totalAmount: true, refundedAmount: true },
+    }),
+  ]);
+
+
   const sub = tenant.subscription;
+  let subscription = null;
+  if (sub) {
+    const eff = effectiveSubscription(sub, now);
+    subscription = {
+      planId: sub.planId,
+      planName: sub.plan?.name || "Unassigned",
+      planType: sub.plan?.planType || null,
+      subscriptionStatus: sub.subscriptionStatus, // stored
+      effectiveStatus: eff.inGrace ? SUBSCRIPTION_GRACE : eff.state, // what access follows
+      inGrace: Boolean(eff.inGrace),
+      billingCycle: sub.billingCycle,
+      planSource: sub.planSource,
+      moneyReceived: sub.moneyReceived,
+      planActivatedAt: sub.planActivatedAt,
+      planPeriodStart: sub.planPeriodStart,
+      planPeriodEnd: sub.planPeriodEnd,
+      gracePeriodDays: sub.gracePeriodDays,
+      graceEndsAt: sub.graceEndsAt,
+      graceDebtDays: sub.graceDebtDays,
+      cancelRequestedAt: sub.cancelRequestedAt,
+      cancellationReason: sub.cancellationReason,
+      dataDeletionDate: sub.dataDeletionDate,
+      subscriptionBlockedAt: sub.subscriptionBlockedAt,
+      subscriptionBlockedBy: sub.subscriptionBlockedBy,
+      subscriptionBlockReason: sub.subscriptionBlockReason,
+      customLimitsOverride: sub.customLimitsOverride,
+      autopayStatus: sub.autopayStatus,
+      autopayMethod: sub.autopayMethod,
+    };
+  }
 
-  const payments = tenant.invoices.map((inv) => ({
-    id: inv.id,
-    invoiceNumber: inv.invoiceNumber,
-    invoiceType: inv.invoiceType,
-    planName: inv.planName || sub?.plan?.name || "Subscription",
-    billingType: inv.billingCycle || sub?.billingCycle || "MONTHLY",
-    billingCycle: inv.billingCycle || sub?.billingCycle || "MONTHLY",
-    baseAmount: Number(inv.subtotalAmount || 0),
-    discountAmount: Number(inv.discountAmount || 0),
-    gstAmount: Number(inv.taxAmount || 0),
-    amount: Number(inv.totalAmount || 0),
-    status: inv.status.toLowerCase(),
-    paymentMethod:
-      inv.paymentGateway || (inv.razorpayPaymentId ? "razorpay" : "offline"),
-    razorpayPaymentId: inv.razorpayPaymentId,
-    razorpayOrderId: inv.razorpayOrderId,
-    invoiceUrl: inv.pdfUrl,
-    paidAt: inv.paidAt || inv.createdAt,
-    createdAt: inv.createdAt,
-  }));
-
-  const totalSpent = tenant.invoices
-    .filter((i) => i.status === "PAID")
-    .reduce((sum, i) => sum + Number(i.totalAmount || 0), 0);
 
   return {
     tenant: {
       id: tenant.id,
       tenantName: tenant.tenantName,
-      email: tenant.email,
+      email: tenant.email || tenant.deletedEmail || null,
       phone: tenant.phone,
-      status: tenant.status,
-      isActive: tenant.isActive,
+      onboardingStatus: tenant.onboardingStatus,
+      accountStatus: tenant.accountStatus,
       createdAt: tenant.createdAt,
+      deletedAt: tenant.deletedAt,
     },
-    subscription: sub
-      ? {
-          id: sub.id,
-          planId: sub.planId,
-          planName: sub.plan?.name || "Unassigned",
-          planSlug: sub.plan?.slug || null,
-          subscriptionStatus: sub.subscriptionStatus,
-          billingCycle: sub.billingCycle,
-          isFreeTrial: sub.isFreeTrial,
-          isComplimentary: sub.isComplimentary,
-          complimentaryReason: sub.complimentaryReason,
-          planActivatedAt: sub.planActivatedAt,
-          planPeriodStart: sub.planPeriodStart,
-          planPeriodEnd: sub.planPeriodEnd,
-          gracePeriodEnd: sub.gracePeriodEnd,
-          graceDaysGranted: sub.graceDaysGranted,
-          graceDebtDays: sub.graceDebtDays,
-          cancelAtPeriodEnd: sub.cancelAtPeriodEnd,
-          cancelRequestedAt: sub.cancelRequestedAt,
-          cancellationReason: sub.cancellationReason,
-          pendingPlanId: sub.pendingPlanId,
-          pendingPlanName: sub.pendingPlan?.name || null,
-          pendingBillingCycle: sub.pendingBillingCycle,
-          dataDeletionDate: sub.dataDeletionDate,
-          customLimitsOverride: sub.customLimitsOverride,
-          adminNotes: sub.adminNotes,
-        }
-      : null,
-    totalSpent,
-    payments,
-    invoices: tenant.invoices,
-    addOns: tenant.addOns,
-    creditPools: tenant.creditPools,
+    subscription,
+    totalSpent: netOf(paidAgg),
+    payments: payments.map(mapPaymentRow),
+    invoices,
+    addOns,
+    creditPools,
   };
 };
 
+
 // ─────────────────────────────────────────────────────────────────────────────
-// 5. GET INVOICE PDF URL BY INVOICE ID
+// 5. INVOICE LOOKUP BY PAYMENT ID
 // ─────────────────────────────────────────────────────────────────────────────
 export const getInvoiceUrlService = async (paymentId) => {
   const invoice = await prisma.invoice.findUnique({
-    where: { id: paymentId },
+    where: { paymentId },
     select: {
       id: true,
       invoiceNumber: true,
@@ -434,9 +524,11 @@ export const getInvoiceUrlService = async (paymentId) => {
     },
   });
 
+
   if (!invoice) {
     throw new HttpError(404, "Invoice not found");
   }
+
 
   return {
     id: invoice.id,

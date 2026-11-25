@@ -5,7 +5,7 @@
  *
  * "Complete" means the tenant has all the fields that the current
  * onboarding flow collects. The gate only applies to tenants who
- * have already finished onboarding (onboardingCompleted = true)
+ * have already finished onboarding (onboardingStatus = COMPLETED)
  * but are missing fields that were added later.
  *
  * Controlled by SETUP_GATE_ENABLED env var. When off (default),
@@ -37,7 +37,7 @@ export const getSetupStatus = (tenant) => {
 
   const required =
     GATE_ENABLED &&
-    tenant.onboardingCompleted === true &&
+    tenant.onboardingStatus === "COMPLETED" &&
     missing.length > 0;
 
   return { required, missing };

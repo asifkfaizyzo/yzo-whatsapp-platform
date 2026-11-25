@@ -143,34 +143,27 @@ const triggerZohoAutoSyncForNewContact = async (tenantId, contact) => {
 };
 
 // -------------------------------------------------------------
-// SUBSCRIPTION OPERATIONAL HELPER (Includes Grace & Free-Until)
+// SUBSCRIPTION OPERATIONAL HELPER (evaluateAccess, tenant-level)
 // -------------------------------------------------------------
+import { evaluateAccess } from "../../lib/access/index.js";
+
+// WK1: one source of truth. canUseApp is false for BLOCKED/DELETED accounts, tenants
+// with no plan (NONE) and EXPIRED subscriptions. The row passed in is the merged
+// tenant + subscription object the callers already build. mustChangePassword is the
+// owner's personal flag, not a tenant state, so it is ignored here.
 const isTenantSubscriptionOperational = (tenant, now = new Date()) => {
-  if (!tenant) return false;
-  const subStatus = tenant.subscriptionStatus;
-  if (subStatus === "paused") return false;
-
-  if (tenant.freeUntilDate && new Date(tenant.freeUntilDate) > now) {
-    return true;
+  if (!tenant || tenant.deletedAt) return false;
+  try {
+    const access = evaluateAccess(
+      { ...tenant, mustChangePassword: false },
+      { ...tenant, subscriptionStatus: tenant.subscriptionStatus ?? "NONE" },
+      now,
+    );
+    return access.canUseApp === true;
+  } catch (err) {
+    console.error("[WebhookWorker] evaluateAccess failed, treating as inactive:", err?.message);
+    return false;
   }
-
-  if (
-    subStatus === "active" ||
-    subStatus === "trialing" ||
-    subStatus === "cancel_at_period_end"
-  ) {
-    return true;
-  }
-
-  if (
-    subStatus === "payment_failed" &&
-    tenant.gracePeriodEnd &&
-    new Date(tenant.gracePeriodEnd) > now
-  ) {
-    return true;
-  }
-
-  return false;
 };
 
 // -------------------------------------------------------------

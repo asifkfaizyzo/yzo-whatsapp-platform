@@ -1,175 +1,61 @@
 // backend/src/modules/users/user.service.js (do not remove this comment)
 import bcrypt from "bcrypt";
 import prisma from "../../config/prisma.js";
-import jwt from "jsonwebtoken";
-
-import {
-  generateAccessToken,
-  generateRefreshToken,
-  verifyAccessToken,
-  verifyRefreshToken,
-} from "../auth/jwt.service.js";
-import {
-  saveRefreshToken,
-  deleteRefreshToken,
-  findRefreshToken,
-} from "../auth/refreshToken.service.js";
-import {
-  forgotPasswordService,
-  resetPasswordService,
-} from "../auth/password.service.js";
-
 import { createAuditLog } from "../audit/audit.service.js";
+import { AuthError } from "../../lib/access/access.errors.js";
+import { ACCESS_CODES } from "../../lib/access/index.js";
+import {
+  loginAgent,
+  logoutAgentSession,
+  refreshAgentSession,
+  requestAgentPasswordReset,
+  resetAgentPassword,
+} from "./user.auth.core.js";
+
+// Compat shim for the frozen mobile app: it used to receive the tenant's old
+// status string here. A login that reaches this point is always an operational
+// tenant, so keep the same literal. Remove when the mobile dev updates.
+const LEGACY_TENANT_STATUS = "APPROVED";
 
 // =========user Login Service =========
 export const loginUserService = async (data, meta = {}) => {
   const { email, password } = data;
-  const { ipAddress, userAgent } = meta;
 
   if (!email || !password) {
-    throw new Error("Email and password are required");
-  }
-
-  const user = await prisma.user.findUnique({ where: { email } });
-
-  // -- User not found --
-  if (!user) {
-    await createAuditLog({
-      actorId: "UNKNOWN",
-      actorType: "USER",
-      actorName: "Unknown",
-      actorEmail: email,
-      action: "LOGIN_FAILED",
-      module: "AUTH",
-      description: `Failed user login � email not found: ${email}`,
-      ipAddress,
-      userAgent,
-    });
-    throw new Error("Invalid credentials");
-  }
-
-  // -- User deactivated --
-  if (!user.isActive) {
-    await createAuditLog({
-      actorId: user.id,
-      actorType: "USER",
-      actorName: user.name,
-      actorEmail: user.email,
-      action: "LOGIN_FAILED",
-      module: "AUTH",
-      description: `Deactivated user tried to login`,
-      ipAddress,
-      userAgent,
-      tenantId: user.tenantId,
-    });
-    throw new Error(
-      "Your user account has been deactivated. Please contact support.",
+    throw new AuthError(
+      "Email and password are required",
+      400,
+      ACCESS_CODES.INVALID_ARGUMENT,
     );
   }
 
-  // -- Tenant check --
-  const tenantRow = await prisma.tenant.findUnique({
-    where: { id: user.tenantId },
-    select: {
-      id: true,
-      status: true,
-      isActive: true,
-      subscription: {
-        select: {
-          planId: true,
-          subscriptionStatus: true,
-          billingCycle: true,
-        },
-      },
-    },
-  });
-  const tenant = { ...tenantRow, ...tenantRow?.subscription };
-
-  if (!tenant || tenant.status === "BLOCKED" || !tenant.isActive) {
-    await createAuditLog({
-      actorId: user.id,
-      actorType: "USER",
-      actorName: user.name,
-      actorEmail: user.email,
-      action: "LOGIN_FAILED",
-      module: "AUTH",
-      description: `User login failed � organization blocked or deactivated`,
-      ipAddress,
-      userAgent,
-      tenantId: user.tenantId,
-    });
-    throw new Error("Your organization account is deactivated or blocked.");
-  }
-
-  if (tenant.status === "PENDING") {
-    throw new Error("Your organization account is pending approval.");
-  }
-
-  // -- Wrong password --
-  const isPasswordMatch = await bcrypt.compare(password, user.password);
-  if (!isPasswordMatch) {
-    await createAuditLog({
-      actorId: user.id,
-      actorType: "USER",
-      actorName: user.name,
-      actorEmail: user.email,
-      action: "LOGIN_FAILED",
-      module: "AUTH",
-      description: `Failed user login � wrong password`,
-      ipAddress,
-      userAgent,
-      tenantId: user.tenantId,
-    });
-    throw new Error("Invalid credentials");
-  }
-
-  // -- Tokens --
-  const accessToken = generateAccessToken({
-    id: user.id,
-    email: user.email,
-    name: user.name, // ? ADD name
-    tenantId: user.tenantId,
-    type: "USER",
+  const r = await loginAgent({
+    identifier: email,
+    password,
+    ip: meta.ipAddress,
+    userAgent: meta.userAgent,
   });
 
-  const refreshToken = generateRefreshToken({
-    id: user.id,
-    tenantId: user.tenantId,
-    type: "USER",
-  });
-
-  await saveRefreshToken({ token: refreshToken, userId: user.id });
-
-  // -- Success audit log --
-  await createAuditLog({
-    actorId: user.id,
-    actorType: "USER",
-    actorName: user.name,
-    actorEmail: user.email,
-    action: "LOGIN",
-    module: "AUTH",
-    description: `User "${user.name}" logged in successfully`,
-    ipAddress,
-    userAgent,
-    tenantId: user.tenantId,
-  });
-
-  const { password: _, ...safeUser } = user;
   return {
     message: "Login successful",
-    accessToken,
-    refreshToken,
+    accessToken: r.accessToken,
+    refreshToken: r.refreshToken,
+    passwordChangeRequired: r.passwordChangeRequired,
     user: {
-      id: safeUser.id,
-      name: safeUser.name,
-      email: safeUser.email,
-      tenantId: safeUser.tenantId,
+      id: r.user.id,
+      name: r.user.name,
+      email: r.user.email,
+      tenantId: r.user.tenantId,
       type: "USER",
-      status: tenant.status,
-      isActive: safeUser.isActive,
-      planId: tenant.planId || null,
-      subscriptionStatus: tenant.subscriptionStatus || "inactive",
-      billingCycle: tenant.billingCycle || null,
+      status: LEGACY_TENANT_STATUS,
+      isActive: r.user.isActive,
+      planId: r.subscription.planId,
+      subscriptionStatus: r.subscription.subscriptionStatus,
+      billingCycle: r.subscription.billingCycle,
+      // additive
+      username: r.user.username,
+      mustChangePassword: r.user.mustChangePassword,
+      access: r.access,
     },
   };
 };
@@ -177,104 +63,51 @@ export const loginUserService = async (data, meta = {}) => {
 // =========user logout service =========
 export const logoutUserService = async (refreshToken, meta = {}) => {
   if (!refreshToken) {
-    throw new Error("Refresh token required");
+    throw new AuthError(
+      "Refresh token required",
+      400,
+      ACCESS_CODES.INVALID_ARGUMENT,
+    );
   }
 
-  // -- Find who owns this refresh token --
-  const tokenRecord = await prisma.refreshToken.findFirst({
-    where: { token: refreshToken },
-    include: {
-      user: {
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          tenantId: true,
-        },
-      },
-    },
+  return logoutAgentSession({
+    refreshToken,
+    ip: meta.ipAddress,
+    userAgent: meta.userAgent,
   });
-
-  // -- Delete token --
-  await deleteRefreshToken(refreshToken);
-
-  // -- Log who logged out --
-  if (tokenRecord?.user) {
-    await createAuditLog({
-      actorId: tokenRecord.user.id,
-      actorType: "USER",
-      actorName: tokenRecord.user.name,
-      actorEmail: tokenRecord.user.email,
-      action: "LOGOUT",
-      module: "AUTH",
-      description: `User "${tokenRecord.user.name}" logged out`,
-      ipAddress: meta.ipAddress,
-      userAgent: meta.userAgent,
-      tenantId: tokenRecord.user.tenantId,
-    });
-  }
-
-  return { message: "User logged out successfully" };
 };
 
 // =========user access token refresh service =========
+// Same refresh token keeps working (no rotation) - mobile depends on this.
 export const refreshUserAccessTokenService = async (refreshToken) => {
-  // 1?? Check input
   if (!refreshToken) {
-    throw new Error("Refresh token required");
+    throw new AuthError(
+      "Refresh token required",
+      401,
+      ACCESS_CODES.INVALID_ARGUMENT,
+    );
   }
 
-  // 2?? Find token in DB
-  const tokenRecord = await findRefreshToken(refreshToken, "USER");
+  const r = await refreshAgentSession({ refreshToken, rotate: false });
 
-  if (!tokenRecord) {
-    throw new Error("Invalid refresh token");
-  }
-
-  // 3?? Check expiry in DB
-  if (tokenRecord.expiresAt < new Date()) {
-    throw new Error("Refresh token expired, please login again");
-  }
-
-  // 4?? Verify JWT signature
-  try {
-    verifyRefreshToken(refreshToken);
-  } catch (error) {
-    throw new Error("Invalid refresh token");
-  }
-
-  // 5?? Find User
-  const user = await prisma.user.findUnique({
-    where: { id: tokenRecord.userId },
-  });
-
-  if (!user) {
-    throw new Error("User not found");
-  }
-
-  if (!user.isActive) {
-    throw new Error("User account is deactivated");
-  }
-
-  // 6?? Generate new access token
-  const newAccessToken = generateAccessToken({
-    id: user.id,
-    email: user.email,
-    tenantId: user.tenantId,
-    type: "USER",
-  });
-
-  // 8?? Return tokens (same refreshToken continues to work)
   return {
     message: "Token refreshed successfully",
-    accessToken: newAccessToken,
-    refreshToken: tokenRecord.token, // Same old refresh token
+    accessToken: r.accessToken,
+    refreshToken: r.refreshToken,
+    access: r.access,
   };
 };
 
 // ===================== FORGOT PASSWORD =====================
-export const forgotPasswordUserService = async (email) => {
-  return await forgotPasswordService(email, "USER");
+export const forgotPasswordUserService = async (email, meta = {}) => {
+  if (!email) {
+    throw new AuthError("Email is required", 400, ACCESS_CODES.INVALID_ARGUMENT);
+  }
+  return requestAgentPasswordReset({
+    email,
+    ip: meta.ipAddress,
+    userAgent: meta.userAgent,
+  });
 };
 
 // ===================== RESET PASSWORD =====================
@@ -282,34 +115,46 @@ export const resetPasswordUserService = async (
   token,
   newPassword,
   confirmPassword,
+  meta = {},
 ) => {
-  return await resetPasswordService(
+  if (!token || !newPassword) {
+    throw new AuthError(
+      "Token and new password are required",
+      400,
+      ACCESS_CODES.INVALID_ARGUMENT,
+    );
+  }
+  if (confirmPassword !== undefined && newPassword !== confirmPassword) {
+    throw new AuthError(
+      "Passwords do not match",
+      400,
+      ACCESS_CODES.INVALID_ARGUMENT,
+    );
+  }
+  if (newPassword.length < 8) {
+    throw new AuthError(
+      "Password must be at least 8 characters long",
+      400,
+      ACCESS_CODES.INVALID_ARGUMENT,
+    );
+  }
+  return resetAgentPassword({
     token,
     newPassword,
-    confirmPassword,
-    "USER",
-  );
+    ip: meta.ipAddress,
+    userAgent: meta.userAgent,
+  });
 };
 
 // ===================== ASSIGNED CONTACTS =====================
 export const getAssignedContacts = async (userId, tenantId, options = {}) => {
-  // ?? DEBUG: check who is calling API
-  // console.log("LOGIN USER ID:", userId);
-  // console.log("TENANT ID:", tenantId);
-
   const page = options.page || 1;
   const limit = options.limit || 20;
   const skip = (page - 1) * limit;
 
-  // ?? DEBUG: check ALL contacts in DB
-  const all = await prisma.contact.findMany();
-  // console.log("ALL CONTACTS:", all);
-  const totalAll = all.length;
-  console.log("TOTAL CONTACTS IN DB:", totalAll);
-
   const where = {
     assignedTo: userId,
-    tenantId: tenantId, // ?? Tenant isolation
+    tenantId: tenantId, // tenant isolation
     isActive: true,
     isBlocked: false,
   };
@@ -367,11 +212,13 @@ export const getUserProfileService = async (userId) => {
       id: true,
       name: true,
       email: true,
+      username: true,
       isActive: true,
+      mustChangePassword: true,
       tenantId: true,
       createdAt: true,
       updatedAt: true,
-      // ?? Include tenant info (for showing logo & company name)
+      // Tenant info (for showing logo and company name)
       tenant: {
         select: {
           id: true,
@@ -391,12 +238,13 @@ export const getUserProfileService = async (userId) => {
 
 // ============================================================
 // UPDATE USER PASSWORD (User changes their own password)
+// Clears the temp-password flag. Still ends ALL sessions, including the
+// caller's, until B7 adds the session id (then: other sessions only).
 // ============================================================
 export const updateUserPasswordService = async (
   userId,
   { currentPassword, newPassword, confirmPassword },
 ) => {
-  // 1?? Validate input
   if (!currentPassword) {
     throw new Error("Current password is required");
   }
@@ -410,7 +258,6 @@ export const updateUserPasswordService = async (
     throw new Error("Password must be at least 8 characters long");
   }
 
-  // 2?? Find user
   const user = await prisma.user.findUnique({
     where: { id: userId },
   });
@@ -419,27 +266,34 @@ export const updateUserPasswordService = async (
     throw new Error("User not found");
   }
 
-  // 3?? Verify current password
   const isPasswordMatch = await bcrypt.compare(currentPassword, user.password);
   if (!isPasswordMatch) {
     throw new Error("Current password is incorrect");
   }
 
-  // 4?? Hash new password
+  if (user.mustChangePassword && newPassword === currentPassword) {
+    throw new AuthError(
+      "Choose a new password that is different from the temporary one",
+      422,
+      ACCESS_CODES.INVALID_ARGUMENT,
+    );
+  }
+
   const hashedPassword = await bcrypt.hash(newPassword, 10);
 
-  // 5?? Update in DB
-  await prisma.user.update({
-    where: { id: userId },
-    data: { password: hashedPassword },
-  });
+  await prisma.$transaction([
+    prisma.user.update({
+      where: { id: userId },
+      data: {
+        password: hashedPassword,
+        passwordChangedAt: new Date(),
+        mustChangePassword: false,
+        tempPasswordExpiresAt: null,
+      },
+    }),
+    prisma.refreshToken.deleteMany({ where: { userId } }),
+  ]);
 
-  // 6?? Optional: Delete all refresh tokens (force re-login on other devices)
-  await prisma.refreshToken.deleteMany({
-    where: { userId: userId },
-  });
-
-  // ? ADD audit log
   await createAuditLog({
     actorId: user.id,
     actorType: "USER",
@@ -458,7 +312,7 @@ export const updateUserPasswordService = async (
 };
 
 // ============================================================
-// ?? UPDATE AGENT AVAILABILITY
+// UPDATE AGENT AVAILABILITY
 // ============================================================
 export const updateAvailabilityService = async (userId, status) => {
   const user = await prisma.user.update({
@@ -475,7 +329,7 @@ export const updateAvailabilityService = async (userId, status) => {
 };
 
 // ============================================================
-// ?? DASHBOARD STATS FOR AGENT
+// DASHBOARD STATS FOR AGENT
 // ============================================================
 export const getDashboardStatsService = async (userId, tenantId) => {
   const todayStart = new Date();
@@ -546,7 +400,7 @@ export const getDashboardStatsService = async (userId, tenantId) => {
     }),
   ]);
 
-  // Calculate average first-response time in minutes
+  // Average first-response time in minutes
   let avgResponseTimeMins = 0;
   if (recentConversations.length > 0) {
     const totalMs = recentConversations.reduce((sum, c) => {
@@ -569,7 +423,7 @@ export const getDashboardStatsService = async (userId, tenantId) => {
 };
 
 // ============================================================
-// ?? GLOBAL UNREAD BADGE COUNT
+// GLOBAL UNREAD BADGE COUNT
 // ============================================================
 export const getUnreadBadgeCountService = async (userId, tenantId) => {
   const [unreadConversations, unreadNotifications] = await Promise.all([
@@ -597,68 +451,5 @@ export const getUnreadBadgeCountService = async (userId, tenantId) => {
     unreadConversations,
     unreadNotifications,
     totalBadge: unreadConversations + unreadNotifications,
-  };
-};
-
-// =========== Google Sign-In for Agent (User) ===========
-export const loginUserWithGoogleService = async (credential) => {
-  const { OAuth2Client } = await import("google-auth-library");
-  const googleClient = new OAuth2Client();
-
-  const ticket = await googleClient.verifyIdToken({
-    idToken: credential,
-    audience: [
-      process.env.GOOGLE_CLIENT_ID,
-      process.env.GOOGLE_CLIENT_ID_MOBILE,
-    ].filter(Boolean),
-  });
-  const payload = ticket.getPayload();
-  if (!payload) {
-    throw new Error("Invalid Google Token payload");
-  }
-
-  const { email } = payload;
-
-  const user = await prisma.user.findUnique({ where: { email } });
-
-  if (!user) {
-    throw new Error(
-      "No agent account found with this email. Please contact your admin to create an account first.",
-    );
-  }
-
-  if (!user.isActive) {
-    throw new Error("Your account has been deactivated. Contact your admin.");
-  }
-
-  const accessToken = generateAccessToken({
-    id: user.id,
-    email: user.email,
-    tenantId: user.tenantId,
-    type: "USER",
-  });
-
-  const refreshToken = generateRefreshToken({
-    id: user.id,
-    tenantId: user.tenantId,
-    type: "USER",
-  });
-
-  await saveRefreshToken({
-    token: refreshToken,
-    userId: user.id,
-  });
-
-  return {
-    user: {
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      tenantId: user.tenantId,
-      type: "USER",
-      status: "APPROVED",
-    },
-    accessToken,
-    refreshToken,
   };
 };

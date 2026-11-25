@@ -165,6 +165,7 @@ export const checkUsernameSchema = z.object({
     .object({
       q: z.string().optional(),
       username: z.string().optional(),
+      email: z.string().optional(),
     })
     .refine((d) => d.q || d.username, {
       message: "Username query is required",
@@ -176,20 +177,10 @@ export const usernameSuggestionsSchema = z.object({
   query: z.object({
     firstName: z.string().optional().default(""),
     lastName: z.string().optional().default(""),
+    email: z.string().optional(),
   }),
 });
 
-export const setUsernameSchema = z.object({
-  body: z.object({
-    username: z
-      .string({ required_error: "Username is required" })
-      .min(4, "Username must be at least 4 characters")
-      .regex(
-        /^[a-z0-9_]+$/,
-        "Username can only contain lowercase letters, numbers, and underscores",
-      ),
-  }),
-});
 
 // -----------------------------------------------------------
 // ONBOARDING

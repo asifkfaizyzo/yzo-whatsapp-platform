@@ -2,6 +2,7 @@
 
 import { OAuth2Client } from "google-auth-library";
 import { success, error } from "../../utils/response.js";
+import { AuthError } from "../../lib/access/access.errors.js";
 import {
   loginService,
   logoutService,
@@ -9,7 +10,6 @@ import {
   forgotPasswordService,
   resetPasswordService,
   googleLoginService,
-  setUsernameService,
 } from "./user.auth.service.js";
 
 // -----------------------------------------------------------
@@ -60,18 +60,25 @@ const verifyGoogleCredential = async (credential) => {
   if (!payload?.email) {
     throw new Error("Google account does not have an email address");
   }
+  if (payload.email_verified !== true && payload.email_verified !== "true") {
+    throw new AuthError(
+      "Your Google email address is not verified. Verify it with Google and try again.",
+      403,
+      "EMAIL_NOT_VERIFIED",
+    );
+  }
   return { email: payload.email };
 };
 
 // -----------------------------------------------------------
-// ERROR HANDLER WRAPPER
+// ERROR HANDLER WRAPPER (passes err.code through)
 // -----------------------------------------------------------
 const handle = (fn) => async (req, res) => {
   try {
     await fn(req, res);
   } catch (err) {
     if (err.name === "AuthError") {
-      return error(res, err.message, err.statusCode);
+      return error(res, err.message, err.statusCode, err.code);
     }
     console.error(`[UserAuth] ${err.message}`, err.stack);
     return error(res, "Internal server error", 500);
@@ -82,10 +89,11 @@ const handle = (fn) => async (req, res) => {
 // 1. LOGIN
 // -----------------------------------------------------------
 export const login = handle(async (req, res) => {
-  const { identifier, password, recaptchaToken } = req.body;
+  const { identifier, email, password, recaptchaToken } = req.body;
 
   const result = await loginService({
     identifier,
+    email,
     password,
     recaptchaToken,
     ip: getIp(req),
@@ -97,7 +105,9 @@ export const login = handle(async (req, res) => {
   return success(res, {
     user: result.user,
     accessToken: result.accessToken,
-    requiresUsername: result.requiresUsername,
+    requiresUsername: false,
+    passwordChangeRequired: result.passwordChangeRequired,
+    access: result.access,
   });
 });
 
@@ -111,8 +121,8 @@ export const logout = handle(async (req, res) => {
   if (refreshToken) {
     await logoutService({
       refreshToken,
-      userId: req.actorId || null,
-      tenantId: req.actorTenantId || null,
+      ip: getIp(req),
+      userAgent: getUserAgent(req),
     });
   }
 
@@ -138,6 +148,7 @@ export const refresh = handle(async (req, res) => {
 
   return success(res, {
     accessToken: result.accessToken,
+    access: result.access,
   });
 });
 
@@ -191,20 +202,7 @@ export const googleLogin = handle(async (req, res) => {
   return success(res, {
     user: result.user,
     accessToken: result.accessToken,
+    passwordChangeRequired: result.passwordChangeRequired,
+    access: result.access,
   });
-});
-
-// -----------------------------------------------------------
-// 7. SET USERNAME (Legacy guard)
-// -----------------------------------------------------------
-export const setUsername = handle(async (req, res) => {
-  const { username } = req.body;
-  const userId = req.actorId;
-
-  const result = await setUsernameService({ userId, username });
-
-  return success(res, {
-    ...result,
-    tenant: buildUserPayload(result.tenant),
-  }, "Username set successfully");
 });

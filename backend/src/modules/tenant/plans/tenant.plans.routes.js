@@ -1,7 +1,7 @@
 // backend/src/modules/tenant/plans/tenant.plans.routes.js (do not remove this comment)
 import { Router } from "express";
 import { authenticate } from "../../../middleware/authenticate.js";
-import { requireTenant } from "../../../middleware/requireTenant.js";
+import { requireTenantBilling } from "../../../middleware/requireTenant.js";
 import { HttpError } from "../../../lib/utils/http.error.js";
 import {
   publicPlanParamSchema,
@@ -25,7 +25,9 @@ import {
   verifyPlanSubscription,
 } from "./tenant.plans.controller.js";
 
+
 const router = Router();
+
 
 function validateRequest({ params, body }) {
   return (req, _res, next) => {
@@ -43,6 +45,7 @@ function validateRequest({ params, body }) {
       Object.assign(req.params, parsed.data);
     }
 
+
     if (body) {
       const parsed = body.safeParse(req.body ?? {});
       if (!parsed.success) {
@@ -57,11 +60,13 @@ function validateRequest({ params, body }) {
       req.body = parsed.data;
     }
 
+
     return next();
   };
 }
 
-// ── Public Catalog Routes (No Auth Required) ────────────────────
+
+// Public catalog (no auth)
 router.get("/public", listPublicPlans);
 router.get(
   "/public/:id",
@@ -69,64 +74,75 @@ router.get(
   getPublicPlanById
 );
 
-// ── Authenticated Tenant Plan Routes ────────────────────────────
-router.get("/", authenticate, requireTenant, listTenantPlans);
+
+// Authenticated owner routes: BILLING_ALLOWED.
+// An owner with no plan or an expired plan can reach these.
+// Agents never can (plain 403, [D16]).
+router.get("/", authenticate, requireTenantBilling, listTenantPlans);
+
 
 router.post(
   "/start-trial",
   authenticate,
-  requireTenant,
+  requireTenantBilling,
   validateRequest({ body: startTrialSchema }),
   startTrial
 );
 
+
 router.post(
   "/schedule-change",
   authenticate,
-  requireTenant,
+  requireTenantBilling,
   validateRequest({ body: schedulePlanChangeSchema }),
   schedulePlanChange
 );
 
+
 router.delete(
   "/schedule-change",
   authenticate,
-  requireTenant,
+  requireTenantBilling,
   clearScheduledPlanChange
 );
 
-// ── One-Time Order Checkout (Plan + Optional Bundled Add-Ons) ───
+
+// One-time order checkout (plan + optional bundled add-ons)
 router.post(
   "/create-order",
   authenticate,
-  requireTenant,
+  requireTenantBilling,
   validateRequest({ body: createPlanOrderSchema }),
   createPlanOrder
 );
 
+
 router.post(
   "/verify-order",
   authenticate,
-  requireTenant,
+  requireTenantBilling,
   validateRequest({ body: verifyPlanOrderSchema }),
   verifyPlanOrder
 );
 
-// ── Recurring Autopay Subscription Checkout ─────────────────────
+
+// Recurring autopay subscription checkout
 router.post(
   "/create-subscription",
   authenticate,
-  requireTenant,
+  requireTenantBilling,
   validateRequest({ body: createPlanSubscriptionSchema }),
   createPlanSubscription
 );
 
+
 router.post(
   "/verify-subscription",
   authenticate,
-  requireTenant,
+  requireTenantBilling,
   validateRequest({ body: verifyPlanSubscriptionSchema }),
   verifyPlanSubscription
 );
+
 
 export default router;

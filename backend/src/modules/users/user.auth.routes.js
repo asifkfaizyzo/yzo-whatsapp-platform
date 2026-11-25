@@ -2,8 +2,6 @@
 
 import { Router } from "express";
 import * as ctrl from "./user.auth.controller.js";
-import { authenticate } from "../../middleware/authenticate.js";
-import { requireUser } from "../../middleware/requireUser.js";
 import {
   authLimiter,
   resetLimiter,
@@ -16,15 +14,12 @@ import {
   forgotPasswordSchema,
   resetPasswordSchema,
   googleLoginSchema,
-  setUsernameSchema,
 } from "./user.auth.schema.js";
 
 const router = Router();
 
-// ═══════════════════════════════════════════════════════════
-// PUBLIC ROUTES
-// ═══════════════════════════════════════════════════════════
-
+// All public. The legacy PUT /set-username guard is removed:
+// username is mandatory for agents from creation.
 router.post("/login", authLimiter, validate(loginSchema), ctrl.login);
 router.post("/logout", validate(logoutSchema), ctrl.logout);
 router.post("/refresh", validate(refreshSchema), ctrl.refresh);
@@ -47,18 +42,6 @@ router.post(
   authLimiter,
   validate(googleLoginSchema),
   ctrl.googleLogin,
-);
-
-// ═══════════════════════════════════════════════════════════
-// AUTHENTICATED ROUTES
-// ═══════════════════════════════════════════════════════════
-
-router.put(
-  "/set-username",
-  authenticate,
-  requireUser,
-  validate(setUsernameSchema),
-  ctrl.setUsername,
 );
 
 export default router;

@@ -15,18 +15,8 @@ import {
 import { verifyRefreshToken } from "../../auth/jwt.service.js";
 import { sendPasswordResetEmail } from "../../email/index.js";
 import { createAuditLog } from "../../audit/audit.service.js";
+import { AuthError } from "../../../lib/access/access.errors.js";
 
-// -----------------------------------------------------------
-// CUSTOM ERROR
-// -----------------------------------------------------------
-class AuthError extends Error {
-  constructor(message, statusCode = 400, code = null) {
-    super(message);
-    this.statusCode = statusCode;
-    this.code = code;
-    this.name = "AuthError";
-  }
-}
 
 // -----------------------------------------------------------
 // CONSTANTS & HELPERS

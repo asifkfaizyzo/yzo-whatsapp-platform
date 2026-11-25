@@ -20,14 +20,20 @@ model SuperAdmin {
 model User {
   id         String   @id @default(cuid())
   tenantId   String
-  username    String?   @unique   
+  username   String   @unique   
   name       String
   email      String   @unique
   password   String
   deletedAt        DateTime?
+  // On tenant delete, username/email are rewritten to tombstones so they can be reused; originals kept here.
+  deletedUsername  String?
+  deletedEmail     String?
+  lastLoginAt           DateTime?
+  mustChangePassword    Boolean   @default(false)
+  passwordChangedAt     DateTime?
+  tempPasswordExpiresAt DateTime?
   resetToken       String?
   resetTokenExpiry DateTime?
-
   createdTemplates Template[]
   createdBroadcasts Broadcast[]
 
@@ -71,7 +77,17 @@ model RefreshToken {
   expiresAt DateTime
   isRevoked Boolean   @default(false)
   createdAt DateTime  @default(now())
-
+  // Session metadata. This row's id is the session id carried in the access token.
+  platform     SessionPlatform      @default(WEB)
+  userAgent    String?              @db.Text
+  ipAddress    String?
+  lastUsedAt   DateTime             @default(now())
+  revokedAt    DateTime?
+  revokedReason SessionRevokeReason?
+  @@index([tenantId])
+  @@index([userId])
+  @@index([superAdminId])
+  @@index([expiresAt])
   @@map("refresh_tokens")
 }
 

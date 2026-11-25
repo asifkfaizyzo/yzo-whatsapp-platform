@@ -175,12 +175,18 @@ export function assertPlanPurchasable(
  * Computes the new [periodStart, periodEnd] and grace-debt resolution when a tenant
  * activates, renews, or switches a paid plan.
  *
+ * Grace is derived, never stored: a stored ACTIVE row whose planPeriodEnd has passed
+ * is "in grace" until graceEndsAt. A stored EXPIRED row carries graceDebtDays
+ * (written by the aging job).
+ *
  * Rules:
- * 1. Same-plan + same-cycle renewal while active/cancel_at_period_end (planPeriodEnd > now):
- *    - Preserves existing planPeriodStart so getUsageWindow() anchor stays in the past.
- *    - Advances planPeriodEnd from existing planPeriodEnd by one cycle.
- * 2. Grace debt forgiveness vs deduction (Decision 71 / 103):
- *    - If recovering from payment_failed or expired with graceDebtDays > 0:
+ * 1. Same-plan + same-cycle renewal while ACTIVE and planPeriodEnd > now:
+ *    - Preserves planPeriodStart so getUsageWindow() anchor stays in the past.
+ *    - Advances planPeriodEnd from the existing planPeriodEnd by one cycle.
+ * 2. Same-plan + same-cycle renewal inside grace anchors to the old planPeriodEnd
+ *    (the grace days are absorbed), unless that would end less than a day from now.
+ * 3. Grace debt forgiveness vs deduction (Decision 71 / 103):
+ *    - If recovering from grace or EXPIRED with accrued grace days > 0:
  *      - Upgrade (strictly higher monthly-equivalent list price) forgives grace debt.
  *      - Same or lower monthly-equivalent list price deducts accrued grace days from
  *        the new periodEnd (clamped to a minimum floor of now + 1 day).
@@ -191,22 +197,32 @@ export function computeActivationPeriod({
   billingCycle,
   now = new Date(),
 }) {
+  const nowMs = now.getTime();
+  const minEnd = new Date(nowMs + DAY_MS);
+  const periodEndMs = sub?.planPeriodEnd
+    ? new Date(sub.planPeriodEnd).getTime()
+    : null;
+  const graceEndMs = sub?.graceEndsAt
+    ? new Date(sub.graceEndsAt).getTime()
+    : null;
+
+  const isLapsedActive = Boolean(
+    sub?.subscriptionStatus === "ACTIVE" &&
+      periodEndMs !== null &&
+      periodEndMs < nowMs,
+  );
+
   let accruedGraceDays = 0;
   let debtForgiven = false;
   let debtDaysDeducted = 0;
 
-  if (sub?.subscriptionStatus === "payment_failed") {
-    const graceStart = sub.planPeriodEnd ? new Date(sub.planPeriodEnd) : now;
-    const graceCap = sub.gracePeriodEnd
-      ? new Date(
-          Math.min(now.getTime(), new Date(sub.gracePeriodEnd).getTime()),
-        )
-      : now;
-    const elapsedMs = Math.max(0, graceCap.getTime() - graceStart.getTime());
-    const elapsedDays = Math.ceil(elapsedMs / DAY_MS);
+  if (isLapsedActive) {
+    const capMs =
+      graceEndMs !== null ? Math.min(nowMs, graceEndMs) : periodEndMs;
+    const elapsedDays = Math.ceil(Math.max(0, capMs - periodEndMs) / DAY_MS);
     accruedGraceDays = Math.max(sub.graceDebtDays || 0, elapsedDays);
   } else if (
-    sub?.subscriptionStatus === "expired" &&
+    sub?.subscriptionStatus === "EXPIRED" &&
     (sub?.graceDebtDays || 0) > 0
   ) {
     accruedGraceDays = sub.graceDebtDays;
@@ -217,12 +233,10 @@ export function computeActivationPeriod({
       ? monthlyEquivalent(sub.plan, sub.billingCycle)
       : (sub?.graceDebtPlanPrice ?? null);
     const newMonthlyEq = monthlyEquivalent(newPlan, billingCycle);
-
     const isUpgrade =
       oldMonthlyEq != null &&
       newMonthlyEq != null &&
       newMonthlyEq > oldMonthlyEq;
-
     if (isUpgrade) {
       debtForgiven = true;
       debtDaysDeducted = 0;
@@ -232,16 +246,15 @@ export function computeActivationPeriod({
     }
   }
 
-  const isSameActivePlanCycle = Boolean(
+  const isSamePlanCycle = Boolean(
     sub &&
-    sub.planId === newPlan.id &&
-    sub.billingCycle === billingCycle &&
-    ["active", "cancel_at_period_end"].includes(sub.subscriptionStatus) &&
-    sub.planPeriodEnd &&
-    new Date(sub.planPeriodEnd).getTime() > now.getTime(),
+      sub.planId === newPlan.id &&
+      sub.billingCycle === billingCycle &&
+      sub.subscriptionStatus === "ACTIVE" &&
+      periodEndMs !== null,
   );
 
-  if (isSameActivePlanCycle) {
+  if (isSamePlanCycle && periodEndMs > nowMs) {
     const periodStart = sub.planPeriodStart
       ? new Date(sub.planPeriodStart)
       : now;
@@ -259,16 +272,30 @@ export function computeActivationPeriod({
     };
   }
 
+  if (isSamePlanCycle && graceEndMs !== null && nowMs <= graceEndMs) {
+    const anchoredEnd = addCycleDuration(
+      new Date(sub.planPeriodEnd),
+      billingCycle,
+    );
+    if (anchoredEnd.getTime() >= minEnd.getTime()) {
+      return {
+        periodStart: new Date(sub.planPeriodEnd),
+        periodEnd: anchoredEnd,
+        wasExtended: true,
+        accruedGraceDays,
+        debtDaysDeducted: 0,
+        debtForgiven: false,
+      };
+    }
+  }
+
   const periodStart = now;
   const rawEnd = addCycleDuration(now, billingCycle);
   let periodEnd = rawEnd;
-
   if (debtDaysDeducted > 0) {
     const deductedEnd = new Date(rawEnd.getTime() - debtDaysDeducted * DAY_MS);
-    const minEnd = new Date(now.getTime() + DAY_MS);
     periodEnd = deductedEnd.getTime() > minEnd.getTime() ? deductedEnd : minEnd;
   }
-
   return {
     periodStart,
     periodEnd,
