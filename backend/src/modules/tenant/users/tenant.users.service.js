@@ -16,7 +16,11 @@ import {
   runInTx,
   lockTenant,
 } from "../../../lib/access/index.js";
-
+import {
+  revokeSessions,
+  SCOPE,
+  REVOKE_REASON,
+} from "../../../services/session.service.js";
 
 // -----------------------------------------------------------
 // Agents managed by the account owner.
@@ -26,12 +30,11 @@ import {
 // - Create issues NO tokens and NO session. The owner types a temporary password;
 //   the agent must change it on first login (valid for tempPasswordValidityDays).
 // - Delete is a soft delete (tombstone); history keeps pointing at the agent row.
-// B7 replaces the refreshToken.deleteMany calls with the session service.
+// - Deactivate and delete end that agent's session (session service), in the same
+//   transaction as the change. Other users under the tenant are untouched.
 // -----------------------------------------------------------
 
-
 const DAY_MS = 24 * 60 * 60 * 1000;
-
 
 const AGENT_SELECT = {
   id: true,
@@ -48,14 +51,10 @@ const AGENT_SELECT = {
   updatedAt: true,
 };
 
-
 const fail = (status, code, message, details = null) =>
   new AuthError(message, status, code, details);
 
-
-const userNotFound = () =>
-  fail(404, ACCESS_CODES.NOT_FOUND, "User not found");
-
+const userNotFound = () => fail(404, ACCESS_CODES.NOT_FOUND, "User not found");
 
 const requireIds = (userId, tenantId) => {
   if (!tenantId) {
@@ -66,16 +65,14 @@ const requireIds = (userId, tenantId) => {
   }
 };
 
-
 const shapeAgent = (user, now = new Date()) => ({
   ...user,
   tempPasswordExpired: Boolean(
     user.mustChangePassword &&
-      user.tempPasswordExpiresAt &&
-      new Date(user.tempPasswordExpiresAt).getTime() <= now.getTime(),
+    user.tempPasswordExpiresAt &&
+    new Date(user.tempPasswordExpiresAt).getTime() <= now.getTime(),
   ),
 });
-
 
 const audit = async (actor, meta, fields) => {
   try {
@@ -91,7 +88,6 @@ const audit = async (actor, meta, fields) => {
     // auditing never blocks the action
   }
 };
-
 
 // Email must be unique across Tenant, User and SuperAdmin (mirrors the unique indexes).
 // Soft-deleted rows are included on purpose: their live email is already a placeholder.
@@ -116,7 +112,6 @@ const emailTaken = async (db, email, excludeUserId) => {
   return Boolean(tenant || user || admin);
 };
 
-
 // Locks the tenant row, then re-reads it. Everything that changes seat usage runs after this.
 const lockAndLoadTenant = async (tx, tenantId) => {
   await lockTenant(tx, tenantId);
@@ -137,7 +132,6 @@ const lockAndLoadTenant = async (tx, tenantId) => {
   return tenant;
 };
 
-
 const loadAgent = async (tx, userId, tenantId) => {
   const user = await tx.user.findFirst({
     where: { id: userId, tenantId, deletedAt: null },
@@ -146,7 +140,6 @@ const loadAgent = async (tx, userId, tenantId) => {
   if (!user) throw userNotFound();
   return user;
 };
-
 
 // Must be called while the tenant row is locked.
 // checkLimitAccess fails closed when the tenant has no operational plan.
@@ -161,10 +154,8 @@ const assertSeatAvailable = async (tenantId) => {
   }
 };
 
-
 const conflict = (field, message) =>
   fail(409, "CONFLICT", message, [{ field, message }]);
-
 
 // -----------------------------------------------------------
 // CREATE
@@ -174,12 +165,14 @@ export const createUserService = async (data, tenantId, actor, meta) => {
     throw fail(401, ACCESS_CODES.INVALID_CREDENTIALS, "Tenant ID is required");
   }
 
-
   const name = String(data?.name ?? "").trim();
-  const email = String(data?.email ?? "").trim().toLowerCase();
-  const username = String(data?.username ?? "").trim().toLowerCase();
+  const email = String(data?.email ?? "")
+    .trim()
+    .toLowerCase();
+  const username = String(data?.username ?? "")
+    .trim()
+    .toLowerCase();
   const password = data?.password;
-
 
   if (name.length < 2 || !email || !password) {
     throw fail(
@@ -189,7 +182,6 @@ export const createUserService = async (data, tenantId, actor, meta) => {
     );
   }
 
-
   const formatError = validateUsernameFormat(username);
   if (formatError) {
     throw fail(422, ACCESS_CODES.INVALID_ARGUMENT, formatError, [
@@ -197,19 +189,16 @@ export const createUserService = async (data, tenantId, actor, meta) => {
     ]);
   }
 
-
   const settings = await getAccessSettings({});
   const validityDays = Number(settings?.tempPasswordValidityDays) || 7;
   const now = new Date();
   const tempPasswordExpiresAt = new Date(now.getTime() + validityDays * DAY_MS);
   const hashedPassword = await hashPassword(password); // slow; keep it outside the transaction
 
-
   let created;
   try {
     created = await runInTx(async (tx) => {
       const tenant = await lockAndLoadTenant(tx, tenantId);
-
 
       if (tenant.onboardingStatus !== ONBOARDING.COMPLETED) {
         throw fail(
@@ -219,7 +208,6 @@ export const createUserService = async (data, tenantId, actor, meta) => {
         );
       }
 
-
       if (await emailTaken(tx, email)) {
         throw conflict("email", "Email is already registered on the platform");
       }
@@ -227,9 +215,7 @@ export const createUserService = async (data, tenantId, actor, meta) => {
         throw conflict("username", "This username is already taken");
       }
 
-
       await assertSeatAvailable(tenantId);
-
 
       return tx.user.create({
         data: {
@@ -252,7 +238,6 @@ export const createUserService = async (data, tenantId, actor, meta) => {
     throw err;
   }
 
-
   await audit(actor, meta, {
     action: "USER_CREATED",
     description: `Agent "${created.name}" (@${created.username}) created`,
@@ -265,7 +250,6 @@ export const createUserService = async (data, tenantId, actor, meta) => {
       tempPasswordExpiresAt,
     },
   });
-
 
   return {
     message: "User created successfully",
@@ -283,7 +267,6 @@ export const createUserService = async (data, tenantId, actor, meta) => {
   };
 };
 
-
 // -----------------------------------------------------------
 // LIST
 // -----------------------------------------------------------
@@ -291,7 +274,6 @@ export const getUsersByTenantService = async (tenantId) => {
   if (!tenantId) {
     throw fail(401, ACCESS_CODES.INVALID_CREDENTIALS, "Tenant ID is required");
   }
-
 
   const rows = await prisma.user.findMany({
     where: { tenantId, deletedAt: null },
@@ -302,13 +284,11 @@ export const getUsersByTenantService = async (tenantId) => {
     orderBy: { createdAt: "desc" },
   });
 
-
   const now = new Date();
   const usersWithCount = rows.map(({ _count, ...user }) => ({
     ...shapeAgent(user, now),
     assignedContactCount: _count.assignedContacts,
   }));
-
 
   return {
     message: "Users fetched successfully",
@@ -318,13 +298,11 @@ export const getUsersByTenantService = async (tenantId) => {
   };
 };
 
-
 // -----------------------------------------------------------
 // GET ONE
 // -----------------------------------------------------------
 export const getUserByIdService = async (userId, tenantId) => {
   requireIds(userId, tenantId);
-
 
   const user = await prisma.user.findFirst({
     where: { id: userId, tenantId, deletedAt: null },
@@ -332,10 +310,8 @@ export const getUserByIdService = async (userId, tenantId) => {
   });
   if (!user) throw userNotFound();
 
-
   return { message: "User fetched successfully", user: shapeAgent(user) };
 };
-
 
 // -----------------------------------------------------------
 // UPDATE (name, email, isActive). Username is frozen; password is not changed here.
@@ -349,7 +325,6 @@ export const updateUserByIdService = async (
 ) => {
   requireIds(userId, tenantId);
 
-
   if (data?.password !== undefined) {
     throw fail(
       422,
@@ -359,18 +334,12 @@ export const updateUserByIdService = async (
     );
   }
 
-
   const provided = ["name", "username", "email", "isActive"].some(
     (key) => data?.[key] !== undefined,
   );
   if (!provided) {
-    throw fail(
-      422,
-      ACCESS_CODES.INVALID_ARGUMENT,
-      "No valid fields to update",
-    );
+    throw fail(422, ACCESS_CODES.INVALID_ARGUMENT, "No valid fields to update");
   }
-
 
   let outcome;
   try {
@@ -378,10 +347,8 @@ export const updateUserByIdService = async (
       await lockAndLoadTenant(tx, tenantId);
       const existing = await loadAgent(tx, userId, tenantId);
 
-
       const updateData = {};
       const changedFields = [];
-
 
       if (data.username !== undefined) {
         const requested = String(data.username).trim().toLowerCase();
@@ -395,7 +362,6 @@ export const updateUserByIdService = async (
         }
       }
 
-
       if (data.name !== undefined) {
         const name = String(data.name).trim();
         if (name !== existing.name) {
@@ -403,7 +369,6 @@ export const updateUserByIdService = async (
           changedFields.push("name");
         }
       }
-
 
       if (data.email !== undefined) {
         const email = String(data.email).trim().toLowerCase();
@@ -416,19 +381,25 @@ export const updateUserByIdService = async (
         }
       }
 
-
       let activation = null; // "ACTIVATED" | "DEACTIVATED"
-      if (typeof data.isActive === "boolean" && data.isActive !== existing.isActive) {
+      if (
+        typeof data.isActive === "boolean" &&
+        data.isActive !== existing.isActive
+      ) {
         if (data.isActive) await assertSeatAvailable(tenantId);
         updateData.isActive = data.isActive;
         activation = data.isActive ? "ACTIVATED" : "DEACTIVATED";
       }
 
-
       if (Object.keys(updateData).length === 0) {
-        return { user: existing, changed: false, changedFields, activation };
+        return {
+          user: existing,
+          changed: false,
+          changedFields,
+          activation,
+          revoked: null,
+        };
       }
-
 
       const user = await tx.user.update({
         where: { id: userId },
@@ -436,19 +407,23 @@ export const updateUserByIdService = async (
         select: AGENT_SELECT,
       });
 
-
+      let revoked = null;
       if (activation === "DEACTIVATED") {
-        await tx.refreshToken.deleteMany({ where: { userId } });
+        revoked = await revokeSessions(
+          tx,
+          SCOPE.agent(userId),
+          REVOKE_REASON.USER_DEACTIVATED,
+        );
       }
 
-
-      return { user, changed: true, changedFields, activation };
+      return { user, changed: true, changedFields, activation, revoked };
     });
   } catch (err) {
     if (err?.code === "P2002") throw conflict("email", "Email already in use");
     throw err;
   }
 
+  if (outcome.revoked) await outcome.revoked.purge();
 
   if (outcome.changedFields.length > 0) {
     await audit(actor, meta, {
@@ -463,7 +438,9 @@ export const updateUserByIdService = async (
   if (outcome.activation) {
     await audit(actor, meta, {
       action:
-        outcome.activation === "ACTIVATED" ? "USER_REACTIVATED" : "USER_DEACTIVATED",
+        outcome.activation === "ACTIVATED"
+          ? "USER_REACTIVATED"
+          : "USER_DEACTIVATED",
       description: `Agent "${outcome.user.name}" ${
         outcome.activation === "ACTIVATED" ? "reactivated" : "deactivated"
       }`,
@@ -473,16 +450,16 @@ export const updateUserByIdService = async (
     });
   }
 
-
   return {
-    message: outcome.changed ? "User updated successfully" : "No changes to save",
+    message: outcome.changed
+      ? "User updated successfully"
+      : "No changes to save",
     user: shapeAgent(outcome.user),
   };
 };
 
-
 // -----------------------------------------------------------
-// DEACTIVATE (never needs a seat check; ends the agent's sessions)
+// DEACTIVATE (never needs a seat check; ends the agent's session)
 // -----------------------------------------------------------
 export const deactivateUserByIdService = async (
   userId,
@@ -492,24 +469,26 @@ export const deactivateUserByIdService = async (
 ) => {
   requireIds(userId, tenantId);
 
-
-  const user = await runInTx(async (tx) => {
+  const { updated: user, revoked } = await runInTx(async (tx) => {
     await lockAndLoadTenant(tx, tenantId);
     const existing = await loadAgent(tx, userId, tenantId);
     if (!existing.isActive) {
       throw fail(409, "ALREADY_INACTIVE", "User is already deactivated");
     }
 
-
     const updated = await tx.user.update({
       where: { id: userId },
       data: { isActive: false },
       select: AGENT_SELECT,
     });
-    await tx.refreshToken.deleteMany({ where: { userId } });
-    return updated;
+    const revoked = await revokeSessions(
+      tx,
+      SCOPE.agent(userId),
+      REVOKE_REASON.USER_DEACTIVATED,
+    );
+    return { updated, revoked };
   });
-
+  await revoked.purge();
 
   await audit(actor, meta, {
     action: "USER_DEACTIVATED",
@@ -519,13 +498,11 @@ export const deactivateUserByIdService = async (
     targetName: user.name,
   });
 
-
   return {
     message: "User deactivated successfully",
     user: shapeAgent(user),
   };
 };
-
 
 // -----------------------------------------------------------
 // REACTIVATE (seat check under the tenant lock)
@@ -538,7 +515,6 @@ export const reactivateUserByIdService = async (
 ) => {
   requireIds(userId, tenantId);
 
-
   const user = await runInTx(async (tx) => {
     await lockAndLoadTenant(tx, tenantId);
     const existing = await loadAgent(tx, userId, tenantId);
@@ -546,9 +522,7 @@ export const reactivateUserByIdService = async (
       throw fail(409, "ALREADY_ACTIVE", "User is already active");
     }
 
-
     await assertSeatAvailable(tenantId);
-
 
     return tx.user.update({
       where: { id: userId },
@@ -556,7 +530,6 @@ export const reactivateUserByIdService = async (
       select: AGENT_SELECT,
     });
   });
-
 
   await audit(actor, meta, {
     action: "USER_REACTIVATED",
@@ -566,13 +539,11 @@ export const reactivateUserByIdService = async (
     targetName: user.name,
   });
 
-
   return {
     message: "User reactivated successfully",
     user: shapeAgent(user),
   };
 };
-
 
 // -----------------------------------------------------------
 // DELETE (soft delete / tombstone)
@@ -582,14 +553,11 @@ export const reactivateUserByIdService = async (
 export const deleteUserByIdService = async (userId, tenantId, actor, meta) => {
   requireIds(userId, tenantId);
 
-
   const now = new Date();
 
-
-  const removed = await runInTx(async (tx) => {
+  const { existing: removed, revoked } = await runInTx(async (tx) => {
     await lockAndLoadTenant(tx, tenantId);
     const existing = await loadAgent(tx, userId, tenantId);
-
 
     // Work items go back to the pool; history keeps pointing at the agent row.
     await tx.userTagMapping.deleteMany({ where: { userId } });
@@ -606,8 +574,12 @@ export const deleteUserByIdService = async (userId, tenantId, actor, meta) => {
       where: { tenantId, assignedTo: userId },
       data: { assignedTo: null },
     });
-    await tx.refreshToken.deleteMany({ where: { userId } });
-
+    const revoked = await revokeSessions(
+      tx,
+      SCOPE.agent(userId),
+      REVOKE_REASON.ACCOUNT_DELETED,
+      { now },
+    );
 
     await tx.user.update({
       where: { id: userId },
@@ -627,10 +599,9 @@ export const deleteUserByIdService = async (userId, tenantId, actor, meta) => {
       },
     });
 
-
-    return existing;
+    return { existing, revoked };
   });
-
+  await revoked.purge();
 
   await audit(actor, meta, {
     action: "USER_DELETED",
@@ -644,7 +615,6 @@ export const deleteUserByIdService = async (userId, tenantId, actor, meta) => {
       wasActive: removed.isActive,
     },
   });
-
 
   return { message: "User deleted successfully" };
 };

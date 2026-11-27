@@ -6,13 +6,17 @@ import {
   blockTenantBodySchema,
   emptyBodySchema,
   agentIdParamSchema,
+  forceLogoutBodySchema,
 } from "./sradmin.tenant.access.schema.js";
 import {
   blockTenantService,
   unblockTenantService,
   deactivateAgentService,
   reactivateAgentService,
+  forceLogoutService,
+  listTenantSessionsService,
 } from "./sradmin.tenant.access.service.js";
+
 
 const handle = (fn) => async (req, res) => {
   try {
@@ -34,6 +38,7 @@ const handle = (fn) => async (req, res) => {
   }
 };
 
+
 const actorOf = (req) => {
   const a = req.srAdmin || {};
   return {
@@ -44,10 +49,12 @@ const actorOf = (req) => {
   };
 };
 
+
 const metaOf = (req) => ({
   ipAddress: req.ip,
   userAgent: req.headers?.["user-agent"] || null,
 });
+
 
 export const blockTenant = handle(async (req, res) => {
   const { id } = parseOrThrow(tenantIdParamSchema, req.params);
@@ -56,12 +63,14 @@ export const blockTenant = handle(async (req, res) => {
   return success(res, data, "Account blocked", 200);
 });
 
+
 export const unblockTenant = handle(async (req, res) => {
   const { id } = parseOrThrow(tenantIdParamSchema, req.params);
   parseOrThrow(emptyBodySchema, req.body ?? {});
   const data = await unblockTenantService(id, actorOf(req), metaOf(req));
   return success(res, data, "Account unblocked", 200);
 });
+
 
 export const deactivateAgent = handle(async (req, res) => {
   const { id } = parseOrThrow(agentIdParamSchema, req.params);
@@ -70,9 +79,30 @@ export const deactivateAgent = handle(async (req, res) => {
   return success(res, data, "Agent deactivated", 200);
 });
 
+
 export const reactivateAgent = handle(async (req, res) => {
   const { id } = parseOrThrow(agentIdParamSchema, req.params);
   parseOrThrow(emptyBodySchema, req.body ?? {});
   const data = await reactivateAgentService(id, actorOf(req), metaOf(req));
   return success(res, data, "Agent reactivated", 200);
+});
+
+
+export const forceLogout = handle(async (req, res) => {
+  const { id } = parseOrThrow(tenantIdParamSchema, req.params);
+  const body = parseOrThrow(forceLogoutBodySchema, req.body ?? {});
+  const data = await forceLogoutService(id, body, actorOf(req), metaOf(req));
+  return success(
+    res,
+    data,
+    data.sessionsEnded > 0 ? "User signed out" : "No active session to end",
+    200,
+  );
+});
+
+
+export const listSessions = handle(async (req, res) => {
+  const { id } = parseOrThrow(tenantIdParamSchema, req.params);
+  const data = await listTenantSessionsService(id);
+  return success(res, data, "Sessions fetched", 200);
 });

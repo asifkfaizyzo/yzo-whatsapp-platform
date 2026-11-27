@@ -2,9 +2,65 @@
 
 import { Server } from "socket.io";
 import jwt from "jsonwebtoken";
+import prisma from "../config/prisma.js";
+import logger from "../config/logger.js";
 import { registerCallSocketHandlers } from "../modules/whatsapp/call.socket.js";
+import {
+  checkSession,
+  findDeadSessions,
+  onSessionsRevoked,
+} from "../services/session.service.js";
 
 let io = null;
+let stopListening = null;
+let sweepTimer = null;
+let sweeping = false;
+
+// -- Session -> socket plumbing --
+const sessionRoom = (sid) => `session:${sid}`;
+
+// Why a session ended -> the code the client sees. Anything else is a plain
+// "session ended, log in again".
+const END_CODE = {
+  REPLACED: "SESSION_REPLACED",
+  ACCOUNT_BLOCKED: "ACCOUNT_BLOCKED",
+  USER_DEACTIVATED: "USER_DEACTIVATED",
+};
+const endCodeFor = (reason) => END_CODE[reason] || "SESSION_ENDED";
+
+// Tell every socket of these sessions why, then drop them.
+const endSocketsOfSessions = (sessionIds, reason) => {
+  if (!io || !sessionIds?.length) return;
+  const code = endCodeFor(reason);
+  for (const sid of sessionIds) {
+    const room = sessionRoom(sid);
+    io.to(room).emit("session_ended", { code, reason });
+    io.in(room).disconnectSockets(true);
+  }
+};
+
+// Safety net for kills that happened on another server instance, or while
+// Redis was down: re-check every live socket's session in ONE query.
+const sweepSessions = async () => {
+  if (!io || sweeping) return;
+  sweeping = true;
+  try {
+    const sids = new Set();
+    for (const s of io.sockets.sockets.values()) {
+      if (s.sessionId) sids.add(s.sessionId);
+    }
+    if (!sids.size) return;
+
+    const dead = await findDeadSessions([...sids]);
+    for (const { id, reason } of dead) {
+      endSocketsOfSessions([id], reason);
+    }
+  } catch (err) {
+    logger.error(`[socket] session sweep failed: ${err.message}`);
+  } finally {
+    sweeping = false;
+  }
+};
 
 // -- Online User Tracking (in-memory) --
 const onlineUsers = new Map();
@@ -15,7 +71,7 @@ const addOnlineUser = (tenantId, userId) => {
     onlineUsers.set(tenantId, new Set());
   }
   onlineUsers.get(tenantId).add(userId);
-  console.log(`?? User online: ${userId} (tenant ${tenantId})`);
+  console.log(`User online: ${userId} (tenant ${tenantId})`);
 };
 
 const removeOnlineUser = (tenantId, userId) => {
@@ -25,7 +81,7 @@ const removeOnlineUser = (tenantId, userId) => {
     set.delete(userId);
     if (set.size === 0) onlineUsers.delete(tenantId);
   }
-  console.log(`?? User offline: ${userId} (tenant ${tenantId})`);
+  console.log(`User offline: ${userId} (tenant ${tenantId})`);
 };
 
 export const isUserOnline = (tenantId, userId) => {
@@ -39,6 +95,36 @@ export const getOnlineUsers = (tenantId) => {
 // -- Conversation Presence & Live Typing --
 const conversationViewers = new Map();
 const conversationTyping = new Map();
+
+const conversationIdFrom = (data) => {
+  const id = typeof data === "object" ? data?.conversationId : data;
+  return typeof id === "string" && id.length > 0 && id.length <= 64 ? id : null;
+};
+
+// Owners may open any conversation in their tenant. Agents only the ones
+// assigned to them. Anyone else (SuperAdmin included) may not.
+const canJoinConversation = async (socket, conversationId) => {
+  if (!socket.tenantId) return false;
+
+  let where;
+  if (socket.userType === "TENANT") {
+    where = { id: conversationId, tenantId: socket.tenantId };
+  } else if (socket.userType === "USER") {
+    where = {
+      id: conversationId,
+      tenantId: socket.tenantId,
+      assignedTo: socket.userId,
+    };
+  } else {
+    return false;
+  }
+
+  const row = await prisma.conversation.findFirst({
+    where,
+    select: { id: true },
+  });
+  return !!row;
+};
 
 // -----------------------------------------------------------
 // SOCKET INITIALIZATION
@@ -54,8 +140,28 @@ export const initSocket = (server) => {
     },
   });
 
-  // 1. Handshake Authentication
-  io.use((socket, next) => {
+  // Kill sockets the moment their session is revoked on this instance.
+  if (stopListening) stopListening();
+  stopListening = onSessionsRevoked(({ sessionIds, reason }) =>
+    endSocketsOfSessions(sessionIds, reason),
+  );
+
+  // ...and re-check everything periodically as a safety net.
+  if (sweepTimer) clearInterval(sweepTimer);
+  const sweepMs = Number(process.env.SOCKET_SWEEP_MS) || 60_000;
+  sweepTimer = setInterval(sweepSessions, sweepMs);
+  sweepTimer.unref?.();
+
+  // 1. Handshake Authentication (token + live session)
+  io.use(async (socket, next) => {
+    // The message carries the code so a client can branch on err.message.
+    const reject = (code) => {
+      const e = new Error(code);
+      e.data = { code };
+      return next(e);
+    };
+
+    let decoded;
     try {
       const token =
         socket.handshake.auth?.token ||
@@ -67,26 +173,47 @@ export const initSocket = (server) => {
         );
       }
 
-      const decoded = jwt.verify(token, process.env.ACCESS_SECRET);
-
-      socket.user = decoded;
-      socket.tenantId =
-        decoded.type === "TENANT" ? decoded.id : decoded.tenantId;
-      socket.userId = decoded.id;
-      socket.userType = decoded.type;
-
-      next();
+      decoded = jwt.verify(token, process.env.ACCESS_SECRET);
     } catch (err) {
-      console.warn(`?? Socket auth rejected: ${err.message}`);
+      console.warn(`Socket auth rejected: ${err.message}`);
       return next(new Error("Unauthorized socket connection"));
     }
+
+    if (!decoded?.id || !decoded?.type) {
+      return next(new Error("Unauthorized socket connection"));
+    }
+
+    // A token without a session id predates sessions: log in again.
+    if (!decoded.sid) return reject("SESSION_ENDED");
+
+    let verdict;
+    try {
+      verdict = await checkSession(decoded.sid);
+    } catch (err) {
+      // Fail closed. The client may retry; this is not a logout.
+      logger.error(`[socket] session check failed: ${err.message}`);
+      return reject("SESSION_CHECK_FAILED");
+    }
+
+    if (!verdict.live) return reject(endCodeFor(verdict.reason));
+
+    socket.user = decoded;
+    socket.sessionId = decoded.sid;
+    socket.tenantId = decoded.type === "TENANT" ? decoded.id : decoded.tenantId;
+    socket.userId = decoded.id;
+    socket.userType = decoded.type;
+
+    next();
   });
 
   // 2. Connection Handler
   io.on("connection", async (socket) => {
     console.log(
-      `?? Socket connected: ${socket.id} (${socket.userType} - ${socket.userId})`,
+      `Socket connected: ${socket.id} (${socket.userType} - ${socket.userId})`,
     );
+
+    // One room per session so a kill reaches exactly this login.
+    socket.join(sessionRoom(socket.sessionId));
 
     // Track online agents
     if (socket.userType === "USER" && socket.tenantId && socket.userId) {
@@ -98,7 +225,7 @@ export const initSocket = (server) => {
             await import("../modules/contacts/contact.queue.service.js");
           await processQueuedConversations(socket.tenantId);
         } catch (err) {
-          console.error("? Failed to process queue on user connect:", err);
+          console.error("Failed to process queue on user connect:", err);
         }
       }, 2000);
     }
@@ -107,7 +234,7 @@ export const initSocket = (server) => {
     if (socket.tenantId) {
       socket.join(socket.tenantId);
       console.log(
-        `?? Socket ${socket.id} automatically joined tenant room: ${socket.tenantId}`,
+        `Socket ${socket.id} automatically joined tenant room: ${socket.tenantId}`,
       );
     }
 
@@ -119,24 +246,37 @@ export const initSocket = (server) => {
         (socket.tenantId === targetId || socket.userType === "SUPERADMIN")
       ) {
         socket.join(targetId);
-        console.log(`?? Socket ${socket.id} joined tenant room: ${targetId}`);
+        console.log(`Socket ${socket.id} joined tenant room: ${targetId}`);
       }
     });
 
     socket.on("join_superadmin", () => {
       if (socket.userType === "SUPERADMIN") {
         socket.join("superadmin_room");
-        console.log(`?? Socket ${socket.id} joined superadmin room`);
+        console.log(`Socket ${socket.id} joined superadmin room`);
       }
     });
 
-    socket.on("join_user", (userId) => {
-      if (
-        userId &&
-        (socket.userId === userId || socket.userType === "TENANT")
-      ) {
-        socket.join(`user_${userId}`);
-        console.log(`?? User ${userId} joined room`);
+    // Yourself, or (as an owner) an agent in your own tenant.
+    socket.on("join_user", async (userId) => {
+      try {
+        if (typeof userId !== "string" || !userId) return;
+
+        let allowed = socket.userId === userId;
+        if (!allowed && socket.userType === "TENANT" && socket.tenantId) {
+          const agent = await prisma.user.findFirst({
+            where: { id: userId, tenantId: socket.tenantId, deletedAt: null },
+            select: { id: true },
+          });
+          allowed = !!agent;
+        }
+
+        if (allowed && socket.connected) {
+          socket.join(`user_${userId}`);
+          console.log(`User ${userId} joined room`);
+        }
+      } catch (err) {
+        logger.error(`[socket] join_user failed: ${err.message}`);
       }
     });
 
@@ -186,24 +326,29 @@ export const initSocket = (server) => {
       });
     };
 
-    socket.on("join_conversation", (data) => {
-      const conversationId =
-        typeof data === "object" ? data?.conversationId : data;
-      if (!conversationId) return;
+    socket.on("join_conversation", async (data) => {
+      try {
+        const conversationId = conversationIdFrom(data);
+        if (!conversationId) return;
 
-      socket.join(`conversation_${conversationId}`);
-      socket.activeConversationId = conversationId;
+        if (!(await canJoinConversation(socket, conversationId))) return;
+        if (!socket.connected) return;
 
-      if (!conversationViewers.has(conversationId)) {
-        conversationViewers.set(conversationId, new Map());
+        socket.join(`conversation_${conversationId}`);
+        socket.activeConversationId = conversationId;
+
+        if (!conversationViewers.has(conversationId)) {
+          conversationViewers.set(conversationId, new Map());
+        }
+        conversationViewers.get(conversationId).set(socket.id, getUserInfo());
+        broadcastViewers(conversationId);
+      } catch (err) {
+        logger.error(`[socket] join_conversation failed: ${err.message}`);
       }
-      conversationViewers.get(conversationId).set(socket.id, getUserInfo());
-      broadcastViewers(conversationId);
     });
 
     socket.on("leave_conversation", (data) => {
-      const conversationId =
-        typeof data === "object" ? data?.conversationId : data;
+      const conversationId = conversationIdFrom(data);
       if (!conversationId) return;
 
       socket.leave(`conversation_${conversationId}`);
@@ -233,9 +378,10 @@ export const initSocket = (server) => {
     });
 
     socket.on("agent_typing_start", (data) => {
-      const conversationId =
-        typeof data === "object" ? data?.conversationId : data;
+      const conversationId = conversationIdFrom(data);
       if (!conversationId) return;
+      // Only someone who was allowed into the conversation may type in it.
+      if (!socket.rooms.has(`conversation_${conversationId}`)) return;
 
       const userInfo = getUserInfo();
 
@@ -262,8 +408,7 @@ export const initSocket = (server) => {
     });
 
     socket.on("agent_typing_stop", (data) => {
-      const conversationId =
-        typeof data === "object" ? data?.conversationId : data;
+      const conversationId = conversationIdFrom(data);
       if (!conversationId) return;
 
       if (conversationTyping.has(conversationId)) {
@@ -324,17 +469,17 @@ export const getIO = () => io;
 export const emitToUser = (userId, event, data) => {
   if (!io) return;
   io.to(`user_${userId}`).emit(event, data);
-  console.log(`?? USER EVENT: ${event} ? user_${userId}`);
+  console.log(`USER EVENT: ${event} -> user_${userId}`);
 };
 
 export const emitToTenant = (tenantId, event, data) => {
   if (!io) return;
   io.to(tenantId).emit(event, data);
-  console.log(`?? TENANT EVENT: ${event} ? ${tenantId}`);
+  console.log(`TENANT EVENT: ${event} -> ${tenantId}`);
 };
 
 export const emitToSuperAdmin = (event, data) => {
   if (!io) return;
   io.to("superadmin_room").emit(event, data);
-  console.log(`?? SUPERADMIN EVENT: ${event}`);
+  console.log(`SUPERADMIN EVENT: ${event}`);
 };

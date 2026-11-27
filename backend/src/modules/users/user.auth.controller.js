@@ -45,6 +45,9 @@ const getIp = (req) =>
 
 const getUserAgent = (req) => req.get("user-agent") || null;
 
+// Optional header; anything other than "mobile" is a web session.
+const getPlatform = (req) => req.get("x-client-platform") || null;
+
 // -- Google Verification --
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 
@@ -98,6 +101,7 @@ export const login = handle(async (req, res) => {
     recaptchaToken,
     ip: getIp(req),
     userAgent: getUserAgent(req),
+    platform: getPlatform(req),
   });
 
   setRefreshCookie(res, result.refreshToken);
@@ -113,14 +117,18 @@ export const login = handle(async (req, res) => {
 
 // -----------------------------------------------------------
 // 2. LOGOUT
+// Ends the session from the cookie / body token, or from the session id on the
+// access token when there is no cookie. Always clears the cookie.
 // -----------------------------------------------------------
 export const logout = handle(async (req, res) => {
   const refreshToken =
-    req.cookies?.user_refreshToken || req.body?.refreshToken;
+    req.cookies?.user_refreshToken || req.body?.refreshToken || null;
+  const sessionId = req.actorType === "USER" ? req.sessionId || null : null;
 
-  if (refreshToken) {
+  if (refreshToken || sessionId) {
     await logoutService({
       refreshToken,
+      sessionId,
       ip: getIp(req),
       userAgent: getUserAgent(req),
     });
@@ -135,8 +143,7 @@ export const logout = handle(async (req, res) => {
 // 3. REFRESH TOKEN
 // -----------------------------------------------------------
 export const refresh = handle(async (req, res) => {
-  const refreshToken =
-    req.cookies?.user_refreshToken || req.body?.refreshToken;
+  const refreshToken = req.cookies?.user_refreshToken || req.body?.refreshToken;
 
   if (!refreshToken) {
     return error(res, "Refresh token not found", 401);
@@ -195,6 +202,7 @@ export const googleLogin = handle(async (req, res) => {
     email: oauthData.email,
     ip: getIp(req),
     userAgent: getUserAgent(req),
+    platform: getPlatform(req),
   });
 
   setRefreshCookie(res, result.refreshToken);

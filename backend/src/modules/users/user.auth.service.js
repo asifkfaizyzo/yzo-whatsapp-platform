@@ -21,6 +21,7 @@ export const loginService = async ({
   recaptchaToken,
   ip,
   userAgent,
+  platform = null,
 }) => {
   const captchaOk = await verifyRecaptcha(recaptchaToken, "login");
   if (!captchaOk) throw new AuthError("reCAPTCHA verification failed", 403);
@@ -33,6 +34,7 @@ export const loginService = async ({
     password,
     ip,
     userAgent,
+    platform,
   });
 
   return {
@@ -46,10 +48,14 @@ export const loginService = async ({
 };
 
 // -----------------------------------------------------------
-// 2. LOGOUT
+// 2. LOGOUT (by refresh token, or by session id when there is no cookie)
 // -----------------------------------------------------------
-export const logoutService = async ({ refreshToken, ip, userAgent }) =>
-  logoutAgentSession({ refreshToken, ip, userAgent });
+export const logoutService = async ({
+  refreshToken = null,
+  sessionId = null,
+  ip,
+  userAgent,
+}) => logoutAgentSession({ refreshToken, sessionId, ip, userAgent });
 
 // -----------------------------------------------------------
 // 3. REFRESH TOKEN (rotates)
@@ -82,8 +88,13 @@ export const resetPasswordService = async ({
 // -----------------------------------------------------------
 // 6. GOOGLE LOGIN (existing agents only)
 // -----------------------------------------------------------
-export const googleLoginService = async ({ email, ip, userAgent }) => {
-  const result = await loginAgentWithGoogle({ email, ip, userAgent });
+export const googleLoginService = async ({
+  email,
+  ip,
+  userAgent,
+  platform = null,
+}) => {
+  const result = await loginAgentWithGoogle({ email, ip, userAgent, platform });
   return {
     user: result.user,
     accessToken: result.accessToken,

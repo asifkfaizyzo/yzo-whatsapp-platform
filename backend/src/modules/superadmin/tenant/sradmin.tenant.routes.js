@@ -20,6 +20,8 @@ import {
   unblockTenant,
   deactivateAgent,
   reactivateAgent,
+  forceLogout,
+  listSessions,
 } from "./sradmin.tenant.access.controller.js";
 
 const router = Router();
@@ -41,6 +43,11 @@ router.put("/:id", updateTenant);
 // Account block / unblock (B4c)
 router.patch("/:id/block", blockTenant);
 router.patch("/:id/unblock", unblockTenant);
+
+// Sessions (B7): live sessions of the owner and agents, and per-person force logout
+router.get("/:id/sessions", listSessions);
+router.post("/:id/force-logout", forceLogout);
+
 
 // Delete pipeline (B4d)
 router.delete("/:id", deleteTenant);

@@ -7,6 +7,12 @@ import {
   ACCESS_CODES,
   auditEvent,
 } from "../../../lib/access/index.js";
+import {
+  revokeSessions,
+  SCOPE,
+  REVOKE_REASON,
+} from "../../../services/session.service.js";
+
 
 export const updateTenantPasswordService = async (
   tenantId,
@@ -50,21 +56,31 @@ export const updateTenantPasswordService = async (
   const hashedPassword = await hashPassword(newPassword);
   const now = new Date();
 
-  await prisma.$transaction(async (tx) => {
-    await tx.tenant.update({
-      where: { id: tenantId },
-      data: {
-        password: hashedPassword,
-        mustChangePassword: false,
-        tempPasswordEnc: null,
-        tempPasswordExpiresAt: null,
-        passwordChangedAt: now,
-      },
-    });
-
-    // Revoke all refresh tokens for this tenant so old sessions are terminated
-    await tx.refreshToken.deleteMany({ where: { tenantId } });
+// The password change and the session revoke happen together. The caller's
+// own session (meta.sessionId, set by the controller) survives; every other
+// session of this owner ends. Without a session id all of them end.
+let revoked = null;
+await prisma.$transaction(async (tx) => {
+  await tx.tenant.update({
+    where: { id: tenantId },
+    data: {
+      password: hashedPassword,
+      mustChangePassword: false,
+      tempPasswordEnc: null,
+      tempPasswordExpiresAt: null,
+      passwordChangedAt: now,
+    },
   });
+
+  revoked = await revokeSessions(
+    tx,
+    SCOPE.owner(tenantId),
+    REVOKE_REASON.PASSWORD_CHANGED,
+    { exceptSessionId: meta.sessionId || null, now },
+  );
+});
+await revoked.purge();
+
 
   await auditEvent({
     actor: {

@@ -51,8 +51,11 @@ const fail = (res, err, status) => {
 export const loginUser = async (req, res) => {
   try {
     const meta = extractRequestMeta(req);
-    const result = await loginUserService(req.body, meta);
-    const { accessToken, refreshToken, user, passwordChangeRequired } = result;
+    const result = await loginUserService(req.body, {
+  ...meta,
+  platform: req.get("x-client-platform") || null,
+});
+   const { accessToken, refreshToken, user, passwordChangeRequired } = result;
 
     res.cookie("user_refreshToken", refreshToken, REFRESH_COOKIE_OPTIONS);
 
@@ -229,7 +232,9 @@ export const updateUserPassword = async (req, res) => {
       });
     }
 
-    const result = await updateUserPasswordService(req.user.id, req.body);
+    const result = await updateUserPasswordService(req.user.id, req.body, {
+  sessionId: req.sessionId || null,
+});
 
     return res.status(200).json({
       success: true,

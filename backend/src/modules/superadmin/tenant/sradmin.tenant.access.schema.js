@@ -15,3 +15,9 @@ export const emptyBodySchema = z.strictObject({});
 export const agentIdParamSchema = z.strictObject({
   id: z.string().trim().min(1, "Invalid agent ID").max(64, "Invalid agent ID"),
 });
+
+// Force logout is one person at a time: no agentId = the owner, agentId = that agent.
+export const forceLogoutBodySchema = z.strictObject({
+  agentId: z.string().trim().min(1, "Invalid agent ID").max(64, "Invalid agent ID").optional(),
+  reason: z.string().trim().max(500, "Reason must be 500 characters or fewer").optional(),
+});

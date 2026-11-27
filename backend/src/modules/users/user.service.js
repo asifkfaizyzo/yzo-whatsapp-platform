@@ -2,6 +2,12 @@
 import bcrypt from "bcrypt";
 import prisma from "../../config/prisma.js";
 import { createAuditLog } from "../audit/audit.service.js";
+import {
+  revokeSessions,
+  SCOPE,
+  REVOKE_REASON,
+} from "../../services/session.service.js";
+
 import { AuthError } from "../../lib/access/access.errors.js";
 import { ACCESS_CODES } from "../../lib/access/index.js";
 import {
@@ -30,6 +36,7 @@ export const loginUserService = async (data, meta = {}) => {
   }
 
   const r = await loginAgent({
+    platform: meta.platform,
     identifier: email,
     password,
     ip: meta.ipAddress,
@@ -238,12 +245,13 @@ export const getUserProfileService = async (userId) => {
 
 // ============================================================
 // UPDATE USER PASSWORD (User changes their own password)
-// Clears the temp-password flag. Still ends ALL sessions, including the
-// caller's, until B7 adds the session id (then: other sessions only).
+// Clears the temp-password flag. Ends the agent's OTHER sessions; the caller's
+// own session (sessionId) stays signed in.
 // ============================================================
 export const updateUserPasswordService = async (
   userId,
   { currentPassword, newPassword, confirmPassword },
+  { sessionId = null } = {},
 ) => {
   if (!currentPassword) {
     throw new Error("Current password is required");
@@ -281,18 +289,27 @@ export const updateUserPasswordService = async (
 
   const hashedPassword = await bcrypt.hash(newPassword, 10);
 
-  await prisma.$transaction([
-    prisma.user.update({
-      where: { id: userId },
-      data: {
-        password: hashedPassword,
-        passwordChangedAt: new Date(),
-        mustChangePassword: false,
-        tempPasswordExpiresAt: null,
-      },
-    }),
-    prisma.refreshToken.deleteMany({ where: { userId } }),
-  ]);
+const now = new Date();
+const revoked = await prisma.$transaction(async (tx) => {
+  await tx.user.update({
+    where: { id: userId },
+    data: {
+      password: hashedPassword,
+      passwordChangedAt: now,
+      mustChangePassword: false,
+      tempPasswordExpiresAt: null,
+    },
+  });
+  // Ends every OTHER session of this agent. With no session id, ends them all.
+  return revokeSessions(
+    tx,
+    SCOPE.agent(userId),
+    REVOKE_REASON.PASSWORD_CHANGED,
+    { exceptSessionId: sessionId, now },
+  );
+});
+await revoked.purge();
+
 
   await createAuditLog({
     actorId: user.id,

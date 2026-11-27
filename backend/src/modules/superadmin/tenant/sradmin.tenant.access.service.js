@@ -14,13 +14,22 @@ import {
   unblockAccount,
 } from "../../../lib/access/index.js";
 import { kickCancelWorker } from "../../../lib/razorpayCancel.service.js";
+import {
+  revokeSessions,
+  listLiveSessions,
+  SCOPE,
+  REVOKE_REASON,
+} from "../../../services/session.service.js";
 import { sendAccountBlockedEmail } from "../../email/index.js";
 import { getTenantByIdService } from "./sradmin.tenant.service.js";
+
 
 const notFound = (what = "Tenant") =>
   AuthError.fromCode(ACCESS_CODES.NOT_FOUND, `${what} not found`);
 
+
 const conflict = (code, message) => new AuthError(message, 409, code);
+
 
 const TENANT_FOR_ACCESS = {
   id: true,
@@ -30,6 +39,7 @@ const TENANT_FOR_ACCESS = {
   deletedAt: true,
 };
 
+
 const AGENT_SELECT = {
   id: true,
   tenantId: true,
@@ -38,6 +48,7 @@ const AGENT_SELECT = {
   email: true,
   isActive: true,
 };
+
 
 function audit({ actor, action, module, description, tenantId, targetId, targetType, targetName, meta, metadata }) {
   return auditEvent({
@@ -55,33 +66,17 @@ function audit({ actor, action, module, description, tenantId, targetId, targetT
   });
 }
 
-// Until B7 (session service) every revoke is a plain delete of refresh-token rows.
-// Owner tokens carry tenantId; agent tokens may carry only userId, so match both.
-async function endAllSessions(tx, tenantId) {
-  const agents = await tx.user.findMany({
-    where: { tenantId },
-    select: { id: true },
-  });
-  const agentIds = agents.map((a) => a.id);
-  const res = await tx.refreshToken.deleteMany({
-    where: {
-      OR: [
-        { tenantId },
-        ...(agentIds.length ? [{ userId: { in: agentIds } }] : []),
-      ],
-    },
-  });
-  return res.count;
-}
 
 // ---------------------------------------------------------------------------
 // Account block / unblock
 // ---------------------------------------------------------------------------
 
+
 export async function blockTenantService(tenantId, { reason }, actor, meta = {}) {
   const now = new Date();
 
-  const { tenant, cascade, sessionsEnded } = await runInTx(async (tx) => {
+
+  const { tenant, cascade, revoked } = await runInTx(async (tx) => {
     await lockTenant(tx, tenantId);
     const t = await tx.tenant.findUnique({
       where: { id: tenantId },
@@ -99,6 +94,7 @@ export async function blockTenantService(tenantId, { reason }, actor, meta = {})
       throw conflict("ALREADY_BLOCKED", "This account is already blocked.");
     }
 
+
     // State + queue the Razorpay cancels (the subscription itself is left untouched).
     const c = await cascadeAccountBlock(
       tx,
@@ -106,12 +102,30 @@ export async function blockTenantService(tenantId, { reason }, actor, meta = {})
       { reason, actorId: actor.id },
       now,
     );
-    const ended = await endAllSessions(tx, tenantId);
-    return { tenant: t, cascade: c, sessionsEnded: ended };
+
+
+    // Block is the one action that ends EVERY session under the tenant
+    // (owner + all agents), in the same transaction as the state change.
+    const r =
+      c.postCommit?.revokeSessionsForTenant !== false
+        ? await revokeSessions(
+            tx,
+            SCOPE.tenant(tenantId),
+            REVOKE_REASON.ACCOUNT_BLOCKED,
+            { now },
+          )
+        : null;
+
+
+    return { tenant: t, cascade: c, revoked: r };
   });
 
-  // After commit: start the cancel worker (never blocks, never throws).
+
+  // After commit: kill cached sessions / sockets, then start the cancel worker.
+  const sessionsEnded = revoked?.count ?? 0;
+  if (revoked) await revoked.purge();
   if (cascade.postCommit?.kickCancelWorker) kickCancelWorker();
+
 
   await audit({
     actor,
@@ -130,6 +144,7 @@ export async function blockTenantService(tenantId, { reason }, actor, meta = {})
     },
   });
 
+
   if (tenant.email) {
     try {
       await sendAccountBlockedEmail(tenant.email, {
@@ -141,6 +156,7 @@ export async function blockTenantService(tenantId, { reason }, actor, meta = {})
     }
   }
 
+
   return {
     tenant: await getTenantByIdService(tenantId),
     mandatesQueuedForCancel: cascade.cancels.length,
@@ -148,8 +164,10 @@ export async function blockTenantService(tenantId, { reason }, actor, meta = {})
   };
 }
 
+
 export async function unblockTenantService(tenantId, actor, meta = {}) {
   const now = new Date();
+
 
   const tenant = await runInTx(async (tx) => {
     await lockTenant(tx, tenantId);
@@ -174,6 +192,7 @@ export async function unblockTenantService(tenantId, actor, meta = {}) {
     return t;
   });
 
+
   await audit({
     actor,
     action: AuditAction.TENANT_UNBLOCKED,
@@ -187,12 +206,158 @@ export async function unblockTenantService(tenantId, actor, meta = {}) {
     metadata: {},
   });
 
+
   return { tenant: await getTenantByIdService(tenantId) };
 }
+
+
+// ---------------------------------------------------------------------------
+// Force logout (one person at a time) and live-session list
+// ---------------------------------------------------------------------------
+
+
+// No agentId  -> ends the OWNER's session only.
+// With agentId -> ends that ONE agent's session; the agent must belong to the tenant.
+// There is deliberately no "everyone" option: block is the only action that does that.
+export async function forceLogoutService(
+  tenantId,
+  { agentId = null, reason = null } = {},
+  actor,
+  meta = {},
+) {
+  const now = new Date();
+
+
+  const { tenant, target, revoked } = await runInTx(async (tx) => {
+    await lockTenant(tx, tenantId);
+    const t = await tx.tenant.findUnique({
+      where: { id: tenantId },
+      select: TENANT_FOR_ACCESS,
+    });
+    if (!t || t.deletedAt || t.accountStatus === ACCOUNT.DELETED) {
+      throw notFound();
+    }
+
+
+    if (agentId) {
+      const a = await tx.user.findFirst({
+        where: { id: agentId, tenantId, deletedAt: null },
+        select: AGENT_SELECT,
+      });
+      if (!a) throw notFound("Agent");
+      const r = await revokeSessions(
+        tx,
+        SCOPE.agent(agentId),
+        REVOKE_REASON.FORCE_LOGOUT,
+        { now },
+      );
+      return {
+        tenant: t,
+        target: { kind: "AGENT", id: a.id, name: a.name },
+        revoked: r,
+      };
+    }
+
+
+    const r = await revokeSessions(
+      tx,
+      SCOPE.owner(tenantId),
+      REVOKE_REASON.FORCE_LOGOUT,
+      { now },
+    );
+    return {
+      tenant: t,
+      target: { kind: "OWNER", id: t.id, name: t.tenantName || t.email },
+      revoked: r,
+    };
+  });
+
+
+  await revoked.purge();
+
+
+  await audit({
+    actor,
+    action: AuditAction.FORCE_LOGOUT,
+    module: "SECURITY",
+    description: `Forced sign-out of ${target.kind === "OWNER" ? "owner" : "agent"} "${target.name}" of "${tenant.tenantName}"`,
+    tenantId,
+    targetId: target.id,
+    targetType: target.kind === "OWNER" ? "Tenant" : "User",
+    targetName: target.name,
+    meta,
+    metadata: {
+      target: target.kind,
+      reason: reason || null,
+      sessionsEnded: revoked.count,
+    },
+  });
+
+
+  return { target, sessionsEnded: revoked.count };
+}
+
+
+export async function listTenantSessionsService(tenantId) {
+  const t = await prisma.tenant.findUnique({
+    where: { id: tenantId },
+    select: {
+      id: true,
+      tenantName: true,
+      email: true,
+      firstName: true,
+      lastName: true,
+      accountStatus: true,
+      deletedAt: true,
+    },
+  });
+  if (!t || t.deletedAt || t.accountStatus === ACCOUNT.DELETED) {
+    throw notFound();
+  }
+
+
+  const result = await listLiveSessions(SCOPE.tenant(tenantId), { db: prisma });
+  const rows = Array.isArray(result) ? result : result?.sessions ?? [];
+
+
+  const ownerName =
+    [t.firstName, t.lastName].filter(Boolean).join(" ") ||
+    t.tenantName ||
+    t.email;
+
+
+  const sessions = rows
+    .map((r) => {
+      const isAgent = Boolean(r.userId);
+      return {
+        sessionId: r.id,
+        kind: isAgent ? "AGENT" : "OWNER",
+        personId: isAgent ? r.userId : t.id,
+        agentId: isAgent ? r.userId : null,
+        name: isAgent ? r.user?.name ?? null : ownerName,
+        email: isAgent ? r.user?.email ?? null : t.email,
+        platform: r.platform,
+        userAgent: r.userAgent ?? null,
+        ipAddress: r.ipAddress ?? null,
+        lastUsedAt: r.lastUsedAt,
+        createdAt: r.createdAt,
+        expiresAt: r.expiresAt,
+      };
+    })
+    .sort((a, b) => {
+      if (a.kind !== b.kind) return a.kind === "OWNER" ? -1 : 1;
+      return new Date(b.lastUsedAt) - new Date(a.lastUsedAt);
+    });
+
+
+  return { tenantId, total: sessions.length, sessions };
+}
+
 
 // ---------------------------------------------------------------------------
 // Agent activate / deactivate (admin side)
 // ---------------------------------------------------------------------------
+
 
 async function assertSeatAvailable(tenantId) {
   const res = await checkLimitAccess(tenantId, "maxAgents");
@@ -205,7 +370,11 @@ async function assertSeatAvailable(tenantId) {
   }
 }
 
+
 async function changeAgentActivity(agentId, makeActive, actor, meta) {
+  const now = new Date();
+
+
   // Find the owning tenant first so the tenant row can be locked before the agent is changed.
   const found = await prisma.user.findFirst({
     where: { id: agentId, deletedAt: null },
@@ -213,8 +382,10 @@ async function changeAgentActivity(agentId, makeActive, actor, meta) {
   });
   if (!found) throw notFound("Agent");
 
-  const { tenant, agent, sessionsEnded } = await runInTx(async (tx) => {
+
+  const { tenant, agent, revoked } = await runInTx(async (tx) => {
     await lockTenant(tx, found.tenantId);
+
 
     const t = await tx.tenant.findUnique({
       where: { id: found.tenantId },
@@ -224,11 +395,13 @@ async function changeAgentActivity(agentId, makeActive, actor, meta) {
       throw notFound("Tenant");
     }
 
+
     const current = await tx.user.findFirst({
       where: { id: agentId, tenantId: t.id, deletedAt: null },
       select: AGENT_SELECT,
     });
     if (!current) throw notFound("Agent");
+
 
     if (makeActive) {
       if (current.isActive) {
@@ -246,8 +419,9 @@ async function changeAgentActivity(agentId, makeActive, actor, meta) {
         data: { isActive: true },
         select: AGENT_SELECT,
       });
-      return { tenant: t, agent: updated, sessionsEnded: 0 };
+      return { tenant: t, agent: updated, revoked: null };
     }
+
 
     if (!current.isActive) {
       throw conflict("ALREADY_INACTIVE", "This agent is already inactive.");
@@ -257,9 +431,19 @@ async function changeAgentActivity(agentId, makeActive, actor, meta) {
       data: { isActive: false },
       select: AGENT_SELECT,
     });
-    const ended = await tx.refreshToken.deleteMany({ where: { userId: agentId } });
-    return { tenant: t, agent: updated, sessionsEnded: ended.count };
+    const r = await revokeSessions(
+      tx,
+      SCOPE.agent(agentId),
+      REVOKE_REASON.USER_DEACTIVATED,
+      { now },
+    );
+    return { tenant: t, agent: updated, revoked: r };
   });
+
+
+  const sessionsEnded = revoked?.count ?? 0;
+  if (revoked) await revoked.purge();
+
 
   await audit({
     actor,
@@ -274,15 +458,19 @@ async function changeAgentActivity(agentId, makeActive, actor, meta) {
     metadata: { by: "ADMIN", username: agent.username, sessionsEnded },
   });
 
+
   const activeAgents = await prisma.user.count({
     where: { tenantId: tenant.id, deletedAt: null, isActive: true },
   });
 
+
   return { agent, activeAgents, sessionsEnded };
 }
 
+
 export const deactivateAgentService = (agentId, actor, meta = {}) =>
   changeAgentActivity(agentId, false, actor, meta);
+
 
 export const reactivateAgentService = (agentId, actor, meta = {}) =>
   changeAgentActivity(agentId, true, actor, meta);

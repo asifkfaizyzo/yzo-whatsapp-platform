@@ -1,21 +1,29 @@
 // backend/src/modules/superadmin/auth/sradmin.auth.service.js (do not remove this comment)
 
+
 import prisma from "../../../config/prisma.js";
 import { hashPassword, comparePassword } from "../../../utils/hash.js";
-import { createTokenPair } from "../../../utils/tokens.js";
 import {
   generateResetToken,
   hashResetToken,
 } from "../../../utils/resetToken.js";
 import {
-  saveRefreshToken,
-  deleteRefreshToken,
-  findRefreshToken,
-} from "../../auth/refreshToken.service.js";
-import { verifyRefreshToken } from "../../auth/jwt.service.js";
+  issueSession,
+  resolveRefresh,
+  rotateRefreshToken,
+  mintRefreshToken,
+  mintAccessToken,
+  logoutSession,
+  revokeSessions,
+  endSessions,
+  SCOPE,
+  REVOKE_REASON,
+  platformFrom,
+} from "../../../services/session.service.js";
 import { sendPasswordResetEmail } from "../../email/index.js";
 import { createAuditLog } from "../../audit/audit.service.js";
 import { AuthError } from "../../../lib/access/access.errors.js";
+
 
 
 // -----------------------------------------------------------
@@ -29,6 +37,7 @@ const SAFE_SRADMIN_SELECT = {
   createdAt: true,
 };
 
+
 const sanitizeSRAdmin = (admin) => {
   if (!admin) return null;
   const safe = {};
@@ -38,20 +47,35 @@ const sanitizeSRAdmin = (admin) => {
   return safe;
 };
 
+
 // NOTE: JWT type stays "SUPERADMIN" for DB/JWT backward compat.
 // Variable names use srAdmin per project convention.
-const buildTokenPayload = (admin) => ({
+const accessClaimsFor = (admin) => ({
   id: admin.id,
   email: admin.email,
   type: "SUPERADMIN",
 });
 
-const issueTokens = async (admin) => {
-  const payload = buildTokenPayload(admin);
-  const { accessToken, refreshToken } = await createTokenPair(payload);
-  await saveRefreshToken({ token: refreshToken, superAdminId: admin.id });
+
+const refreshClaimsFor = (admin) => ({
+  id: admin.id,
+  type: "SUPERADMIN",
+});
+
+
+// SuperAdmin keeps MANY live sessions (issueSession never replaces
+// older ones for SUPERADMIN). Each login is its own session.
+const issueTokens = async (admin, { platform, userAgent, ip } = {}) => {
+  const { accessToken, refreshToken } = await issueSession({
+    accessClaims: accessClaimsFor(admin),
+    refreshClaims: refreshClaimsFor(admin),
+    platform: platformFrom(platform),
+    userAgent: userAgent || null,
+    ipAddress: ip || null,
+  });
   return { accessToken, refreshToken };
 };
+
 
 const logAuth = (fields) =>
   createAuditLog({
@@ -59,6 +83,7 @@ const logAuth = (fields) =>
     actorName: fields.actorName || fields.actorEmail || "unknown",
     ...fields,
   }).catch(() => {});
+
 
 // -----------------------------------------------------------
 // 1. CREATE SRADMIN (by existing SRAdmin)
@@ -70,6 +95,7 @@ export const createSRAdminService = async ({
   createdBy,
 }) => {
   const normalizedEmail = email.toLowerCase().trim();
+
 
   // -- Check across all actor tables --
   const [tenant, user, existingAdmin] = await Promise.all([
@@ -87,6 +113,7 @@ export const createSRAdminService = async ({
     }),
   ]);
 
+
   if (tenant || user || existingAdmin) {
     throw new AuthError(
       "An account with this email already exists on the platform",
@@ -94,7 +121,9 @@ export const createSRAdminService = async ({
     );
   }
 
+
   const hashedPassword = await hashPassword(password);
+
 
   const newAdmin = await prisma.superAdmin.create({
     data: {
@@ -104,6 +133,7 @@ export const createSRAdminService = async ({
     },
     select: SAFE_SRADMIN_SELECT,
   });
+
 
   logAuth({
     actorId: createdBy,
@@ -116,19 +146,29 @@ export const createSRAdminService = async ({
     targetName: newAdmin.name,
   });
 
+
   return { srAdmin: sanitizeSRAdmin(newAdmin) };
 };
+
 
 // -----------------------------------------------------------
 // 2. LOGIN (Email or Username + Password)
 // -----------------------------------------------------------
-export const loginService = async ({ identifier, password, ip, userAgent }) => {
+export const loginService = async ({
+  identifier,
+  password,
+  ip,
+  userAgent,
+  platform,
+}) => {
   const trimmed = identifier.trim();
   const isEmail = trimmed.includes("@");
+
 
   const where = isEmail
     ? { email: trimmed.toLowerCase() }
     : { username: { equals: trimmed, mode: "insensitive" } };
+
 
   const admin = await prisma.superAdmin.findFirst({
     where,
@@ -138,6 +178,7 @@ export const loginService = async ({ identifier, password, ip, userAgent }) => {
     },
   });
 
+
   if (!admin) {
     logAuth({
       actorId: "UNKNOWN",
@@ -145,12 +186,13 @@ export const loginService = async ({ identifier, password, ip, userAgent }) => {
       actorName: "Unknown",
       actorEmail: isEmail ? trimmed : "N/A",
       action: "LOGIN_FAILED",
-      description: `Failed SRAdmin login � ${isEmail ? "email" : "username"} not found`,
+      description: `Failed SRAdmin login - ${isEmail ? "email" : "username"} not found`,
       ipAddress: ip,
       userAgent,
     });
     throw new AuthError("Invalid credentials", 401);
   }
+
 
   const passwordMatch = await comparePassword(password, admin.password);
   if (!passwordMatch) {
@@ -167,7 +209,9 @@ export const loginService = async ({ identifier, password, ip, userAgent }) => {
     throw new AuthError("Invalid credentials", 401);
   }
 
-  const tokens = await issueTokens(admin);
+
+  const tokens = await issueTokens(admin, { platform, userAgent, ip });
+
 
   logAuth({
     actorId: admin.id,
@@ -180,67 +224,94 @@ export const loginService = async ({ identifier, password, ip, userAgent }) => {
     userAgent,
   });
 
+
   return {
     srAdmin: sanitizeSRAdmin(admin),
     ...tokens,
   };
 };
 
+
 // -----------------------------------------------------------
-// 3. LOGOUT
+// 3. LOGOUT  (idempotent, never throws; ends only this session)
 // -----------------------------------------------------------
-export const logoutService = async ({ refreshToken, adminId }) => {
-  try {
-    await deleteRefreshToken(refreshToken);
-  } catch {
-    // Already deleted or invalid
+export const logoutService = async ({
+  refreshToken = null,
+  sessionId = null,
+  adminId = null,
+} = {}) => {
+  const { ended, session } = await logoutSession({ refreshToken, sessionId });
+
+
+  if (ended && session?.superAdminId) {
+    logAuth({
+      actorId: session.superAdminId || adminId || "UNKNOWN",
+      actorType: "SUPER_ADMIN",
+      actorEmail: "unknown",
+      action: "LOGOUT",
+      description: "SRAdmin logged out",
+    });
   }
 
-  logAuth({
-    actorId: adminId || "UNKNOWN",
-    actorType: "SUPER_ADMIN",
-    actorEmail: "unknown",
-    action: "LOGOUT",
-    description: "SRAdmin logged out",
-  });
 
   return { message: "Logged out successfully" };
 };
 
+
 // -----------------------------------------------------------
 // 4. REFRESH TOKEN
-//    Bug #19 FIX: Uses createTokenPair() not raw jwt.sign()
+//    Same session id through every refresh; the refresh token
+//    rotates with a compare-and-swap so a replay or a double
+//    refresh cannot both win.
 // -----------------------------------------------------------
 export const refreshTokenService = async ({ refreshToken }) => {
-  const tokenRecord = await findRefreshToken(refreshToken, "SUPERADMIN");
-  if (!tokenRecord || tokenRecord.isRevoked) {
+  const resolved = await resolveRefresh(refreshToken, "SUPERADMIN");
+  if (!resolved.ok) {
     throw new AuthError("Invalid or expired refresh token", 401);
   }
 
-  let decoded;
-  try {
-    decoded = verifyRefreshToken(refreshToken);
-  } catch {
-    await deleteRefreshToken(refreshToken).catch(() => {});
-    throw new AuthError("Invalid or expired refresh token", 401);
-  }
+
+  const { session, claims } = resolved;
+  const adminId = session?.superAdminId || claims?.id;
+
 
   const admin = await prisma.superAdmin.findFirst({
-    where: { id: decoded.id },
+    where: { id: adminId },
     select: SAFE_SRADMIN_SELECT,
   });
 
+
   if (!admin) {
-    await deleteRefreshToken(refreshToken).catch(() => {});
+    await endSessions(SCOPE.admin(adminId), REVOKE_REASON.ACCOUNT_DELETED);
     throw new AuthError("SRAdmin account not found", 401);
   }
 
-  // -- Rotate tokens --
-  await deleteRefreshToken(refreshToken).catch(() => {});
-  const tokens = await issueTokens(admin);
 
-  return tokens;
+  const newRefreshToken = await mintRefreshToken(
+    session.id,
+    refreshClaimsFor(admin),
+  );
+
+
+  const swapped = await rotateRefreshToken({
+    sessionId: session.id,
+    oldToken: refreshToken,
+    newToken: newRefreshToken,
+  });
+  if (!swapped) {
+    throw new AuthError("Invalid or expired refresh token", 401);
+  }
+
+
+  const accessToken = await mintAccessToken(
+    session.id,
+    accessClaimsFor(admin),
+  );
+
+
+  return { accessToken, refreshToken: newRefreshToken };
 };
+
 
 // -----------------------------------------------------------
 // 5. FORGOT PASSWORD
@@ -248,17 +319,22 @@ export const refreshTokenService = async ({ refreshToken }) => {
 export const forgotPasswordService = async ({ email, ip, userAgent }) => {
   const normalizedEmail = email.toLowerCase().trim();
 
+
   const admin = await prisma.superAdmin.findFirst({
     where: { email: normalizedEmail },
     select: { id: true, email: true },
   });
 
+
   const genericMessage =
     "If an account with this email exists, a password reset link has been sent.";
 
+
   if (!admin) return { message: genericMessage };
 
+
   const { token: plainToken, hash, expiresAt } = generateResetToken();
+
 
   await prisma.superAdmin.update({
     where: { id: admin.id },
@@ -268,11 +344,13 @@ export const forgotPasswordService = async ({ email, ip, userAgent }) => {
     },
   });
 
+
   try {
     await sendPasswordResetEmail(normalizedEmail, plainToken, "SUPERADMIN");
   } catch (err) {
     console.error("[forgotPassword:SRAdmin] Email send failed:", err.message);
   }
+
 
   logAuth({
     actorId: admin.id,
@@ -284,11 +362,13 @@ export const forgotPasswordService = async ({ email, ip, userAgent }) => {
     userAgent,
   });
 
+
   return { message: genericMessage };
 };
 
+
 // -----------------------------------------------------------
-// 6. RESET PASSWORD
+// 6. RESET PASSWORD  (ends ALL of this admin's sessions)
 // -----------------------------------------------------------
 export const resetPasswordService = async ({
   token,
@@ -298,6 +378,7 @@ export const resetPasswordService = async ({
 }) => {
   const hashedToken = hashResetToken(token);
 
+
   const admin = await prisma.superAdmin.findFirst({
     where: {
       resetToken: hashedToken,
@@ -306,25 +387,38 @@ export const resetPasswordService = async ({
     select: { id: true, email: true },
   });
 
+
   if (!admin) {
     throw new AuthError("Invalid or expired reset token", 400);
   }
 
+
   const hashedPassword = await hashPassword(newPassword);
+  const now = new Date();
 
-  await prisma.superAdmin.update({
-    where: { id: admin.id },
-    data: {
-      password: hashedPassword,
-      resetToken: null,
-      resetTokenExpiry: null,
+
+  // Password change and session revoke commit together.
+  const revoked = await prisma.$transaction(
+    async (tx) => {
+      await tx.superAdmin.update({
+        where: { id: admin.id },
+        data: {
+          password: hashedPassword,
+          resetToken: null,
+          resetTokenExpiry: null,
+        },
+      });
+      return revokeSessions(
+        tx,
+        SCOPE.admin(admin.id),
+        REVOKE_REASON.PASSWORD_CHANGED,
+        { now },
+      );
     },
-  });
+    { maxWait: 5000, timeout: 10000 },
+  );
+  await revoked.purge();
 
-  // -- Revoke all sessions --
-  await prisma.refreshToken.deleteMany({
-    where: { superAdminId: admin.id },
-  });
 
   logAuth({
     actorId: admin.id,
@@ -335,6 +429,7 @@ export const resetPasswordService = async ({
     ipAddress: ip,
     userAgent,
   });
+
 
   return { message: "Password has been reset successfully. Please log in." };
 };

@@ -71,6 +71,10 @@ const getIp = (req) =>
 
 const getUserAgent = (req) => req.get("user-agent") || null;
 
+// Optional "x-client-platform: mobile" header; anything else is WEB.
+// The service normalises the value.
+const getPlatform = (req) => req.get("x-client-platform") || null;
+
 const isDev = process.env.NODE_ENV !== "production";
 
 // -- OAuth Verification --
@@ -83,7 +87,7 @@ const verifyGoogleCredential = async (credential) => {
     // ── Access token → verify via tokeninfo, then fetch profile ──
     const { data: tokenInfo } = await axios.get(
       "https://oauth2.googleapis.com/tokeninfo",
-      { params: { access_token: credential } }
+      { params: { access_token: credential } },
     );
     if (tokenInfo.audience !== process.env.GOOGLE_CLIENT_ID) {
       throw new Error("Invalid Google access token audience");
@@ -91,7 +95,7 @@ const verifyGoogleCredential = async (credential) => {
     // tokeninfo doesn't return email/name for access tokens → fetch userinfo
     const { data: userInfo } = await axios.get(
       "https://www.googleapis.com/oauth2/v2/userinfo",
-      { params: { access_token: credential } }
+      { params: { access_token: credential } },
     );
     payload = {
       email: userInfo.email,
@@ -173,6 +177,7 @@ export const signup = handle(async (req, res) => {
     recaptchaToken,
     ip: getIp(req),
     userAgent: getUserAgent(req),
+    platform: getPlatform(req),
   });
 
   setRefreshCookie(res, result.refreshToken);
@@ -204,6 +209,7 @@ export const login = handle(async (req, res) => {
     recaptchaToken,
     ip: getIp(req),
     userAgent: getUserAgent(req),
+    platform: getPlatform(req),
   });
 
   setRefreshCookie(res, result.refreshToken);
@@ -219,16 +225,18 @@ export const login = handle(async (req, res) => {
 
 // -----------------------------------------------------------
 // 3. LOGOUT
+//    Always ends the caller's session (by cookie/body token, or by the
+//    session id on the access token) and always clears the cookies.
 // -----------------------------------------------------------
 export const logout = handle(async (req, res) => {
   const refreshToken =
-    req.cookies?.tenant_refreshToken || req.body?.refreshToken;
+    req.cookies?.tenant_refreshToken || req.body?.refreshToken || null;
 
-  const tenantId = req.actorId || null;
-
-  if (refreshToken) {
-    await logoutService({ refreshToken, tenantId });
-  }
+  await logoutService({
+    refreshToken,
+    sessionId: req.sessionId || null,
+    tenantId: req.actorId || null,
+  });
 
   clearAuthCookies(res);
 
@@ -274,6 +282,7 @@ export const googleSignup = handle(async (req, res) => {
     recaptchaToken,
     ip: getIp(req),
     userAgent: getUserAgent(req),
+    platform: getPlatform(req),
   });
 
   setRefreshCookie(res, result.refreshToken);
@@ -308,6 +317,7 @@ export const facebookSignup = handle(async (req, res) => {
     recaptchaToken,
     ip: getIp(req),
     userAgent: getUserAgent(req),
+    platform: getPlatform(req),
   });
 
   setRefreshCookie(res, result.refreshToken);
@@ -332,7 +342,12 @@ export const facebookSendOtp = handle(async (req, res) => {
   const { accessToken, email } = req.body;
 
   if (!isRedisUp()) {
-    return error(res, "Service temporarily unavailable. Please try again later.", 503, "SERVICE_UNAVAILABLE");
+    return error(
+      res,
+      "Service temporarily unavailable. Please try again later.",
+      503,
+      "SERVICE_UNAVAILABLE",
+    );
   }
 
   const oauthData = await verifyFacebookToken(accessToken);
@@ -340,7 +355,12 @@ export const facebookSendOtp = handle(async (req, res) => {
 
   const allowed = await checkEmailRateLimit(normalizedEmail);
   if (!allowed) {
-    return error(res, "Too many OTP requests for this email. Please try again later.", 429, "OTP_LOCKED");
+    return error(
+      res,
+      "Too many OTP requests for this email. Please try again later.",
+      429,
+      "OTP_LOCKED",
+    );
   }
 
   const pendingToken = generatePendingToken();
@@ -359,7 +379,9 @@ export const facebookSendOtp = handle(async (req, res) => {
   } catch (err) {
     if (isDev) {
       console.error("[facebookSendOtp] Email send failed:", err.message);
-      console.log(`[DEV] 🔑 Facebook signup OTP for ${normalizedEmail}: ${otp}`);
+      console.log(
+        `[DEV] 🔑 Facebook signup OTP for ${normalizedEmail}: ${otp}`,
+      );
     } else {
       console.error("[facebookSendOtp] Email send failed:", err.message);
     }
@@ -375,7 +397,12 @@ export const facebookVerifyOtp = handle(async (req, res) => {
   const { pendingToken, otp, accessToken, recaptchaToken } = req.body;
 
   if (!isRedisUp()) {
-    return error(res, "Service temporarily unavailable. Please try again later.", 503, "SERVICE_UNAVAILABLE");
+    return error(
+      res,
+      "Service temporarily unavailable. Please try again later.",
+      503,
+      "SERVICE_UNAVAILABLE",
+    );
   }
 
   const result = await verifyOtp(pendingToken, otp);
@@ -385,18 +412,33 @@ export const facebookVerifyOtp = handle(async (req, res) => {
       OTP_LOCKED: "Too many failed attempts. Please request a new code.",
       OTP_INVALID: "Invalid verification code.",
     };
-    return error(res, messages[result.error] || "Invalid code", 400, result.error);
+    return error(
+      res,
+      messages[result.error] || "Invalid code",
+      400,
+      result.error,
+    );
   }
 
   const { pending } = result;
   if (!pending) {
-    return error(res, "Session expired. Please start over.", 400, "PENDING_EXPIRED");
+    return error(
+      res,
+      "Session expired. Please start over.",
+      400,
+      "PENDING_EXPIRED",
+    );
   }
 
   // Re-verify FB token — ensures it's still valid and matches the original
   const oauthData = await verifyFacebookToken(accessToken);
   if (oauthData.providerId !== pending.providerId) {
-    return error(res, "Facebook account mismatch. Please start over.", 400, "PROVIDER_MISMATCH");
+    return error(
+      res,
+      "Facebook account mismatch. Please start over.",
+      400,
+      "PROVIDER_MISMATCH",
+    );
   }
 
   // Complete signup with the OTP-verified email
@@ -409,6 +451,7 @@ export const facebookVerifyOtp = handle(async (req, res) => {
     recaptchaToken,
     ip: getIp(req),
     userAgent: getUserAgent(req),
+    platform: getPlatform(req),
   });
 
   setRefreshCookie(res, signupResult.refreshToken);
@@ -421,7 +464,9 @@ export const facebookVerifyOtp = handle(async (req, res) => {
       isNew: signupResult.isNew,
       requiresOnboarding: signupResult.requiresOnboarding,
     },
-    signupResult.isNew ? "Account created via Facebook" : "Logged in via Facebook",
+    signupResult.isNew
+      ? "Account created via Facebook"
+      : "Logged in via Facebook",
     signupResult.isNew ? 201 : 200,
   );
 });
@@ -440,6 +485,7 @@ export const googleLogin = handle(async (req, res) => {
     providerId: oauthData.providerId,
     ip: getIp(req),
     userAgent: getUserAgent(req),
+    platform: getPlatform(req),
   });
 
   setRefreshCookie(res, result.refreshToken);
@@ -465,6 +511,7 @@ export const facebookLogin = handle(async (req, res) => {
     providerId: oauthData.providerId,
     ip: getIp(req),
     userAgent: getUserAgent(req),
+    platform: getPlatform(req),
   });
 
   setRefreshCookie(res, result.refreshToken);
@@ -511,12 +558,12 @@ export const resetPassword = handle(async (req, res) => {
 // 11. CHECK USERNAME
 // -----------------------------------------------------------
 export const checkUsername = handle(async (req, res) => {
-  const { q, username, email } = req.query;       // ← added email
+  const { q, username, email } = req.query;
 
   const result = await checkUsernameService({
     username: q || username,
     tenantId: req.actorId,
-    email,                                          // ← pass through
+    email,
   });
 
   return success(res, result);
@@ -526,12 +573,12 @@ export const checkUsername = handle(async (req, res) => {
 // 12. USERNAME SUGGESTIONS
 // -----------------------------------------------------------
 export const usernameSuggestions = handle(async (req, res) => {
-  const { firstName, lastName, email } = req.query; // ← added email
+  const { firstName, lastName, email } = req.query;
 
   const result = await usernameSuggestionsService({
     firstName,
     lastName,
-    email,                                          // ← pass through
+    email,
   });
 
   return success(res, result);
@@ -551,10 +598,14 @@ export const updateProfile = handle(async (req, res) => {
     username,
   });
 
-  return success(res, {
-    ...result,
-    tenant: buildUserPayload(result.tenant),
-  }, "Profile updated");
+  return success(
+    res,
+    {
+      ...result,
+      tenant: buildUserPayload(result.tenant),
+    },
+    "Profile updated",
+  );
 });
 
 // -----------------------------------------------------------
@@ -588,7 +639,7 @@ export const resendOtp = handle(async (req, res) => {
 });
 
 // -----------------------------------------------------------
-// 16. UPDATE ONBOARDING STEP (Generic, Steps 4�7)
+// 16. UPDATE ONBOARDING STEP (Generic, Steps 4-5)
 // -----------------------------------------------------------
 export const updateOnboardingStep = handle(async (req, res) => {
   const { step, ...data } = req.body;
@@ -596,10 +647,14 @@ export const updateOnboardingStep = handle(async (req, res) => {
 
   const result = await updateOnboardingStepService({ tenantId, step, data });
 
-  return success(res, {
-    ...result,
-    tenant: buildUserPayload(result.tenant),
-  }, `Onboarding step ${step} complete`);
+  return success(
+    res,
+    {
+      ...result,
+      tenant: buildUserPayload(result.tenant),
+    },
+    `Onboarding step ${step} complete`,
+  );
 });
 
 // -----------------------------------------------------------
@@ -613,4 +668,3 @@ export const setPassword = handle(async (req, res) => {
 
   return success(res, null, result.message);
 });
-

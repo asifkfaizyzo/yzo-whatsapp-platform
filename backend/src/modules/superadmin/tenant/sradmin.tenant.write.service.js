@@ -25,6 +25,11 @@ import {
 } from "../../../lib/access/index.js";
 import { kickCancelWorker } from "../../../lib/razorpayCancel.service.js";
 import { eraseTenantWorkspaceData } from "../../../utils/tenantDeletion.js";
+import {
+  revokeSessions,
+  SCOPE,
+  REVOKE_REASON,
+} from "../../../services/session.service.js";
 import { sendTempPasswordEmail } from "../../email/index.js";
 import { getTenantByIdService } from "./sradmin.tenant.service.js";
 import { archiveCustomPlansForTenant } from "../plans/sradmin.plans.service.js";
@@ -214,6 +219,7 @@ export async function regenerateTempPasswordService(tenantId, input, actor, meta
   const now = new Date();
   const tempPasswordExpiresAt = new Date(now.getTime() + validityDays * 24 * 60 * 60 * 1000);
 
+  let revoked = null;
   const tenant = await runInTx(async (tx) => {
     await lockTenant(tx, tenantId);
     const t = await tx.tenant.findUnique({
@@ -249,7 +255,13 @@ export async function regenerateTempPasswordService(tenantId, input, actor, meta
       },
     });
 
-    await tx.refreshToken.deleteMany({ where: { tenantId } });
+    // The password just changed: the owner's sessions end, in the same transaction.
+    revoked = await revokeSessions(
+      tx,
+      SCOPE.owner(tenantId),
+      REVOKE_REASON.PASSWORD_CHANGED,
+      { now },
+    );
 
     return t;
   });
@@ -269,6 +281,8 @@ export async function regenerateTempPasswordService(tenantId, input, actor, meta
       emailSent: input.sendEmail,
     },
   });
+
+  if (revoked) await revoked.purge();
 
   let emailQueued = false;
   if (input.sendEmail) {
@@ -365,6 +379,9 @@ export async function updateTenantService(tenantId, data, actor, meta = {}) {
 export async function deleteTenantService(tenantId, { confirmName }, actor, meta = {}) {
   const now = new Date();
 
+  // Session purges to run after the transaction commits.
+  const purges = [];
+
   // Load basic tenant info
   const tenant = await prisma.tenant.findUnique({
     where: { id: tenantId },
@@ -409,10 +426,34 @@ export async function deleteTenantService(tenantId, { confirmName }, actor, meta
     invoicesCount === 0;
 
   if (canHardDelete) {
-    await eraseTenantWorkspaceData(tenantId);
+    // Erase first. If any step fails nothing has been deleted yet, so the admin
+    // can simply retry; every erase step is safe to run again.
+    const hardErase = await eraseTenantWorkspaceData(tenantId);
+    const hardFailed = hardErase?.failedSteps ?? [];
+    if (hardFailed.length > 0) {
+      throw new AuthError(
+        "Some workspace data could not be erased, so the tenant was not deleted. Try again.",
+        500,
+        "ERASE_FAILED",
+        hardFailed.map((step) => ({ field: step, message: "Erase step failed" })),
+      );
+    }
 
     await runInTx(async (tx) => {
       await lockTenant(tx, tenantId);
+      // End every session under the tenant first (cached sessions and sockets die),
+      // then delete the rows. RefreshToken has no onDelete rule, so Prisma's default
+      // SET NULL would otherwise leave orphan rows with no owner.
+      const revokedHard = await revokeSessions(
+        tx,
+        SCOPE.tenant(tenantId),
+        REVOKE_REASON.ACCOUNT_DELETED,
+        { now },
+      );
+      purges.push(revokedHard.purge);
+      await tx.refreshToken.deleteMany({
+        where: { OR: [{ tenantId }, { user: { tenantId } }] },
+      });
       await tx.user.deleteMany({ where: { tenantId } });
       await tx.tenantSubscription.deleteMany({ where: { tenantId } });
       // No orphan ACTIVE custom plan may outlive the tenant it was made for.
@@ -431,6 +472,8 @@ export async function deleteTenantService(tenantId, { confirmName }, actor, meta
       meta,
       metadata: { hardDeleted: true, originalTenantId: tenant.id },
     });
+
+    for (const purge of purges) await purge();
 
     return { success: true, message: "Tenant account permanently hard-deleted." };
   }
@@ -527,33 +570,39 @@ export async function deleteTenantService(tenantId, { confirmName }, actor, meta
       },
     });
 
-    // 6. Revoke all refresh tokens for tenant + agents
-    const agentIds = agents.map((a) => a.id);
-    await tx.refreshToken.deleteMany({
-      where: {
-        OR: [
-          { tenantId },
-          ...(agentIds.length ? [{ userId: { in: agentIds } }] : []),
-        ],
-      },
-    });
+    // 6. End every session under the tenant (owner + all agents).
+    if (c.postCommit?.revokeSessionsForTenant !== false) {
+      const revokedSoft = await revokeSessions(
+        tx,
+        SCOPE.tenant(tenantId),
+        REVOKE_REASON.ACCOUNT_DELETED,
+        { now },
+      );
+      purges.push(revokedSoft.purge);
+    }
 
     return { cascade: c };
   });
 
-  // Post-commit:
+  // Post-commit: kill cached sessions and sockets.
+  for (const purge of purges) await purge();
   if (cascade.postCommit?.kickCancelWorker) {
     kickCancelWorker();
   }
 
-  // Phase 2: Erase workspace operational tables
-  await eraseTenantWorkspaceData(tenantId);
+  // Phase 2: Erase workspace operational tables.
+  // contentErasedAt is stamped only when every step succeeded, so a half-erased
+  // tenant is still found by the cleanup job (D21).
+  const erase = await eraseTenantWorkspaceData(tenantId);
+  const failedSteps = erase?.failedSteps ?? [];
+  const erasePending = failedSteps.length > 0;
 
-  // Mark contentErasedAt on the tombstone
-  await prisma.tenant.update({
-    where: { id: tenantId },
-    data: { contentErasedAt: new Date() },
-  });
+  if (!erasePending) {
+    await prisma.tenant.update({
+      where: { id: tenantId },
+      data: { contentErasedAt: new Date() },
+    });
+  }
 
   await audit({
     actor,
@@ -566,10 +615,22 @@ export async function deleteTenantService(tenantId, { confirmName }, actor, meta
     meta,
     metadata: {
       mandatesCancelled: cascade.cancels.length,
+      erasePending,
+      failedSteps,
       previousAccountStatus: cascade.account.beforeAccount,
       previousOnboardingStatus: cascade.account.beforeOnboarding,
     },
   });
+
+  if (erasePending) {
+    return {
+      success: true,
+      erasePending: true,
+      failedSteps,
+      message:
+        "Tenant account deleted. Some workspace data could not be erased yet and will be retried automatically.",
+    };
+  }
 
   return { success: true, message: "Tenant account deleted and workspace erased successfully." };
 }

@@ -1,5 +1,6 @@
 // backend/src/modules/superadmin/auth/sradmin.auth.controller.js (do not remove this comment)
 
+
 import { success, error } from "../../../utils/response.js";
 import {
   createSRAdminService,
@@ -9,6 +10,7 @@ import {
   forgotPasswordService,
   resetPasswordService,
 } from "./sradmin.auth.service.js";
+
 
 // -----------------------------------------------------------
 // HELPERS
@@ -21,9 +23,11 @@ const COOKIE_OPTIONS = {
   path: "/",
 };
 
+
 const setRefreshCookie = (res, token) => {
   res.cookie("admin_refreshToken", token, COOKIE_OPTIONS);
 };
+
 
 const clearAuthCookies = (res) => {
   const clearOpts = {
@@ -35,25 +39,32 @@ const clearAuthCookies = (res) => {
   res.clearCookie("admin_refreshToken", clearOpts);
 };
 
+
 const getIp = (req) =>
   req.ip ||
   req.headers["x-forwarded-for"]?.split(",")[0]?.trim() ||
   req.connection?.remoteAddress ||
   null;
 
+
 const getUserAgent = (req) => req.get("user-agent") || null;
+
+
+const getPlatform = (req) => req.get("x-client-platform") || null;
+
 
 const handle = (fn) => async (req, res) => {
   try {
     await fn(req, res);
   } catch (err) {
     if (err.name === "AuthError") {
-      return error(res, err.message, err.statusCode);
+      return error(res, err.message, err.statusCode, err.code);
     }
     console.error(`[SRAdminAuth] ${err.message}`, err.stack);
     return error(res, "Internal server error", 500);
   }
 };
+
 
 // -----------------------------------------------------------
 // 1. CREATE SRADMIN
@@ -62,6 +73,7 @@ export const createSRAdmin = handle(async (req, res) => {
   const { name, email, password } = req.body;
   const createdBy = req.actorId;
 
+
   const result = await createSRAdminService({
     name,
     email,
@@ -69,8 +81,10 @@ export const createSRAdmin = handle(async (req, res) => {
     createdBy,
   });
 
+
   return success(res, result, "SRAdmin created successfully", 201);
 });
+
 
 // -----------------------------------------------------------
 // 2. LOGIN
@@ -78,14 +92,18 @@ export const createSRAdmin = handle(async (req, res) => {
 export const login = handle(async (req, res) => {
   const { identifier, password } = req.body;
 
+
   const result = await loginService({
     identifier,
     password,
     ip: getIp(req),
     userAgent: getUserAgent(req),
+    platform: getPlatform(req),
   });
 
+
   setRefreshCookie(res, result.refreshToken);
+
 
   return success(res, {
     srAdmin: result.srAdmin,
@@ -93,12 +111,14 @@ export const login = handle(async (req, res) => {
   });
 });
 
+
 // -----------------------------------------------------------
-// 3. LOGOUT
+// 3. LOGOUT  (idempotent: ends only the calling session)
 // -----------------------------------------------------------
 export const logout = handle(async (req, res) => {
   const refreshToken =
-    req.cookies?.admin_refreshToken || req.body?.refreshToken;
+    req.cookies?.admin_refreshToken || req.body?.refreshToken || null;
+
 
   if (refreshToken) {
     await logoutService({
@@ -107,10 +127,13 @@ export const logout = handle(async (req, res) => {
     });
   }
 
+
   clearAuthCookies(res);
+
 
   return success(res, null, "Logged out successfully");
 });
+
 
 // -----------------------------------------------------------
 // 4. REFRESH TOKEN
@@ -119,18 +142,23 @@ export const refresh = handle(async (req, res) => {
   const refreshToken =
     req.cookies?.admin_refreshToken || req.body?.refreshToken;
 
+
   if (!refreshToken) {
     return error(res, "Refresh token not found", 401);
   }
 
+
   const result = await refreshTokenService({ refreshToken });
 
+
   setRefreshCookie(res, result.refreshToken);
+
 
   return success(res, {
     accessToken: result.accessToken,
   });
 });
+
 
 // -----------------------------------------------------------
 // 5. FORGOT PASSWORD
@@ -138,14 +166,17 @@ export const refresh = handle(async (req, res) => {
 export const forgotPassword = handle(async (req, res) => {
   const { email } = req.body;
 
+
   const result = await forgotPasswordService({
     email,
     ip: getIp(req),
     userAgent: getUserAgent(req),
   });
 
+
   return success(res, null, result.message);
 });
+
 
 // -----------------------------------------------------------
 // 6. RESET PASSWORD
@@ -153,12 +184,14 @@ export const forgotPassword = handle(async (req, res) => {
 export const resetPassword = handle(async (req, res) => {
   const { token, newPassword } = req.body;
 
+
   const result = await resetPasswordService({
     token,
     newPassword,
     ip: getIp(req),
     userAgent: getUserAgent(req),
   });
+
 
   return success(res, null, result.message);
 });

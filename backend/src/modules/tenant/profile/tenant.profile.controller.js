@@ -154,7 +154,8 @@ export const getLoggedInTenant = async (req, res) => {
 export const updateTenantProfile = async (req, res) => {
   try {
     const tenantId = req.tenant?.id;
-    const meta = extractRequestMeta(req);
+    const meta = { ...extractRequestMeta(req), sessionId: req.sessionId }
+
 
     if (!tenantId) {
       return res.status(401).json({
