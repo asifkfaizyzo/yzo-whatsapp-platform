@@ -10,7 +10,9 @@ import {
   userIdParamSchema,
 } from "../../users/user.schema.js";
 
+
 const router = express.Router();
+
 
 router.post(
   "/create-user",
@@ -34,11 +36,13 @@ router.put(
 router.patch(
   "/users/:id/deactivate",
   authenticate, requireTenant,
+  validate(userIdParamSchema),
   tenantController.deactivateUserById,
 );
 router.patch(
   "/users/:id/reactivate",
   authenticate, requireTenant,
+  validate(userIdParamSchema),
   tenantController.reactivateUserById,
 );
 router.delete(
@@ -47,5 +51,6 @@ router.delete(
   validate(userIdParamSchema),
   tenantController.deleteUserById,
 );
+
 
 export default router;

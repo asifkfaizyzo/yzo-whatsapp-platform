@@ -1,77 +1,119 @@
 // backend/src/modules/superadmin/tenant/sradmin.tenant.service.js (do not remove this comment)
 
 import prisma from "../../../config/prisma.js";
-import { hashPassword } from "../../../utils/hash.js";
-import { createAuditLog } from "../../audit/audit.service.js";
 import {
-  revokeAllTenantTokens,
-  revokeAllTokens,
-} from "../../../services/session.service.js";
-import { createSuperAdminNotification } from "../../superadmin-notifications/superadminNotification.service.js";
+  AuthError,
+  ACCOUNT,
+  SUBSCRIPTION,
+  SUBSCRIPTION_GRACE,
+  effectiveSubscription,
+  evaluateAccess,
+} from "../../../lib/access/index.js";
 
-// -- Safe select: never leak passwords or tokens --
-const SAFE_TENANT_SELECT = {
+const DAY_MS = 24 * 60 * 60 * 1000;
+const EXPIRING_CARD_DAYS = 7;
+
+// Active, non-deleted agents only (these are the ones that use seats).
+const ACTIVE_AGENTS = { isActive: true, deletedAt: null };
+
+// ---------------------------------------------------------------
+// Selects. Never select passwords, reset tokens or merchant secrets.
+// ---------------------------------------------------------------
+const LIST_SUBSCRIPTION_SELECT = {
+  planId: true,
+  billingCycle: true,
+  subscriptionStatus: true,
+  planSource: true,
+  moneyReceived: true,
+  planPeriodStart: true,
+  planPeriodEnd: true,
+  graceEndsAt: true,
+  gracePeriodDays: true,
+  cancelRequestedAt: true,
+  subscriptionBlockedAt: true,
+  subscriptionBlockReason: true,
+  autopayStatus: true,
+  autopayMethod: true,
+  plan: { select: { id: true, name: true, planType: true } },
+};
+
+const DETAIL_SUBSCRIPTION_SELECT = {
+  ...LIST_SUBSCRIPTION_SELECT,
+  planActivatedAt: true,
+  dataDeletionDate: true,
+  graceDebtDays: true,
+  customLimitsOverride: true,
+  subscriptionBlockedBy: true,
+};
+
+const TENANT_BASE_SELECT = {
   id: true,
   tenantName: true,
-  email: true,
-  username: true,
   firstName: true,
   lastName: true,
+  username: true,
+  email: true,
   phone: true,
-  address: true,
-  websiteUrl: true,
-  industry: true,
-  companySize: true,
-  country: true,
-  useCase: true,
-  timezone: true,
-  logo: true,
-  status: true,
-  isActive: true,
-  onboardingStep: true,
-  onboardingCompleted: true,
+  isEmailVerified: true,
+  authProvider: true,
+  createdVia: true,
   createdAt: true,
-  updatedAt: true,
-  subscription: {
-    select: {
-      tenantId: true,
-      planId: true,
-      subscriptionStatus: true,
-      billingCycle: true,
-      currentPlan: true,
-      planActivatedAt: true,
-      planPeriodStart: true,
-      planPeriodEnd: true,
-      freeUntilDate: true,
-      gracePeriodEnd: true,
-      gracePeriodDays: true,
-      graceDebtDays: true,
-      graceDebtPlanPrice: true,
-      cancelRequestedAt: true,
-      cancellationReason: true,
-      pendingPlanId: true,
-      pendingBillingCycle: true,
-      dataDeletionDate: true,
-      customLimitsOverride: true,
-      plan: {
-        select: {
-          id: true,
-          name: true,
-          description: true,
-          status: true,
-          planType: true,
-          visibility: true,
-          monthlyPrice: true,
-          quarterlyPrice: true,
-          annualPrice: true,
-          entitlements: true,
-        },
-      },
-    },
+  lastLoginAt: true,
+
+  onboardingStatus: true,
+  onboardingStep: true,
+  onboardingCompletedAt: true,
+  pendingExpiresAt: true,
+
+  accountStatus: true,
+  blockedAt: true,
+  blockedReason: true,
+  deletedAt: true,
+  deletedEmail: true,
+  deletedUsername: true,
+
+  mustChangePassword: true,
+  tempPasswordExpiresAt: true,
+};
+
+const TENANT_LIST_SELECT = {
+  ...TENANT_BASE_SELECT,
+  subscription: { select: LIST_SUBSCRIPTION_SELECT },
+  _count: { select: { users: { where: ACTIVE_AGENTS } } },
+};
+
+const AGENT_SELECT = {
+  id: true,
+  name: true,
+  email: true,
+  username: true,
+  isActive: true,
+  availabilityStatus: true,
+  lastLoginAt: true,
+  createdAt: true,
+  mustChangePassword: true,
+  tempPasswordExpiresAt: true,
+};
+
+const TENANT_DETAIL_SELECT = {
+  ...TENANT_BASE_SELECT,
+  companySize: true,
+  staleWarningSentAt: true,
+  blockedBy: true,
+  lastUnblockedAt: true,
+  deletedBy: true,
+  passwordChangedAt: true,
+  tempPasswordEnc: true, // only used to compute revealAvailable; never returned
+  subscription: { select: DETAIL_SUBSCRIPTION_SELECT },
+  users: {
+    where: { deletedAt: null },
+    orderBy: { createdAt: "desc" },
+    take: 200,
+    select: AGENT_SELECT,
   },
   _count: {
     select: {
-      users: true,
+      users: { where: ACTIVE_AGENTS },
       contacts: true,
       broadcasts: true,
       templates: true,
@@ -80,659 +122,359 @@ const SAFE_TENANT_SELECT = {
   },
 };
 
-const SAFE_USER_SELECT = {
-  id: true,
-  name: true,
-  email: true,
-  username: true,
-  isActive: true,
-  availabilityStatus: true,
-  tenantId: true,
-  createdAt: true,
+// ---------------------------------------------------------------
+// Subscription filter: mirrors effectiveSubscription() in the DB.
+// ---------------------------------------------------------------
+const subIs = (where) => ({ subscription: { is: where } });
+
+const subscriptionStateWhere = (value, now) => {
+  switch (value) {
+    case "NONE":
+      return {
+        OR: [
+          { subscription: { is: null } },
+          subIs({ subscriptionStatus: SUBSCRIPTION.NONE }),
+        ],
+      };
+    case "TRIALING":
+      return subIs({
+        subscriptionStatus: SUBSCRIPTION.TRIALING,
+        planPeriodEnd: { gte: now },
+      });
+    case "ACTIVE":
+      return subIs({
+        subscriptionStatus: SUBSCRIPTION.ACTIVE,
+        OR: [{ planPeriodEnd: null }, { planPeriodEnd: { gte: now } }],
+      });
+    case "GRACE":
+      return subIs({
+        subscriptionStatus: SUBSCRIPTION.ACTIVE,
+        planPeriodEnd: { lt: now },
+        graceEndsAt: { gte: now },
+      });
+    case "EXPIRED":
+      return {
+        OR: [
+          subIs({ subscriptionStatus: SUBSCRIPTION.EXPIRED }),
+          subIs({
+            subscriptionStatus: SUBSCRIPTION.TRIALING,
+            OR: [{ planPeriodEnd: null }, { planPeriodEnd: { lt: now } }],
+          }),
+          subIs({
+            subscriptionStatus: SUBSCRIPTION.ACTIVE,
+            planPeriodEnd: { lt: now },
+            OR: [{ graceEndsAt: null }, { graceEndsAt: { lt: now } }],
+          }),
+        ],
+      };
+    case "BLOCKED":
+      return subIs({ subscriptionStatus: SUBSCRIPTION.BLOCKED });
+    default:
+      return {};
+  }
+};
+
+// TRIALING or ACTIVE with the paid period ending within N days.
+const expiringWhere = (days, now) =>
+  subIs({
+    subscriptionStatus: { in: [SUBSCRIPTION.TRIALING, SUBSCRIPTION.ACTIVE] },
+    planPeriodEnd: { gte: now, lte: new Date(now.getTime() + days * DAY_MS) },
+  });
+
+const buildWhere = (f, now) => {
+  const and = [];
+
+  // Deleted tenants are hidden unless asked for.
+  and.push(
+    f.account
+      ? { accountStatus: f.account }
+      : { accountStatus: { not: ACCOUNT.DELETED } },
+  );
+
+  if (f.onboarding) and.push({ onboardingStatus: f.onboarding });
+
+  if (f.search) {
+    const contains = { contains: f.search, mode: "insensitive" };
+    and.push({
+      OR: [
+        { tenantName: contains },
+        { email: contains },
+        { username: contains },
+        { firstName: contains },
+        { lastName: contains },
+        { deletedEmail: contains },
+        { deletedUsername: contains },
+      ],
+    });
+  }
+
+  if (f.subscription) and.push(subscriptionStateWhere(f.subscription, now));
+
+  if (f.autopay) {
+    and.push(
+      f.autopay === "NOT_APPLICABLE"
+        ? {
+            OR: [
+              { subscription: { is: null } },
+              subIs({ autopayStatus: "NOT_APPLICABLE" }),
+            ],
+          }
+        : subIs({ autopayStatus: f.autopay }),
+    );
+  }
+
+  if (f.planId) and.push(subIs({ planId: f.planId }));
+  if (f.planSource) and.push(subIs({ planSource: f.planSource }));
+
+  if (f.createdFrom || f.createdTo) {
+    and.push({
+      createdAt: {
+        ...(f.createdFrom ? { gte: f.createdFrom } : {}),
+        ...(f.createdTo ? { lte: f.createdTo } : {}),
+      },
+    });
+  }
+
+  if (f.neverLoggedIn === true) and.push({ lastLoginAt: null });
+  if (f.expiringWithinDays) and.push(expiringWhere(f.expiringWithinDays, now));
+
+  return { AND: and };
+};
+
+const buildOrderBy = (sortBy, sortOrder) => {
+  if (sortBy === "lastLoginAt") {
+    return [{ lastLoginAt: { sort: sortOrder, nulls: "last" } }, { id: sortOrder }];
+  }
+  return [{ [sortBy]: sortOrder }, { id: sortOrder }];
 };
 
 // ---------------------------------------------------------------
-// LIST TENANTS (paginated, filterable)
+// Shaping
 // ---------------------------------------------------------------
-export const getAllTenantsService = async ({
-  page,
-  limit,
-  search,
-  status,
-  isActive,
-}) => {
-  const where = {};
+const isExpired = (date, now) => !!date && date.getTime() <= now.getTime();
 
-  if (status) where.status = status;
-  if (typeof isActive === "boolean") where.isActive = isActive;
+const shapeAgent = (agent, now) => ({
+  id: agent.id,
+  name: agent.name,
+  email: agent.email,
+  username: agent.username,
+  isActive: agent.isActive,
+  availabilityStatus: agent.availabilityStatus,
+  lastLoginAt: agent.lastLoginAt,
+  createdAt: agent.createdAt,
+  mustChangePassword: agent.mustChangePassword,
+  tempPasswordExpiresAt: agent.tempPasswordExpiresAt,
+  tempPasswordExpired: agent.mustChangePassword && isExpired(agent.tempPasswordExpiresAt, now),
+});
 
-  if (search) {
-    where.OR = [
-      { tenantName: { contains: search, mode: "insensitive" } },
-      { email: { contains: search, mode: "insensitive" } },
-      { username: { contains: search, mode: "insensitive" } },
-      { firstName: { contains: search, mode: "insensitive" } },
-      { lastName: { contains: search, mode: "insensitive" } },
-    ];
+const shapeTenant = (t, now, { detail = false } = {}) => {
+  const deleted = t.accountStatus === ACCOUNT.DELETED;
+  const sub = t.subscription ?? null;
+  const subForEval = sub ?? { subscriptionStatus: SUBSCRIPTION.NONE };
+
+  const eff = effectiveSubscription(subForEval, now);
+  const subState = eff.inGrace ? SUBSCRIPTION_GRACE : eff.state;
+
+  // The tenant's own verdict (not the logged-in person's), so the forced
+  // password change flag is ignored here.
+  let access = null;
+  if (!deleted) {
+    const verdict = evaluateAccess({ ...t, mustChangePassword: false }, subForEval, now);
+    access = {
+      state: verdict.state,
+      code: verdict.code,
+      reason: verdict.reason,
+      canLogin: verdict.canLogin,
+      canUseApp: verdict.canUseApp,
+      canUseBilling: verdict.canUseBilling,
+      billingOnly: verdict.billingOnly,
+    };
   }
 
-  const [tenants, total] = await Promise.all([
+  const tempActive =
+    t.mustChangePassword && !!t.tempPasswordExpiresAt && !isExpired(t.tempPasswordExpiresAt, now);
+
+  const out = {
+    id: t.id,
+    tenantName: t.tenantName,
+    firstName: t.firstName,
+    lastName: t.lastName,
+    username: t.username ?? t.deletedUsername ?? null,
+    email: t.email ?? t.deletedEmail ?? null,
+    phone: t.phone,
+    isEmailVerified: t.isEmailVerified,
+    authProvider: t.authProvider,
+    createdVia: t.createdVia,
+    createdAt: t.createdAt,
+    lastLoginAt: t.lastLoginAt,
+
+    onboarding: {
+      status: t.onboardingStatus,
+      step: t.onboardingStep,
+      completedAt: t.onboardingCompletedAt,
+      pendingExpiresAt: t.pendingExpiresAt,
+    },
+
+    account: {
+      status: t.accountStatus,
+      blockedAt: t.blockedAt,
+      blockedReason: t.blockedReason,
+      deletedAt: t.deletedAt,
+    },
+
+    subscription: {
+      state: subState,
+      storedState: sub?.subscriptionStatus ?? SUBSCRIPTION.NONE,
+      inGrace: !!eff.inGrace,
+      planId: sub?.planId ?? null,
+      planName: sub?.plan?.name ?? null,
+      planType: sub?.plan?.planType ?? null,
+      billingCycle: sub?.billingCycle ?? null,
+      planSource: sub?.planSource ?? null,
+      moneyReceived: sub?.moneyReceived ?? false,
+      periodStart: sub?.planPeriodStart ?? null,
+      periodEnd: sub?.planPeriodEnd ?? null,
+      graceEndsAt: sub?.graceEndsAt ?? null,
+      graceDaysOverride: sub?.gracePeriodDays ?? null,
+      cancelRequestedAt: sub?.cancelRequestedAt ?? null,
+      block:
+        sub?.subscriptionStatus === SUBSCRIPTION.BLOCKED
+          ? {
+              blockedAt: sub.subscriptionBlockedAt,
+              reason: sub.subscriptionBlockReason,
+              paidThrough: eff.paidThrough,
+            }
+          : null,
+    },
+
+    autopay: {
+      status: sub?.autopayStatus ?? "NOT_APPLICABLE",
+      method: sub?.autopayMethod ?? null,
+    },
+
+    credentials: {
+      mustChangePassword: t.mustChangePassword,
+      tempPasswordExpiresAt: t.tempPasswordExpiresAt,
+      tempPasswordActive: tempActive,
+      tempPasswordExpired: t.mustChangePassword && isExpired(t.tempPasswordExpiresAt, now),
+    },
+
+    access,
+  };
+
+  if (!detail) {
+    out.counts = { activeAgents: t._count?.users ?? 0 };
+    return out;
+  }
+
+  out.company = { companySize: t.companySize ?? null };
+  out.onboarding.staleWarningSentAt = t.staleWarningSentAt;
+  out.account.blockedBy = t.blockedBy;
+  out.account.lastUnblockedAt = t.lastUnblockedAt;
+  out.account.deletedBy = t.deletedBy;
+  out.credentials.passwordChangedAt = t.passwordChangedAt;
+  out.credentials.revealAvailable = tempActive && !!t.tempPasswordEnc;
+  out.subscription.planActivatedAt = sub?.planActivatedAt ?? null;
+  out.subscription.dataDeletionDate = sub?.dataDeletionDate ?? null;
+  out.subscription.graceDebtDays = sub?.graceDebtDays ?? 0;
+  out.subscription.customLimitsOverride = sub?.customLimitsOverride ?? {};
+  return out;
+};
+
+// ---------------------------------------------------------------
+// LIST
+// ---------------------------------------------------------------
+export const listTenantsService = async (filters) => {
+  const now = new Date();
+  const where = buildWhere(filters, now);
+
+  const [rows, total] = await Promise.all([
     prisma.tenant.findMany({
       where,
-      select: SAFE_TENANT_SELECT,
-      skip: (page - 1) * limit,
-      take: limit,
-      orderBy: { createdAt: "desc" },
+      select: TENANT_LIST_SELECT,
+      orderBy: buildOrderBy(filters.sortBy, filters.sortOrder),
+      skip: (filters.page - 1) * filters.limit,
+      take: filters.limit,
     }),
     prisma.tenant.count({ where }),
   ]);
 
   return {
-    tenants,
+    items: rows.map((row) => shapeTenant(row, now)),
     pagination: {
-      page,
-      limit,
+      page: filters.page,
+      limit: filters.limit,
       total,
-      totalPages: Math.ceil(total / limit),
+      totalPages: Math.ceil(total / filters.limit),
     },
   };
 };
 
 // ---------------------------------------------------------------
-// GET TENANT BY ID (detailed view)
+// STATS
+// ---------------------------------------------------------------
+export const getTenantStatsService = async () => {
+  const now = new Date();
+  const live = { accountStatus: { not: ACCOUNT.DELETED } };
+  const subStates = ["NONE", "TRIALING", "ACTIVE", "GRACE", "BLOCKED", "EXPIRED"];
+
+  const [onboardingRows, accountRows, neverLoggedIn, expiringCount, ...subCounts] =
+    await Promise.all([
+      prisma.tenant.groupBy({ by: ["onboardingStatus"], where: live, _count: { _all: true } }),
+      prisma.tenant.groupBy({ by: ["accountStatus"], _count: { _all: true } }),
+      prisma.tenant.count({ where: { ...live, lastLoginAt: null } }),
+      prisma.tenant.count({
+        where: { AND: [live, expiringWhere(EXPIRING_CARD_DAYS, now)] },
+      }),
+      ...subStates.map((state) =>
+        prisma.tenant.count({ where: { AND: [live, subscriptionStateWhere(state, now)] } }),
+      ),
+    ]);
+
+  const onboarding = { PENDING: 0, ONBOARDING: 0, COMPLETED: 0 };
+  for (const row of onboardingRows) onboarding[row.onboardingStatus] = row._count._all;
+
+  const account = { ACTIVE: 0, BLOCKED: 0, DELETED: 0 };
+  for (const row of accountRows) account[row.accountStatus] = row._count._all;
+
+  const subscription = {};
+  subStates.forEach((state, i) => {
+    subscription[state === "GRACE" ? SUBSCRIPTION_GRACE : state] = subCounts[i];
+  });
+
+  return {
+    total: account.ACTIVE + account.BLOCKED,
+    onboarding,
+    account,
+    subscription,
+    expiringSoon: { days: EXPIRING_CARD_DAYS, count: expiringCount },
+    neverLoggedIn,
+    generatedAt: now,
+  };
+};
+
+// ---------------------------------------------------------------
+// DETAIL
 // ---------------------------------------------------------------
 export const getTenantByIdService = async (id) => {
-  const tenant = await prisma.tenant.findUnique({
-    where: { id },
-    select: {
-      ...SAFE_TENANT_SELECT,
-      users: {
-        select: SAFE_USER_SELECT,
-        orderBy: { createdAt: "desc" },
-      },
-    },
-  });
+  const now = new Date();
 
-  if (!tenant) {
-    const err = new Error("Tenant not found");
-    err.status = 404;
-    throw err;
-  }
-
-  return tenant;
-};
-
-// ---------------------------------------------------------------
-// UPDATE TENANT
-// ---------------------------------------------------------------
-export const updateTenantService = async (id, data, actor, meta) => {
-  const existing = await prisma.tenant.findUnique({ where: { id } });
-  if (!existing) {
-    const err = new Error("Tenant not found");
-    err.status = 404;
-    throw err;
-  }
-
-  // If changing username, check global uniqueness
-  if (data.username && data.username !== existing.username) {
-    const usernameTaken = await prisma.$queryRaw`
-      SELECT 1 FROM (
-        SELECT username FROM tenants WHERE username = ${data.username} AND id != ${id}
-        UNION ALL
-        SELECT username FROM users WHERE username = ${data.username}
-        UNION ALL
-        SELECT username FROM super_admins WHERE username = ${data.username}
-      ) t LIMIT 1
-    `;
-    if (usernameTaken.length > 0) {
-      const err = new Error("Username already taken");
-      err.status = 409;
-      throw err;
-    }
-  }
-
-  // If changing email, check uniqueness
-  if (data.email && data.email !== existing.email) {
-    const emailExists = await prisma.tenant.findFirst({
-      where: { email: data.email, id: { not: id } },
-    });
-    if (emailExists) {
-      const err = new Error("Email already in use");
-      err.status = 409;
-      throw err;
-    }
-  }
-
-  const updated = await prisma.tenant.update({
-    where: { id },
-    data,
-    select: SAFE_TENANT_SELECT,
-  });
-
-  await createAuditLog({
-    actorId: actor.id,
-    actorType: "SUPERADMIN",
-    actorName: actor.name,
-    actorEmail: actor.email,
-    action: "UPDATE_TENANT",
-    module: "TENANT_MANAGEMENT",
-    description: `Updated tenant "${existing.tenantName || existing.email}" (${id}). Fields: ${Object.keys(data).join(", ")}`,
-    targetId: id,
-    targetType: "TENANT",
-    targetName: existing.tenantName || existing.email,
-    ipAddress: meta?.ipAddress,
-    userAgent: meta?.userAgent,
-    metadata: { changes: data },
-  });
-
-  return updated;
-};
-
-// ---------------------------------------------------------------
-// APPROVE TENANT (PENDING ? ONBOARDING)
-// ---------------------------------------------------------------
-export const approveTenantService = async (id, actor, meta) => {
-  const tenant = await prisma.tenant.findUnique({ where: { id } });
-  if (!tenant) {
-    const err = new Error("Tenant not found");
-    err.status = 404;
-    throw err;
-  }
-
-  if (tenant.status !== "PENDING") {
-    const err = new Error(
-      `Cannot approve tenant with status "${tenant.status}". Only PENDING tenants can be approved.`,
-    );
-    err.status = 400;
-    throw err;
-  }
-
-  const updated = await prisma.tenant.update({
-    where: { id },
-    data: { status: "ONBOARDING" },
-    select: SAFE_TENANT_SELECT,
-  });
-
-  await createAuditLog({
-    actorId: actor.id,
-    actorType: "SUPERADMIN",
-    actorName: actor.name,
-    actorEmail: actor.email,
-    action: "APPROVE_TENANT",
-    module: "TENANT_MANAGEMENT",
-    description: `Approved tenant "${tenant.name}" � status changed PENDING ? ONBOARDING`,
-    targetId: id,
-    targetType: "TENANT",
-    targetName: tenant.name,
-    ipAddress: meta?.ipAddress,
-    userAgent: meta?.userAgent,
-  });
-
-  return updated;
-};
-
-// ---------------------------------------------------------------
-// BLOCK TENANT (any status ? BLOCKED + revoke all sessions)
-// ---------------------------------------------------------------
-export const blockTenantService = async (id, reason, actor, meta) => {
-  const tenant = await prisma.tenant.findUnique({ where: { id } });
-  if (!tenant) {
-    const err = new Error("Tenant not found");
-    err.status = 404;
-    throw err;
-  }
-
-  if (tenant.status === "BLOCKED") {
-    const err = new Error("Tenant is already blocked");
-    err.status = 400;
-    throw err;
-  }
-
-  // Block + revoke all sessions (tenant + all agents) in a transaction
-  const [updated, revoked] = await prisma.$transaction(async (tx) => {
-    const u = await tx.tenant.update({
-      where: { id },
-      data: { status: "BLOCKED", isActive: false },
-      select: SAFE_TENANT_SELECT,
-    });
-
-    // Revoke all refresh tokens for this tenant and their agents
-    await tx.refreshToken.updateMany({
-      where: {
-        OR: [{ tenantId: id }, { user: { tenantId: id } }],
-        isRevoked: false,
-      },
-      data: { isRevoked: true },
-    });
-
-    return [u, true];
-  });
-
-  await createAuditLog({
-    actorId: actor.id,
-    actorType: "SUPERADMIN",
-    actorName: actor.name,
-    actorEmail: actor.email,
-    action: "BLOCK_TENANT",
-    module: "TENANT_MANAGEMENT",
-    description: `Blocked tenant "${tenant.name}". Reason: ${reason}`,
-    targetId: id,
-    targetType: "TENANT",
-    targetName: tenant.name,
-    ipAddress: meta?.ipAddress,
-    userAgent: meta?.userAgent,
-    metadata: { reason, previousStatus: tenant.status },
-  });
-
-  // Notify other SRAdmins
-  await createSuperAdminNotification({
-    type: "TENANT_BLOCKED",
-    title: "Tenant Blocked",
-    message: `Tenant "${tenant.name}" (${tenant.email}) has been blocked by ${actor.name}. Reason: ${reason}`,
-    metadata: { tenantId: id, reason },
-  });
-
-  return updated;
-};
-
-// ---------------------------------------------------------------
-// UNBLOCK TENANT (BLOCKED ? ACTIVE or ONBOARDING)
-// ---------------------------------------------------------------
-export const unblockTenantService = async (id, actor, meta) => {
-  const tenant = await prisma.tenant.findUnique({ where: { id } });
-  if (!tenant) {
-    const err = new Error("Tenant not found");
-    err.status = 404;
-    throw err;
-  }
-
-  if (tenant.status !== "BLOCKED") {
-    const err = new Error("Tenant is not blocked");
-    err.status = 400;
-    throw err;
-  }
-
-  // Determine correct status to restore:
-  // If onboarding was never completed ? ONBOARDING
-  // If onboarding was complete ? ACTIVE
-  const restoredStatus = tenant.onboardingStep >= 5 ? "ACTIVE" : "ONBOARDING";
-
-  const updated = await prisma.tenant.update({
-    where: { id },
-    data: { status: restoredStatus, isActive: true },
-    select: SAFE_TENANT_SELECT,
-  });
-
-  await createAuditLog({
-    actorId: actor.id,
-    actorType: "SUPERADMIN",
-    actorName: actor.name,
-    actorEmail: actor.email,
-    action: "UNBLOCK_TENANT",
-    module: "TENANT_MANAGEMENT",
-    description: `Unblocked tenant "${tenant.name}" � status restored to ${restoredStatus}`,
-    targetId: id,
-    targetType: "TENANT",
-    targetName: tenant.name,
-    ipAddress: meta?.ipAddress,
-    userAgent: meta?.userAgent,
-    metadata: { restoredStatus },
-  });
-
-  return updated;
-};
-
-// ---------------------------------------------------------------
-// DEACTIVATE TENANT (soft disable, keeps status)
-// ---------------------------------------------------------------
-export const deactivateTenantService = async (id, actor, meta) => {
-  const tenant = await prisma.tenant.findUnique({ where: { id } });
-  if (!tenant) {
-    const err = new Error("Tenant not found");
-    err.status = 404;
-    throw err;
-  }
-
-  if (!tenant.isActive) {
-    const err = new Error("Tenant is already inactive");
-    err.status = 400;
-    throw err;
-  }
-
-  const updated = await prisma.tenant.update({
-    where: { id },
-    data: { isActive: false },
-    select: SAFE_TENANT_SELECT,
-  });
-
-  // Revoke sessions so they can't stay logged in
-  await revokeAllTenantTokens(id);
-
-  await createAuditLog({
-    actorId: actor.id,
-    actorType: "SUPERADMIN",
-    actorName: actor.name,
-    actorEmail: actor.email,
-    action: "DEACTIVATE_TENANT",
-    module: "TENANT_MANAGEMENT",
-    description: `Deactivated tenant "${tenant.name}"`,
-    targetId: id,
-    targetType: "TENANT",
-    targetName: tenant.name,
-    ipAddress: meta?.ipAddress,
-    userAgent: meta?.userAgent,
-  });
-
-  return updated;
-};
-
-// ---------------------------------------------------------------
-// REACTIVATE TENANT
-// ---------------------------------------------------------------
-export const reactivateTenantService = async (id, actor, meta) => {
-  const tenant = await prisma.tenant.findUnique({ where: { id } });
-  if (!tenant) {
-    const err = new Error("Tenant not found");
-    err.status = 404;
-    throw err;
-  }
-
-  if (tenant.isActive) {
-    const err = new Error("Tenant is already active");
-    err.status = 400;
-    throw err;
-  }
-
-  const updated = await prisma.tenant.update({
-    where: { id },
-    data: { isActive: true },
-    select: SAFE_TENANT_SELECT,
-  });
-
-  await createAuditLog({
-    actorId: actor.id,
-    actorType: "SUPERADMIN",
-    actorName: actor.name,
-    actorEmail: actor.email,
-    action: "REACTIVATE_TENANT",
-    module: "TENANT_MANAGEMENT",
-    description: `Reactivated tenant "${tenant.name}"`,
-    targetId: id,
-    targetType: "TENANT",
-    targetName: tenant.name,
-    ipAddress: meta?.ipAddress,
-    userAgent: meta?.userAgent,
-  });
-
-  return updated;
-};
-
-// ---------------------------------------------------------------
-// DELETE TENANT (soft delete � cascade deactivation)
-// ---------------------------------------------------------------
-export const deleteTenantService = async (id, actor, meta) => {
-  const tenant = await prisma.tenant.findUnique({
-    where: { id },
-    include: { _count: { select: { users: true } } },
-  });
-
-  if (!tenant) {
-    const err = new Error("Tenant not found");
-    err.status = 404;
-    throw err;
-  }
-
-  // Soft delete: deactivate + block + revoke all sessions
-  await prisma.$transaction(async (tx) => {
-    await tx.tenant.update({
-      where: { id },
-      data: { isActive: false, status: "BLOCKED" },
-    });
-
-    // Deactivate all agents under this tenant
-    await tx.user.updateMany({
-      where: { tenantId: id },
-      data: { isActive: false },
-    });
-
-    // Revoke all tokens
-    await tx.refreshToken.updateMany({
-      where: {
-        OR: [{ tenantId: id }, { user: { tenantId: id } }],
-        isRevoked: false,
-      },
-      data: { isRevoked: true },
-    });
-  });
-
-  await createAuditLog({
-    actorId: actor.id,
-    actorType: "SUPERADMIN",
-    actorName: actor.name,
-    actorEmail: actor.email,
-    action: "DELETE_TENANT",
-    module: "TENANT_MANAGEMENT",
-    description: `Soft-deleted tenant "${tenant.name}" with ${tenant._count.users} agents`,
-    targetId: id,
-    targetType: "TENANT",
-    targetName: tenant.name,
-    ipAddress: meta?.ipAddress,
-    userAgent: meta?.userAgent,
-  });
-
-  return { id, deleted: true };
-};
-
-// ---------------------------------------------------------------
-// DEACTIVATE USER (SRAdmin moderation on a specific agent)
-// ---------------------------------------------------------------
-export const deactivateUserService = async (id, actor, meta) => {
-  const user = await prisma.user.findUnique({
-    where: { id },
-    select: {
-      ...SAFE_USER_SELECT,
-      tenant: { select: { id: true, name: true } },
-    },
-  });
-
-  if (!user) {
-    const err = new Error("User not found");
-    err.status = 404;
-    throw err;
-  }
-
-  if (!user.isActive) {
-    const err = new Error("User is already inactive");
-    err.status = 400;
-    throw err;
-  }
-
-  const updated = await prisma.user.update({
-    where: { id },
-    data: { isActive: false },
-    select: SAFE_USER_SELECT,
-  });
-
-  // Revoke this user's sessions
-  await revokeAllTokens(id, "USER");
-
-  await createAuditLog({
-    actorId: actor.id,
-    actorType: "SUPERADMIN",
-    actorName: actor.name,
-    actorEmail: actor.email,
-    action: "DEACTIVATE_USER",
-    module: "USER_MANAGEMENT",
-    description: `Deactivated agent "${user.name}" under tenant "${user.tenant?.name}"`,
-    targetId: id,
-    targetType: "USER",
-    targetName: user.name,
-    ipAddress: meta?.ipAddress,
-    userAgent: meta?.userAgent,
-    tenantId: user.tenantId,
-  });
-
-  return updated;
-};
-
-// ---------------------------------------------------------------
-// REACTIVATE USER
-// ---------------------------------------------------------------
-export const reactivateUserService = async (id, actor, meta) => {
-  const user = await prisma.user.findUnique({
-    where: { id },
-    select: {
-      ...SAFE_USER_SELECT,
-      tenant: { select: { id: true, name: true, status: true } },
-    },
-  });
-
-  if (!user) {
-    const err = new Error("User not found");
-    err.status = 404;
-    throw err;
-  }
-
-  if (user.isActive) {
-    const err = new Error("User is already active");
-    err.status = 400;
-    throw err;
-  }
-
-  // Don't reactivate if parent tenant is blocked
-  if (user.tenant?.status === "BLOCKED") {
-    const err = new Error("Cannot reactivate agent � parent tenant is blocked");
-    err.status = 400;
-    throw err;
-  }
-
-  const updated = await prisma.user.update({
-    where: { id },
-    data: { isActive: true },
-    select: SAFE_USER_SELECT,
-  });
-
-  await createAuditLog({
-    actorId: actor.id,
-    actorType: "SUPERADMIN",
-    actorName: actor.name,
-    actorEmail: actor.email,
-    action: "REACTIVATE_USER",
-    module: "USER_MANAGEMENT",
-    description: `Reactivated agent "${user.name}" under tenant "${user.tenant?.name}"`,
-    targetId: id,
-    targetType: "USER",
-    targetName: user.name,
-    ipAddress: meta?.ipAddress,
-    userAgent: meta?.userAgent,
-    tenantId: user.tenantId,
-  });
-
-  return updated;
-};
-
-// ---------------------------------------------------------------
-// REGISTER TENANT (SRAdmin creates tenant with all details)
-// ---------------------------------------------------------------
-export const registerTenantService = async (data, actor, meta) => {
-  const {
-    tenantName,
-    firstName,
-    lastName,
-    email,
-    password,
-    phone,
-    address,
-    websiteUrl,
-    industry,
-    companySize,
-    country,
-    useCase,
-    timezone,
-  } = data;
-
-  const normalizedEmail = email.toLowerCase().trim();
-
-  // -- Check global email uniqueness --
-  const [existingTenant, existingUser, existingSRAdmin] = await Promise.all([
-    prisma.tenant.findFirst({
-      where: { email: normalizedEmail, deletedAt: null },
-    }),
-    prisma.user.findFirst({
-      where: { email: normalizedEmail, deletedAt: null },
-    }),
-    prisma.superAdmin.findFirst({ where: { email: normalizedEmail } }),
+  const [tenant, agentTotal] = await Promise.all([
+    prisma.tenant.findUnique({ where: { id }, select: TENANT_DETAIL_SELECT }),
+    prisma.user.count({ where: { tenantId: id, deletedAt: null } }),
   ]);
 
-  if (existingTenant || existingUser || existingSRAdmin) {
-    const err = new Error("Email is already registered on the platform");
-    err.status = 409;
-    throw err;
-  }
+  if (!tenant) throw new AuthError("Tenant not found", 404, "NOT_FOUND");
 
-  // -- Hash password --
-  const hashedPassword = await hashPassword(password);
-
-  // -- Create tenant with all details pre-filled --
-  const tenant = await prisma.tenant.create({
-    data: {
-      tenantName,
-      email: normalizedEmail,
-      password: hashedPassword,
-      firstName,
-      lastName,
-      phone,
-      address,
-      websiteUrl,
-      industry,
-      companySize,
-      country,
-      useCase,
-      timezone: timezone || "Asia/Kolkata",
-      status: "PENDING",
-      onboardingStep: 6,
-      isActive: true,
-      isEmailVerified: true,
-    },
-    select: {
-      id: true,
-      email: true,
-      tenantName: true,
-      firstName: true,
-      lastName: true,
-      status: true,
-      onboardingStep: true,
-      createdAt: true,
-    },
-  });
-
-  // -- Audit log --
-  await createAuditLog({
-    actorId: actor.id,
-    actorType: "SUPERADMIN",
-    actorName: actor.name,
-    actorEmail: actor.email,
-    action: "REGISTER_TENANT",
-    module: "TENANT_MANAGEMENT",
-    description: `SRAdmin registered new tenant "${tenantName}" (${normalizedEmail})`,
-    targetId: tenant.id,
-    targetType: "TENANT",
-    targetName: tenantName,
-    ipAddress: meta?.ipAddress,
-    userAgent: meta?.userAgent,
-  });
-
-  // -- Notify other SRAdmins (non-blocking) --
-  try {
-    await createSuperAdminNotification({
-      type: "tenant_registered",
-      title: "New Tenant Registered",
-      message: `${tenantName} (${normalizedEmail}) was registered by ${actor.name}`,
-      metadata: { tenantId: tenant.id, tenantName, email: normalizedEmail },
-    });
-  } catch {
-    // Non-blocking
-  }
-
-  return tenant;
+  const shaped = shapeTenant(tenant, now, { detail: true });
+  shaped.counts = {
+    agents: agentTotal,
+    activeAgents: tenant._count.users,
+    contacts: tenant._count.contacts,
+    broadcasts: tenant._count.broadcasts,
+    templates: tenant._count.templates,
+    flows: tenant._count.flows,
+  };
+  shaped.agents = tenant.users.map((agent) => shapeAgent(agent, now));
+  return shaped;
 };

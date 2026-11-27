@@ -43,6 +43,7 @@ model Tenant {
   blockedReason         String?   @db.Text
   lastUnblockedAt       DateTime?
   deletedBy             String?
+  contentErasedAt         DateTime?
   // Original identifiers, filled only on delete. The live columns above are nulled so they can be reused.
   deletedEmail          String?
   deletedUsername       String?

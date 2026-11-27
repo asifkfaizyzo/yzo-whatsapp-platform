@@ -1,96 +1,99 @@
 // backend/src/modules/tenant/profile/tenant.profile.service.js (do not remove this comment)
-import bcrypt from "bcrypt";
-import prisma from "../../../config/prisma.js";
 import fs from "fs";
-import { createAuditLog } from "../../audit/audit.service.js";
+import prisma from "../../../config/prisma.js";
+import { hashPassword, comparePassword } from "../../../utils/hash.js";
+import {
+  AuthError,
+  ACCESS_CODES,
+  auditEvent,
+} from "../../../lib/access/index.js";
 
 export const updateTenantPasswordService = async (
   tenantId,
   { currentPassword, newPassword, confirmPassword },
+  meta = {},
 ) => {
   if (!newPassword || !confirmPassword) {
-    throw new Error("New password and confirm password are required");
+    throw new AuthError("New password and confirm password are required", 400);
   }
   if (newPassword !== confirmPassword) {
-    throw new Error("Passwords do not match");
+    throw new AuthError("Passwords do not match", 400);
+  }
+  if (newPassword.length < 8) {
+    throw new AuthError("Password must be at least 8 characters long", 400);
   }
 
   const tenant = await prisma.tenant.findUnique({
     where: { id: tenantId },
   });
 
-  if (!tenant) {
-    throw new Error("Tenant not found");
+  if (!tenant || tenant.deletedAt || tenant.accountStatus === "DELETED") {
+    throw AuthError.fromCode(ACCESS_CODES.NOT_FOUND, "Tenant not found");
   }
 
   if (tenant.password) {
     if (!currentPassword) {
-      throw new Error("Current password is required to change password");
+      throw new AuthError(
+        "Current password is required to change password",
+        400,
+      );
     }
-    const isPasswordMatch = await bcrypt.compare(
+    const isPasswordMatch = await comparePassword(
       currentPassword,
       tenant.password,
     );
     if (!isPasswordMatch) {
-      throw new Error("Incorrect current password");
+      throw new AuthError("Incorrect current password", 400);
     }
   }
 
-  const hashedPassword = await bcrypt.hash(newPassword, 10);
+  const hashedPassword = await hashPassword(newPassword);
+  const now = new Date();
 
-  await prisma.tenant.update({
-    where: { id: tenantId },
-    data: { password: hashedPassword },
+  await prisma.$transaction(async (tx) => {
+    await tx.tenant.update({
+      where: { id: tenantId },
+      data: {
+        password: hashedPassword,
+        mustChangePassword: false,
+        tempPasswordEnc: null,
+        tempPasswordExpiresAt: null,
+        passwordChangedAt: now,
+      },
+    });
+
+    // Revoke all refresh tokens for this tenant so old sessions are terminated
+    await tx.refreshToken.deleteMany({ where: { tenantId } });
   });
 
-  console.log("?????????????????????????????????????");
-  console.log("?? STEP 1 - Reached audit log section");
-  console.log("?? tenant.id      :", tenant.id);
-  console.log("?? tenant.email   :", tenant.email);
-  console.log("?? tenant.tenantName:", tenant.tenantName);
-  console.log("?????????????????????????????????????");
-
-  try {
-    const auditPayload = {
-      actorId: tenant.id,
-      actorType: "TENANT",
-      actorName: tenant.tenantName || tenant.email,
-      actorEmail: tenant.email,
-      action: "PASSWORD_CHANGED",
-      module: "AUTH",
-      description: `Tenant "${tenant.tenantName}" changed their password`,
-      tenantId: tenant.id,
-    };
-
-    console.log(
-      "?? STEP 2 - Audit payload:",
-      JSON.stringify(auditPayload, null, 2),
-    );
-
-    const auditResult = await createAuditLog(auditPayload);
-
-    console.log(
-      "? STEP 3 - Audit log created:",
-      auditResult?.id ?? auditResult,
-    );
-  } catch (auditError) {
-    console.error("? STEP 3 - Audit log FAILED");
-    console.error("? Error message :", auditError.message);
-    console.error("? Error code    :", auditError.code);
-    console.error("? Full error    :", auditError);
-  }
+  await auditEvent({
+    actor: {
+      id: tenant.id,
+      type: "TENANT",
+      name: tenant.tenantName || tenant.email,
+      email: tenant.email,
+    },
+    action: "PASSWORD_CHANGED",
+    module: "AUTH",
+    description: `Tenant "${tenant.tenantName}" changed their password`,
+    tenantId: tenant.id,
+    targetId: tenant.id,
+    targetType: "Tenant",
+    targetName: tenant.tenantName,
+    ipAddress: meta.ipAddress || null,
+    userAgent: meta.userAgent || null,
+  });
 
   return { message: "Password updated successfully" };
 };
 
 export const uploadTenantLogoService = async (tenantId, file) => {
-  if (!tenantId) throw new Error("Tenant ID is required");
-  if (!file) throw new Error("No file uploaded");
+  if (!tenantId) throw new AuthError("Tenant ID is required", 400);
+  if (!file) throw new AuthError("No file uploaded", 400);
 
-  const tenant = await prisma.tenant.findUnique({
-    where: { id: tenantId },
-  });
-  if (!tenant) throw new Error("Tenant not found");
+  const tenant = await prisma.tenant.findUnique({ where: { id: tenantId } });
+  if (!tenant || tenant.deletedAt)
+    throw AuthError.fromCode(ACCESS_CODES.NOT_FOUND, "Tenant not found");
 
   if (tenant.logo) {
     try {
@@ -99,7 +102,7 @@ export const uploadTenantLogoService = async (tenantId, file) => {
         fs.unlinkSync(oldLogoPath);
       }
     } catch (err) {
-      console.error("Failed to delete old logo:", err.message);
+      console.warn("Failed to delete old logo:", err.message);
     }
   }
 
@@ -118,11 +121,10 @@ export const uploadTenantLogoService = async (tenantId, file) => {
 };
 
 export const deleteTenantLogoService = async (tenantId) => {
-  const tenant = await prisma.tenant.findUnique({
-    where: { id: tenantId },
-  });
-  if (!tenant) throw new Error("Tenant not found");
-  if (!tenant.logo) throw new Error("No logo to delete");
+  const tenant = await prisma.tenant.findUnique({ where: { id: tenantId } });
+  if (!tenant || tenant.deletedAt)
+    throw AuthError.fromCode(ACCESS_CODES.NOT_FOUND, "Tenant not found");
+  if (!tenant.logo) throw new AuthError("No logo to delete", 400);
 
   try {
     const logoPath = tenant.logo.replace(/^\/+/, "");
@@ -130,7 +132,7 @@ export const deleteTenantLogoService = async (tenantId) => {
       fs.unlinkSync(logoPath);
     }
   } catch (err) {
-    console.error("Failed to delete logo file:", err.message);
+    console.warn("Failed to delete logo file:", err.message);
   }
 
   await prisma.tenant.update({
@@ -141,26 +143,32 @@ export const deleteTenantLogoService = async (tenantId) => {
   return { message: "Logo removed successfully" };
 };
 
-// ═══════════════════════════════════════════
-// UPDATE TENANT PROFILE (moved from superadmin.service.js)
-// Used by both tenant self-update (actor=null) and SRAdmin update
-// ═══════════════════════════════════════════
+/**
+ * Self-serve profile update for the authenticated tenant.
+ * Note: email, username, and account status fields are strictly forbidden here.
+ */
 export const updateTenantByIdService = async (
   tenantId,
   data,
   actor = null,
   meta = {},
 ) => {
-  if (!tenantId) throw new Error("Tenant ID is required");
+  if (!tenantId) throw new AuthError("Tenant ID is required", 400);
 
   const existingTenant = await prisma.tenant.findUnique({
     where: { id: tenantId },
   });
-  if (!existingTenant) throw new Error("Tenant not found");
+
+  if (
+    !existingTenant ||
+    existingTenant.deletedAt ||
+    existingTenant.accountStatus === "DELETED"
+  ) {
+    throw AuthError.fromCode(ACCESS_CODES.NOT_FOUND, "Tenant not found");
+  }
 
   const updateData = {};
-
-  if (data.tenantName) updateData.tenantName = data.tenantName;
+  if (data.tenantName !== undefined) updateData.tenantName = data.tenantName;
   if (data.firstName !== undefined) updateData.firstName = data.firstName;
   if (data.lastName !== undefined) updateData.lastName = data.lastName;
   if (data.phone !== undefined) updateData.phone = data.phone;
@@ -173,26 +181,8 @@ export const updateTenantByIdService = async (
   if (data.timezone !== undefined) updateData.timezone = data.timezone;
   if (data.logo !== undefined) updateData.logo = data.logo;
 
-  // Email changes are restricted to super-admin actions only.
-  // Self-serve email changes require OTP verification (separate flow).
-  if (data.email && actor) {
-    const normalizedEmail = data.email.toLowerCase().trim();
-    const [emailExistsInTenant, emailExistsInUser, emailExistsInSuperAdmin] =
-      await Promise.all([
-        prisma.tenant.findFirst({
-          where: { email: normalizedEmail, id: { not: tenantId } },
-        }),
-        prisma.user.findUnique({ where: { email: normalizedEmail } }),
-        prisma.superAdmin.findUnique({ where: { email: normalizedEmail } }),
-      ]);
-    if (emailExistsInTenant || emailExistsInUser || emailExistsInSuperAdmin) {
-      throw new Error("Email already in use");
-    }
-    updateData.email = normalizedEmail;
-  }
-
   if (Object.keys(updateData).length === 0) {
-    throw new Error("No valid fields to update");
+    throw new AuthError("No valid fields to update", 400);
   }
 
   const updatedTenant = await prisma.tenant.update({
@@ -204,6 +194,7 @@ export const updateTenantByIdService = async (
       firstName: true,
       lastName: true,
       email: true,
+      username: true,
       phone: true,
       address: true,
       websiteUrl: true,
@@ -213,7 +204,6 @@ export const updateTenantByIdService = async (
       useCase: true,
       timezone: true,
       logo: true,
-      isActive: true,
       createdAt: true,
       updatedAt: true,
     },
@@ -227,41 +217,24 @@ export const updateTenantByIdService = async (
     return acc;
   }, {});
 
-  if (actor) {
-    await createAuditLog({
-      actorId: actor.id,
-      actorType: "SUPER_ADMIN",
-      actorName: actor.name,
-      actorEmail: actor.email,
-      action: "TENANT_UPDATED",
-      module: "TENANT",
-      description: `SuperAdmin "${actor.name}" updated tenant "${existingTenant.tenantName}"`,
-      targetId: existingTenant.id,
-      targetType: "TENANT",
-      targetName: existingTenant.tenantName,
-      tenantId: existingTenant.id,
-      ipAddress: meta.ipAddress,
-      userAgent: meta.userAgent,
-      metadata: { changedFields },
-    });
-  } else {
-    await createAuditLog({
-      actorId: existingTenant.id,
-      actorType: "TENANT",
-      actorName: existingTenant.tenantName || existingTenant.email,
-      actorEmail: existingTenant.email,
-      action: "TENANT_UPDATED",
-      module: "TENANT",
-      description: `Tenant "${existingTenant.tenantName}" updated their own profile`,
-      targetId: existingTenant.id,
-      targetType: "TENANT",
-      targetName: existingTenant.tenantName,
-      tenantId: existingTenant.id,
-      ipAddress: meta.ipAddress,
-      userAgent: meta.userAgent,
-      metadata: { changedFields },
-    });
-  }
+  await auditEvent({
+    actor: {
+      id: existingTenant.id,
+      type: "TENANT",
+      name: existingTenant.tenantName || existingTenant.email,
+      email: existingTenant.email,
+    },
+    action: "TENANT_UPDATED",
+    module: "TENANT",
+    description: `Tenant "${existingTenant.tenantName}" updated their profile`,
+    tenantId: existingTenant.id,
+    targetId: existingTenant.id,
+    targetType: "Tenant",
+    targetName: existingTenant.tenantName,
+    ipAddress: meta.ipAddress || null,
+    userAgent: meta.userAgent || null,
+    metadata: { changedFields },
+  });
 
   return { message: "Tenant updated successfully", tenant: updatedTenant };
 };

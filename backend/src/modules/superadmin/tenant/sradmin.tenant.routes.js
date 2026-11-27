@@ -1,47 +1,52 @@
 // backend/src/modules/superadmin/tenant/sradmin.tenant.routes.js (do not remove this comment)
-
 import { Router } from "express";
 import { authenticate } from "../../../middleware/authenticate.js";
 import { requireSRAdmin } from "../../../middleware/requireSRAdmin.js";
 import { apiLimiter } from "../../../middleware/rateLimiter.js";
-import validate from "../../../middleware/validate.js";
 import {
-  getAllTenants,
+  listTenants,
+  getTenantStats,
   getTenantById,
+} from "./sradmin.tenant.controller.js";
+import {
+  createTenant,
+  revealTempPassword,
+  regenerateTempPassword,
   updateTenant,
-  approveTenant,
+  deleteTenant,
+} from "./sradmin.tenant.write.controller.js";
+import {
   blockTenant,
   unblockTenant,
-  deactivateTenant,
-  reactivateTenant,
-  deleteTenant,
-  deactivateUser,
-  reactivateUser,
-  registerTenant,
-} from "./sradmin.tenant.controller.js";
-import { registerTenantSchema } from "./sradmin.tenant.schema.js";
+  deactivateAgent,
+  reactivateAgent,
+} from "./sradmin.tenant.access.controller.js";
 
 const router = Router();
-
-// All routes require SRAdmin authentication
 router.use(authenticate, requireSRAdmin, apiLimiter);
 
-// -- SRAdmin Creates Tenant --
-router.post("/register", validate(registerTenantSchema), registerTenant);
-
-// -- Tenant CRUD --
-router.get("/", getAllTenants);
+// Read API (B4a) — order matters: /stats before /:id
+router.get("/", listTenants);
+router.get("/stats", getTenantStats);
 router.get("/:id", getTenantById);
+
+// Create + credentials (B4b-1)
+router.post("/", createTenant);
+router.post("/:id/temp-password/reveal", revealTempPassword);
+router.post("/:id/temp-password/regenerate", regenerateTempPassword);
+
+// Strict Profile Edit (B4d)
 router.put("/:id", updateTenant);
-router.patch("/:id/approve", approveTenant);
+
+// Account block / unblock (B4c)
 router.patch("/:id/block", blockTenant);
 router.patch("/:id/unblock", unblockTenant);
-router.patch("/:id/deactivate", deactivateTenant);
-router.patch("/:id/reactivate", reactivateTenant);
+
+// Delete pipeline (B4d)
 router.delete("/:id", deleteTenant);
 
-// -- User (Agent) Moderation --
-router.patch("/users/:id/deactivate", deactivateUser);
-router.patch("/users/:id/reactivate", reactivateUser);
+// Agents, admin side (B4c)
+router.patch("/users/:id/deactivate", deactivateAgent);
+router.patch("/users/:id/reactivate", reactivateAgent);
 
 export default router;

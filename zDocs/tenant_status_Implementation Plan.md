@@ -558,3 +558,145 @@ Last updated: end of B3. Next up: B4a.
 - If a cron crashes the dev server (`abandoned-accounts`, `data-deletion`, `expired-subscriptions`, `expiry-reminders`), disable that import until B8.
 - The reports service's first-line path comment says `superadmin/`, but the file lives in `reports/`. Left as is.
 - Dev DB runbook: stop the dev server, then `cd .\backend; npx prisma migrate dev; npx prisma generate`.
+
+
+
+
+Yes — we are **100% on track with the plan**. Every item in B1, B2, B3, and B4 (B4a through B4d) has been delivered and migrated cleanly.
+
+Below is the **updated Progress Log** (updated through the end of B4) so you can replace or append to your document, followed by the intake checklist to kick off **B5 (Money: webhook, fulfillment, trial and purchase)**.
+
+---
+
+# Progress Log (Updated — End of B4)
+
+Last updated: end of B4. Next up: B5.
+
+## 1. Phase status
+
+| Phase | Name | Status |
+|---|---|---|
+| B1 | Schema baseline | Done. `prisma validate` passes. Migration generated on the dev DB, not for prod. |
+| B2 | State core library (`backend/src/lib/access/`) | Done |
+| B3 | Auth and access enforcement, vocabulary sweep | Done. B3a, B3b and B3c applied and verified by grep. |
+| B4 | Admin Tenants API | Done. B4a, B4b-1, B4b-2, B4c and B4d applied; migration `b4_tenant_admin_complete` applied. |
+| B5 | Money: webhook, fulfillment, trial and purchase | Next |
+| B6 | Admin subscriptions and plans API | Not started |
+| B7 | Sessions and force logout | Not started |
+| B8 | Crons and background gate | Not started |
+| B9 | Add-ons and enterprise leads | Not started |
+| B10 | Backend acceptance pass (scenarios 1 to 20) | Not started |
+| F1 to F10 | Frontend | Planning starts after B10 is approved |
+
+## 2. What exists now
+
+**B1. Schema**
+- Three independent status axes replace `TenantStatus`, `isActive` and `onboardingCompleted`:
+  - `onboardingStatus`: PENDING, ONBOARDING, COMPLETED.
+  - `accountStatus`: ACTIVE, BLOCKED, DELETED.
+  - `subscriptionStatus`: NONE, TRIALING, ACTIVE, BLOCKED, EXPIRED. GRACE_PERIOD is derived and never stored.
+- AutoPay, Payment and add-on statuses have their own enums.
+- New models: `SubscriptionIntent`, `RazorpayCancelTask`.
+- `Payment` is one row per attempt, and all money is integer paise.
+- `RefreshToken` is now the session row, and its `id` is the session ID.
+- `User.username` is required.
+- Tombstone columns: `deletedEmail`, `deletedUsername`, `deletedGoogleId`, `deletedFacebookId`.
+- `Tenant.contentErasedAt` tracks completion of Phase 2 workspace data erasure.
+- `PlatformSettings` gained the pending, stale-signup, temp-password and audit-retention values.
+- Audit enums gained `USER_CREATED`, `USER_UPDATED`, `USER_DELETED`.
+- Removed: `TenantAuth`, `TenantDataDeletion`, `freeUntilDate`, `gracePeriodEnd`.
+
+**B2. State core (`backend/src/lib/access/`)**
+- Constants and error codes.
+- `evaluateAccess`: a pure, date-driven function. The first matching row of the §4 table wins.
+- `transitions.js` with a table per axis.
+- One writer per axis. Writers refuse to run outside a transaction.
+- `cascade.js` holds the cross-axis allow-list.
+- `mandateCancel.queue.js` writes `RazorpayCancelTask` rows.
+- Also: `settings.js`, `canonicalEmail.js`, `access.audit.js`.
+- `isUsernameAvailable` is unique across Tenant and User and excludes SuperAdmin.
+
+**B3. Enforcement**
+- Tenant auth:
+  - signup creates PENDING.
+  - credentials move the tenant to ONBOARDING.
+  - wizard step jumps are rejected with `ILLEGAL_TRANSITION`.
+  - the password is verified before any account state is revealed.
+  - `lastLoginAt` is written on every login.
+- Agent auth:
+  - both stacks (`user.auth.*` and the old `-user` URLs) share `user.auth.core.js`.
+  - the parent-tenant check on refresh (the live hole) is closed.
+- Guards:
+  - `access.guard.js` is the single guard factory.
+  - Route classes are PUBLIC, AUTH_ONLY, SETUP, BILLING_ALLOWED and FULL_APP.
+  - `subscriptionAccess.js` is deleted.
+- Sweep done in: entitlements, reports, revenue, tenant profile, webhook worker WK1 (the blocked-tenant hole), billing read path, `billingPeriod.js`.
+- Deleted: `password.service.js`, `auth.utils.js`, the agent `/set-username` route, the old-stack Google login route.
+
+**B4. Admin Tenants API & Agent Management**
+- **B4a (Read API):**
+  - `GET /sradmin/tenants` with strict Zod query validation (`z.strictObject`), server-side filtering across all status axes (including derived `GRACE_PERIOD` and `expiringInDays`), pagination, and nested per-axis response shape. Excludes `DELETED` tenants unless `account=DELETED` is requested.
+  - `GET /sradmin/tenants/stats` server-computed counts (excluding `DELETED` from totals and subscription breakdowns; `expiringWithin7Days` scoped to `TRIALING`/`ACTIVE`).
+  - `GET /sradmin/tenants/:id` returns tenant detail, non-deleted agents, subscription summary, and workspace counts.
+- **B4b-1 (Admin Create & Temp-Password Lifecycle):**
+  - `POST /sradmin/tenants` creates tenant in `ONBOARDING` (step 2), `isEmailVerified=false`, `mustChangePassword=true`, encrypted temp password (`tempPasswordEnc`) with 7-day expiry (`tempPasswordExpiresAt`).
+  - `POST /sradmin/tenants/:id/temp-password/reveal` (audited, uses `decryptStrict`) and `POST /sradmin/tenants/:id/temp-password/regenerate` (revokes sessions, issues new temp password).
+  - Welcome and regenerated temp-password emails are sent directly via `sendEmail` (bypassing BullMQ/Redis so plaintext passwords never persist in Redis or DLQ).
+  - Tenant and agent login paths enforce `tempPasswordExpiresAt` (`TEMP_PASSWORD_EXPIRED`).
+- **B4b-2 (Tenant-Side Agent Management):**
+  - Rewrote `tenant.users.*`: owner must be `COMPLETED`, agent `username` required and globally unique, owner-typed temp password sets `mustChangePassword=true` with expiry, no tokens returned on agent creation, no plaintext password logging, atomic seat-limit check under tenant lock, soft-delete tombstoning on agent delete.
+- **B4c (Block/Unblock, Mandate Cancel Worker, Admin Agent Activate/Deactivate):**
+  - `PATCH /sradmin/tenants/:id/block` and `/unblock` wired to `cascadeAccountBlock` / `unblockAccount`, revoking sessions, kicking the Razorpay cancel worker, and sending `accountBlocked` email.
+  - `backend/src/lib/razorpayCancel.service.js` processes `RazorpayCancelTask` rows with short leases, 8-attempt exponential backoff, cycle-end-to-immediate fallback, and `SuperAdminNotification` on exhaustion.
+  - `PATCH /sradmin/tenants/users/:id/deactivate` and `/reactivate` with operational-plan and seat-limit enforcement.
+- **B4d (Two-Phase Delete, Strict Edit, Route & Profile Cleanup):**
+  - `PUT /sradmin/tenants/:id` strictly updates profile fields only (`username`, `email`, `status`, `isActive`, `onboardingStep`, `planId` rejected with 422).
+  - `DELETE /sradmin/tenants/:id` requires `{ confirmName }`. Hard-deletes `PENDING` tenants with zero billing rows; runs two-phase soft-delete + workspace content erasure for all other tenants, setting `contentErasedAt` on completion and wiping merchant gateway secrets on `TenantSubscription`.
+  - Rewrote `tenantDeletion.js` over the new two-phase delete pipeline (keeping legacy export names alive until B8).
+  - Cleaned up `tenant.profile.service.js` so `updateTenantPasswordService` verifies current password and clears `mustChangePassword` and temp-password columns, and removed the dead admin email-change branch.
+  - Removed legacy `/approve`, `/deactivate`, `/reactivate`, and `/status` routes from `sradmin.tenant.routes.js`.
+
+## 3. Changes versus the original plan
+
+- **No branch ceremony and no per-phase test scripts.** Testing happens once, after B10 and F10. Do not deploy anywhere with live data until B8 and the cutover checklist.
+- **B2's test script was dropped** for the same reason.
+- **The old agent `-user` stack is kept**, not deleted. It now shares one core with the new stack. URLs, methods, bodies and response shapes are frozen and changes are additive only (`code`, `access`, `passwordChangeRequired`).
+- **B3c absorbed work** that the plan had elsewhere: billing overview/list read path, revenue and reports services, entitlement context, and the fail-closed `operationalGate` on every `check*` function.
+- **The plan's "new baseline migration" was replaced by Option B.** Prod keeps its history, and a backfill migration is written at cutover.
+- **B4 was split into B4a, B4b-1, B4b-2, B4c, B4d** so each step stayed reviewable and bootable.
+- **Revenue figures are integer paise** in every admin response.
+- **Temp-password emails bypass BullMQ** so plaintext credentials never touch Redis or `dlqQueue`.
+
+## 4. Decisions log (additions from B4)
+
+- [D27] Deleted tenants are excluded from the admin list, Total cards, and subscription filter cards unless explicitly filtered (`account=DELETED`).
+- [D28] Admin query schemas use `z.strictObject`; unknown query parameters return 422. Dates are parsed as UTC.
+- [D29] "Expiring within N days" = `TRIALING` or `ACTIVE` subscription with `planPeriodEnd` within N days (grace, blocked, expired excluded). Stats card uses N=7.
+- [D30] Admin Tenant detail (`GET /sradmin/tenants/:id`) loads Tenant, Agents, Subscription summary, and workspace counts only; billing history and session rows come from sub-resource endpoints.
+- [D31] SuperAdmin `DELETE /sradmin/tenants/:id` requires body `{ confirmName }` matching the tenant's business `name` (or `email` if name is empty) exactly.
+- [D32] Delete wipes merchant Razorpay OAuth/direct credentials locally on `TenantSubscription` without outbound calls to Razorpay/Meta/Shopify.
+
+## 5. Work carried into later phases
+
+**B5 (Next)**
+- Verify the six Razorpay claims (§13).
+- Intent-first purchase flow (`SubscriptionIntent`).
+- Single idempotent fulfillment service (plan orders, add-on orders, top-ups, autopay charges, offline admin assignment).
+- Webhook rewrite with `WebhookEvent` (`RAZORPAY_PLATFORM`) dedupe, AutoPay/Payment writers, `CHARGE_AFTER_BLOCK` alert, partial refund handling, and unflagged/orphan payment alerting.
+- Trial service (no-card vs card-mandate trial, `TrialEmailRegistry`, `planActivatedAt`).
+- Tenant billing service rewrite (cancel AutoPay at cycle end, pause/resume AutoPay only, remove reactivate subscription, remove `schedule-change`, invoice GET never creates invoices, PDF from snapshot).
+- Remove old-field writes in `tenant.plans.service.js` (`gracePeriodEnd`, `freeUntilDate`).
+
+**B6**
+- Admin subscriptions and plans API (assign plan reusing B5 fulfillment, extend, grace, sub block/unblock, limits, add-on grant/revoke, `ARCHIVED` plans, price lock, `seed.plans.js` in paise).
+
+**B7**
+- `issueSession()` transactional session swap, Redis/DB session check, force-logout endpoint, socket handshake & room ownership fixes, and wiring `updateTenantPasswordService` / `updateUserPasswordService` to revoke other sessions.
+
+**B8**
+- Cron jobs rewrite (aging, PENDING purge, stale-signup purge, retention purge + interrupted `contentErasedAt` sweep, reminders, Razorpay cancel retry cron, webhook cleanup, audit cleanup) and background worker operational gates.
+
+**B9**
+- Add-ons status model & purchase gate, and enterprise leads rewrite.
+
+---

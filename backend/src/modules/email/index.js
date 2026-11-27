@@ -59,12 +59,21 @@ import {
   addonPurchased,
   subscriptionExtended,
   scheduledPlanChangeCancelled,
+  tenantTempPassword,
 } from "./templates/index.js";
 
 
 // ── Queue helper ──
-const queueEmail = async (jobData) => {
-  await emailQueue.add("send-email", jobData);
+const queueEmail = async (jobData, jobOptions = {}) => {
+  // BullMQ merges per-job options over the queue defaults, so every other email behaves exactly as before.
+  await emailQueue.add("send-email", jobData, jobOptions);
+};
+
+// Emails that carry a secret (temporary password) must not linger in Redis.
+// Completed jobs are removed at once; failed jobs are kept for at most about an hour for debugging.
+const SECRET_EMAIL_JOB_OPTIONS = {
+  removeOnComplete: true,
+  removeOnFail: { age: 60 * 60 },
 };
 
 // ═══════════════════════════════════════════════════════════
@@ -998,5 +1007,53 @@ export const sendScheduledPlanChangeCancelledEmail = async (email, data) => {
     console.log("Scheduled plan change cancelled email sent to:", email);
   } catch (err) {
     console.error("Error sending scheduled plan change cancelled email:", err.message);
+  }
+};
+
+
+/**
+ * Send an admin-created tenant their sign-in details (username + temporary password).
+ * Non-throwing. Returns true when the email was sent, false otherwise.
+ *
+ * Sent directly, NOT through the email queue: queued jobs (and the dead-letter copy of a failed
+ * job) keep the full HTML in Redis, and this HTML contains a plaintext password.
+ * If this returns false, the admin can use "Regenerate" with the email option on.
+ *
+ * Signature: ({ email, tenantName, username, tempPassword, expiresAt, reissued })
+ */
+export const sendTempPasswordEmail = async ({
+  email,
+  tenantName,
+  username,
+  tempPassword,
+  expiresAt,
+  reissued = false,
+}) => {
+  try {
+    const { subject, html } = tenantTempPassword({
+      tenantName,
+      username,
+      email,
+      tempPassword,
+      expiresAt,
+      reissued,
+    });
+    const result = await sendEmail({
+      to: email,
+      subject,
+      html,
+      category: "SYSTEM",
+      fromName: "SudoReply",
+      // Never put the password in metadata.
+      metadata: { template: "tenant_temp_password", reissued },
+    });
+    if (result === false || result?.success === false) {
+      throw new Error(result?.error || "Email provider reported a failure");
+    }
+    console.log(`Temporary password email sent to: ${email}`);
+    return true;
+  } catch (err) {
+    console.error(`Temporary password email FAILED to: ${email}:`, err.message);
+    return false;
   }
 };

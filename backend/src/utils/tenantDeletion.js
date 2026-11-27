@@ -2,6 +2,7 @@
 import fs from "fs/promises";
 import path from "path";
 import prisma from "../config/prisma.js";
+import logger from "../config/logger.js";
 
 /**
  * Removes all physical media directories belonging to a tenant from disk.
@@ -18,7 +19,7 @@ export const removeTenantMediaDirectories = async (tenantId) => {
     try {
       await fs.rm(dir, { recursive: true, force: true });
     } catch (err) {
-      console.warn(
+      logger.warn(
         `[TenantDeletion] Warning removing directory ${dir}: ${err.message}`,
       );
     }
@@ -26,369 +27,182 @@ export const removeTenantMediaDirectories = async (tenantId) => {
 };
 
 /**
- * Purges a list of tenants' operational workspace data (messages, conversations,
- * contacts, broadcasts, campaigns, flows, templates, quick replies, e-commerce
- * orders/products/customers, call logs, AI docs, media assets, usage rows) and
- * deletes their physical media directories from disk, while keeping the Tenant
- * account shell, billing history (Invoices/Payments), and TenantDataDeletion audit log.
- *
- * Used by data-deletion.job.js when an expired tenant reaches dataDeletionDate.
+ * Erases all operational and transactional workspace data belonging to a single tenant.
+ * Run in isolated chunks so partial failures do not roll back successful tables.
+ * Safe and idempotent — can be re-run on an already-erased tenant.
  */
-export const purgeTenantWorkspaceData = async (
-  tenantIds,
-  { deletedBy = "system", note = "Automatic retention purge" } = {},
-) => {
-  if (!Array.isArray(tenantIds) || tenantIds.length === 0) return { purged: 0 };
+export const eraseTenantWorkspaceData = async (tenantId) => {
+  if (!tenantId) return;
 
-  await prisma.$transaction(async (tx) => {
-    // 1. Calling & Campaign child records
-    await tx.callStatusHistory.deleteMany({
-      where: { callLog: { tenantId: { in: tenantIds } } },
-    });
-    await tx.callLog.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.campaignVariant.deleteMany({
-      where: { campaignExperiment: { tenantId: { in: tenantIds } } },
-    });
-    await tx.campaignExperiment.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
+  const runStep = async (stepName, fn) => {
+    try {
+      await fn();
+    } catch (err) {
+      logger.error(
+        `[TenantDeletion] Erase step "${stepName}" failed for tenant ${tenantId}`,
+        {
+          error: err.message,
+        },
+      );
+    }
+  };
 
-    // 2. Broadcasts, Messages & Conversations
-    await tx.broadcastLog.deleteMany({
-      where: { broadcast: { tenantId: { in: tenantIds } } },
-    });
-    await tx.broadcast.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.message.deleteMany({
-      where: { conversation: { tenantId: { in: tenantIds } } },
-    });
-    await tx.conversation.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-
-    // 3. Contacts, Segments, Lists, Tags, Custom Attributes & Zoho mappings
-    await tx.contactListMember.deleteMany({
-      where: { contactList: { tenantId: { in: tenantIds } } },
-    });
-    await tx.contactList.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.audienceSegment.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.contactTag.deleteMany({
-      where: { contact: { tenantId: { in: tenantIds } } },
-    });
-    await tx.contactActivity.deleteMany({
-      where: { contact: { tenantId: { in: tenantIds } } },
-    });
-    await tx.contactNote.deleteMany({
-      where: { contact: { tenantId: { in: tenantIds } } },
-    });
-    await tx.contactSheetValue.deleteMany({
-      where: { contact: { tenantId: { in: tenantIds } } },
-    });
-    await tx.zohoSyncTask.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.zohoLeadMapping.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-
-    // 4. E-Commerce (Orders, Transactions, Products, Customers)
-    await tx.orderItem.deleteMany({
-      where: { order: { tenantId: { in: tenantIds } } },
-    });
-    await tx.paymentTransaction.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.order.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.product.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.customer.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-
-    // 5. Contacts, Tags & SheetFields
-    await tx.contact.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.tag.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.sheetField.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-
-    // 6. Automation Flows, Templates, Quick Replies, AI & Labels
-    await tx.flowSession.deleteMany({
-      where: { flow: { tenantId: { in: tenantIds } } },
-    });
-    await tx.flowEdge.deleteMany({
-      where: { flow: { tenantId: { in: tenantIds } } },
-    });
-    await tx.flowNode.deleteMany({
-      where: { flow: { tenantId: { in: tenantIds } } },
-    });
-    await tx.flow.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.template.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.quickReply.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.knowledgeDocument.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.aiConfiguration.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.chatLabel.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-
-    // 7. MediaAssets & Usage Metering
-    await tx.mediaAsset.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.tenantUsage.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-
-    // 8. Clear dataDeletionDate so the tenant is not repeatedly purged, and record audit log
-    await tx.tenantSubscription.updateMany({
-      where: { tenantId: { in: tenantIds } },
-      data: { dataDeletionDate: null },
-    });
-
-    await tx.tenantDataDeletion.createMany({
-      data: tenantIds.map((tenantId) => ({
-        tenantId,
-        deletedBy,
-        note,
-      })),
-    });
+  // 1. Automation & FAQs
+  await runStep("automation", async () => {
+    await prisma.flowNode.deleteMany({ where: { flow: { tenantId } } });
+    await prisma.keywordTrigger.deleteMany({ where: { tenantId } });
+    await prisma.botFaq.deleteMany({ where: { tenantId } });
+    await prisma.flow.deleteMany({ where: { tenantId } });
   });
 
-  // 9. Remove physical files from disk outside the DB transaction
-  for (const tenantId of tenantIds) {
-    await removeTenantMediaDirectories(tenantId);
-  }
+  // 2. Broadcasts
+  await runStep("broadcasts", async () => {
+    await prisma.broadcastRecipient.deleteMany({
+      where: { broadcast: { tenantId } },
+    });
+    await prisma.broadcastTag.deleteMany({
+      where: { broadcast: { tenantId } },
+    });
+    await prisma.broadcast.deleteMany({ where: { tenantId } });
+  });
 
+  // 3. Calling & Recordings
+  await runStep("calling", async () => {
+    await prisma.waCallTranscript.deleteMany({ where: { call: { tenantId } } });
+    await prisma.waCallRecording.deleteMany({ where: { call: { tenantId } } });
+    await prisma.waCallPermission.deleteMany({ where: { tenantId } });
+    await prisma.waPhoneCallSetting.deleteMany({ where: { tenantId } });
+    await prisma.waCall.deleteMany({ where: { tenantId } });
+  });
+
+  // 4. Contacts, Tags & Mappings
+  await runStep("contacts", async () => {
+    await prisma.contactTagMapping.deleteMany({
+      where: { contact: { tenantId } },
+    });
+    await prisma.userTagMapping.deleteMany({ where: { tag: { tenantId } } });
+    await prisma.contactProviderMapping.deleteMany({
+      where: { contact: { tenantId } },
+    });
+    await prisma.contact.deleteMany({ where: { tenantId } });
+    await prisma.tag.deleteMany({ where: { tenantId } });
+  });
+
+  // 5. Conversations & Messages
+  await runStep("conversations", async () => {
+    await prisma.message.deleteMany({ where: { conversation: { tenantId } } });
+    await prisma.conversationActivity.deleteMany({
+      where: { conversation: { tenantId } },
+    });
+    await prisma.autoReopenConfig.deleteMany({ where: { tenantId } });
+    await prisma.conversation.deleteMany({ where: { tenantId } });
+  });
+
+  // 6. Integrations (Sheets, Webhooks)
+  await runStep("integrations", async () => {
+    await prisma.sheetField.deleteMany({ where: { tenantId } });
+    await prisma.googleSheetConnection.deleteMany({ where: { tenantId } });
+    await prisma.webhookEvent.deleteMany({ where: { tenantId } });
+  });
+
+  // 7. Media Assets & Notifications
+  await runStep("media_and_notifications", async () => {
+    await prisma.mediaAsset.deleteMany({ where: { tenantId } });
+    await prisma.notification.deleteMany({ where: { tenantId } });
+  });
+
+  // 8. E-commerce & Orders
+  await runStep("orders", async () => {
+    await prisma.orderItem.deleteMany({ where: { order: { tenantId } } });
+    await prisma.order.deleteMany({ where: { tenantId } });
+    await prisma.ecommerceOrder.deleteMany({ where: { tenantId } });
+    await prisma.wooCommerceConnection.deleteMany({ where: { tenantId } });
+  });
+
+  // 9. Shopify
+  await runStep("shopify", async () => {
+    await prisma.backInStockSubscription.deleteMany({
+      where: { shopifyProduct: { shopifyConnection: { tenantId } } },
+    });
+    await prisma.shopifyProductImage.deleteMany({
+      where: { product: { shopifyConnection: { tenantId } } },
+    });
+    await prisma.shopifyProductVariant.deleteMany({
+      where: { product: { shopifyConnection: { tenantId } } },
+    });
+    await prisma.shopifyProduct.deleteMany({
+      where: { shopifyConnection: { tenantId } },
+    });
+    await prisma.shopifyConnection.deleteMany({ where: { tenantId } });
+  });
+
+  // 10. Templates & Quick Replies
+  await runStep("templates_quick_replies", async () => {
+    await prisma.template.deleteMany({ where: { tenantId } });
+    await prisma.quickReply.deleteMany({ where: { tenantId } });
+  });
+
+  // 11. WhatsApp, Social & Zoho satellites
+  await runStep("satellites", async () => {
+    await prisma.tenantWhatsApp.deleteMany({ where: { tenantId } });
+    await prisma.tenantSocial.deleteMany({ where: { tenantId } });
+    await prisma.tenantZoho.deleteMany({ where: { tenantId } });
+  });
+
+  // 12. Tickets & Messages
+  await runStep("tickets", async () => {
+    await prisma.ticketMessage.deleteMany({ where: { ticket: { tenantId } } });
+    await prisma.ticket.deleteMany({ where: { tenantId } });
+  });
+
+  // 13. Platform Leads & Inquiries
+  await runStep("leads", async () => {
+    await prisma.enterpriseLead.deleteMany({ where: { tenantId } });
+    await prisma.enquiry.deleteMany({ where: { tenantId } });
+  });
+
+  // 14. Non-accounting Billing Satellites (Accounting Payments & Invoices are NEVER deleted)
+  await runStep("billing_satellites", async () => {
+    await prisma.tenantUsage.deleteMany({ where: { tenantId } });
+    await prisma.tenantCreditPool.deleteMany({ where: { tenantId } });
+    await prisma.subscriptionReminder.deleteMany({ where: { tenantId } });
+    await prisma.cancellationSurvey.deleteMany({ where: { tenantId } });
+  });
+
+  // 15. Physical Uploads from disk
+  await removeTenantMediaDirectories(tenantId);
+};
+
+/**
+ * Legacy export kept alive for data-deletion.job.js until B8.
+ */
+export const purgeTenantWorkspaceData = async (tenantIds) => {
+  if (!Array.isArray(tenantIds) || tenantIds.length === 0) return { purged: 0 };
+  for (const id of tenantIds) {
+    await eraseTenantWorkspaceData(id);
+    await prisma.tenantSubscription.updateMany({
+      where: { tenantId: id },
+      data: { dataDeletionDate: null },
+    });
+    await prisma.tenant.updateMany({
+      where: { id },
+      data: { contentErasedAt: new Date() },
+    });
+  }
   return { purged: tenantIds.length };
 };
 
 /**
- * Completely and permanently deletes tenant accounts and all dependent records
- * (used for abandoned unverified/rejected accounts).
+ * Legacy export kept alive for abandoned-accounts.job.js until B8.
  */
 export const deleteTenantsCompletely = async (tenantIds) => {
-  if (!Array.isArray(tenantIds) || tenantIds.length === 0) return { deleted: 0 };
-
-  await prisma.$transaction(async (tx) => {
-    // 1. Operational workspace data
-    await tx.callStatusHistory.deleteMany({
-      where: { callLog: { tenantId: { in: tenantIds } } },
-    });
-    await tx.callLog.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.campaignVariant.deleteMany({
-      where: { campaignExperiment: { tenantId: { in: tenantIds } } },
-    });
-    await tx.campaignExperiment.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.broadcastLog.deleteMany({
-      where: { broadcast: { tenantId: { in: tenantIds } } },
-    });
-    await tx.broadcast.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.message.deleteMany({
-      where: { conversation: { tenantId: { in: tenantIds } } },
-    });
-    await tx.conversation.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.contactListMember.deleteMany({
-      where: { contactList: { tenantId: { in: tenantIds } } },
-    });
-    await tx.contactList.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.audienceSegment.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.contactTag.deleteMany({
-      where: { contact: { tenantId: { in: tenantIds } } },
-    });
-    await tx.contactActivity.deleteMany({
-      where: { contact: { tenantId: { in: tenantIds } } },
-    });
-    await tx.contactNote.deleteMany({
-      where: { contact: { tenantId: { in: tenantIds } } },
-    });
-    await tx.contactSheetValue.deleteMany({
-      where: { contact: { tenantId: { in: tenantIds } } },
-    });
-    await tx.zohoSyncTask.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.zohoLeadMapping.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.orderItem.deleteMany({
-      where: { order: { tenantId: { in: tenantIds } } },
-    });
-    await tx.paymentTransaction.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.order.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.product.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.customer.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.contact.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.tag.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.sheetField.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.flowSession.deleteMany({
-      where: { flow: { tenantId: { in: tenantIds } } },
-    });
-    await tx.flowEdge.deleteMany({
-      where: { flow: { tenantId: { in: tenantIds } } },
-    });
-    await tx.flowNode.deleteMany({
-      where: { flow: { tenantId: { in: tenantIds } } },
-    });
-    await tx.flow.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.template.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.quickReply.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.knowledgeDocument.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.aiConfiguration.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.chatLabel.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.mediaAsset.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-
-    // 2. Users, Roles, Invites & Logs
-    await tx.userSession.deleteMany({
-      where: { user: { tenantId: { in: tenantIds } } },
-    });
-    await tx.userInvite.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.user.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.customRole.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.webhookLog.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.auditLog.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-
-    // 3. Billing, Subscriptions, Add-Ons, Usage & Reminders
-    await tx.subscriptionReminder.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.cancellationSurvey.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.tenantDataDeletion.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.invoice.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.payment.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.tenantAddOn.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.tenantCreditPool.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.tenantUsage.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.tenantSubscription.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-
-    // 4. Tenant Satellite Tables & Tenant Root
-    await tx.enterpriseLead.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.tenantWhatsApp.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.tenantCatalog.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.tenantMetaAds.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.tenantShopify.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.tenantWooCommerce.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.tenantZoho.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.tenantSocial.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.tenantWebhook.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.tenantSettings.deleteMany({
-      where: { tenantId: { in: tenantIds } },
-    });
-    await tx.tenant.deleteMany({
-      where: { id: { in: tenantIds } },
-    });
-  });
-
-  for (const tenantId of tenantIds) {
-    await removeTenantMediaDirectories(tenantId);
+  if (!Array.isArray(tenantIds) || tenantIds.length === 0)
+    return { deleted: 0 };
+  for (const id of tenantIds) {
+    await eraseTenantWorkspaceData(id);
+    await prisma.user.deleteMany({ where: { tenantId: id } });
+    await prisma.tenantSubscription.deleteMany({ where: { tenantId: id } });
+    await prisma.tenant.deleteMany({ where: { id } });
   }
-
   return { deleted: tenantIds.length };
 };

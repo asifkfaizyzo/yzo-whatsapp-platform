@@ -37,7 +37,6 @@ export { default as addonPurchased } from "./addonPurchased.js";
 export { default as subscriptionExtended } from "./subscriptionExtended.js";
 export { default as scheduledPlanChangeCancelled } from "./scheduledPlanChangeCancelled.js";
 
-
 // ── NOTIFICATION ──
 export { default as ticketCreated } from "./ticketCreated.js";
 export { default as ticketReply } from "./ticketReply.js";
@@ -50,7 +49,6 @@ export { default as enterpriseLeadConfirmation } from "./enterpriseLeadConfirmat
 export { default as enterpriseLeadNotification } from "./enterpriseLeadNotification.js";
 export { default as enterpriseActivation } from "./enterpriseActivation.js";
 
-
 // ── SYSTEM ──
 export { default as tenantWelcome } from "./tenantWelcome.js";
 export { default as whatsappStatus } from "./whatsappStatus.js";
@@ -62,6 +60,7 @@ export { default as subscriptionPaused } from "./subscriptionPaused.js";
 export { default as subscriptionResumed } from "./subscriptionResumed.js";
 export { default as systemDeletionConfirmation } from "./systemDeletionConfirmation.js";
 export { default as accountBlocked } from "./accountBlocked.js";
+export { default as tenantTempPassword } from "./tenantTempPassword.js";
 
 // ── Dynamic Dispatch Map ──
 // Keys match the EmailCategory enum + action name for programmatic lookup.
@@ -97,18 +96,17 @@ import systemDeletionConfirmation from "./systemDeletionConfirmation.js";
 import gracePeriodStarted from "./gracePeriodStarted.js";
 import gracePeriodEnding from "./gracePeriodEnding.js";
 import accountBlocked from "./accountBlocked.js";
+import tenantTempPassword from "./tenantTempPassword.js";
 import trialExpiring from "./trialExpiring.js";
 import trialDeleted from "./trialDeleted.js";
 import addonPurchased from "./addonPurchased.js";
 import subscriptionExtended from "./subscriptionExtended.js";
 import scheduledPlanChangeCancelled from "./scheduledPlanChangeCancelled.js";
 
-
 export const EMAIL_TEMPLATES = {
   // Auth
   PASSWORD_RESET: passwordReset,
   OTP_VERIFICATION: otpVerification,
-
 
   // Billing
   INVOICE: invoice,
@@ -127,7 +125,6 @@ export const EMAIL_TEMPLATES = {
   SUBSCRIPTION_EXTENDED: subscriptionExtended,
   SCHEDULED_PLAN_CHANGE_CANCELLED: scheduledPlanChangeCancelled,
 
-
   // Notification
   TICKET_CREATED: ticketCreated,
   TICKET_REPLY: ticketReply,
@@ -140,7 +137,6 @@ export const EMAIL_TEMPLATES = {
   ENTERPRISE_LEAD_NOTIFICATION: enterpriseLeadNotification,
   ENTERPRISE_ACTIVATION: enterpriseActivation,
 
-
   // System
   TENANT_WELCOME: tenantWelcome,
   WHATSAPP_STATUS: whatsappStatus,
@@ -152,6 +148,7 @@ export const EMAIL_TEMPLATES = {
   SUBSCRIPTION_RESUMED: subscriptionResumed,
   SYSTEM_DELETION_CONFIRMATION: systemDeletionConfirmation,
   ACCOUNT_BLOCKED: accountBlocked,
+  TENANT_TEMP_PASSWORD: tenantTempPassword,
 };
 
 /**

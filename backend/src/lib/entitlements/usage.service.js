@@ -85,7 +85,7 @@ export const getStaticCount = async (tenantId, key) => {
   const meta = getEntitlementMeta(key);
   switch (meta?.counterModel) {
     case "User":
-      return prisma.user.count({ where: { tenantId, deletedAt: null } });
+      return prisma.user.count({ where: { tenantId, deletedAt: null, isActive: true } });
     case "Contact":
       return prisma.contact.count({ where: { tenantId } });
     case "Tag":

@@ -1,78 +1,109 @@
 // backend/src/modules/superadmin/tenant/sradmin.tenant.schema.js (do not remove this comment)
 
 import { z } from "zod";
+import {
+  AuthError,
+  ONBOARDING,
+  ACCOUNT,
+  SUBSCRIPTION,
+  AUTOPAY,
+  PLAN_SOURCE,
+} from "../../../lib/access/index.js";
 
-// -- List tenants (query params) --
-export const listTenantsSchema = z.object({
-  page: z.coerce.number().int().min(1).default(1),
-  limit: z.coerce.number().int().min(1).max(100).default(20),
-  search: z.string().trim().optional(),
-  status: z
-    .enum(["PENDING", "ONBOARDING", "ACTIVE", "APPROVED", "BLOCKED"])
-    .optional(),
-  isActive: z.coerce.boolean().optional(),
-});
+// ---------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------
 
-// -- Single tenant by ID (params) --
-export const tenantIdParamSchema = z.object({
+// Throws AuthError(422, INVALID_ARGUMENT) with per-field details.
+export const parseOrThrow = (schema, data) => {
+  const result = schema.safeParse(data);
+  if (result.success) return result.data;
+
+  const details = result.error.issues.map((issue) => ({
+    field: issue.path.join("."),
+    message: issue.message,
+  }));
+  const summary = details
+    .map((d) => (d.field ? `${d.field}: ${d.message}` : d.message))
+    .join("; ");
+
+  throw new AuthError(summary || "Invalid request", 422, "INVALID_ARGUMENT", details);
+};
+
+// Query strings: treat "" / null as "not provided".
+const stripEmpty = (input) => {
+  if (!input || typeof input !== "object") return input;
+  const out = {};
+  for (const [key, value] of Object.entries(input)) {
+    if (value === "" || value === null || value === undefined) continue;
+    out[key] = value;
+  }
+  return out;
+};
+
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+const dateText = (label, { endOfDay = false } = {}) =>
+  z
+    .string()
+    .trim()
+    .transform((value, ctx) => {
+      const date = new Date(
+        endOfDay && DATE_ONLY.test(value) ? `${value}T23:59:59.999Z` : value,
+      );
+      if (Number.isNaN(date.getTime())) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${label} is not a valid date` });
+        return z.NEVER;
+      }
+      return date;
+    });
+
+const flag = z
+  .enum(["true", "false", "1", "0"])
+  .transform((v) => v === "true" || v === "1");
+
+const enumOf = (map) => z.enum(Object.values(map));
+
+// ---------------------------------------------------------------
+// Params
+// ---------------------------------------------------------------
+export const tenantIdParamSchema = z.strictObject({
   id: z.string().cuid("Invalid tenant ID"),
 });
 
-// -- Update tenant fields --
-export const updateTenantSchema = z.object({
-  tenantName: z.string().trim().min(1).max(100).optional(),
-  firstName: z.string().trim().max(50).optional(),
-  lastName: z.string().trim().max(50).optional(),
-  email: z.string().email().optional(),
-  phone: z.string().trim().max(20).optional(),
-  address: z.string().trim().max(500).optional(),
-  websiteUrl: z.string().trim().url().optional().or(z.literal("")),
-  industry: z.string().trim().max(100).optional(),
-  companySize: z.string().trim().max(100).optional(),
-  country: z.string().trim().max(100).optional(),
-  useCase: z.string().trim().max(500).optional(),
-  timezone: z.string().trim().max(50).optional(),
-  username: z
-    .string()
-    .min(4)
-    .regex(/^[a-z0-9_]+$/)
-    .optional(),
-  planId: z.string().cuid().optional(),
-  isActive: z.boolean().optional(),
-  status: z
-    .enum(["PENDING", "ONBOARDING", "ACTIVE", "APPROVED", "BLOCKED"])
-    .optional(),
-  onboardingStep: z.coerce.number().int().min(0).max(10).optional(),
-});
+// ---------------------------------------------------------------
+// List query (strict: unknown params are rejected)
+// ---------------------------------------------------------------
+export const listTenantsQuerySchema = z.preprocess(
+  stripEmpty,
+  z
+    .strictObject({
+      page: z.coerce.number().int().min(1).default(1),
+      limit: z.coerce.number().int().min(1).max(100).default(20),
+      search: z.string().trim().max(100).optional(),
 
-// -- Block tenant (requires reason) --
-export const blockTenantSchema = z.object({
-  reason: z.string().trim().min(5, "Block reason is required").max(500),
-});
+      onboarding: enumOf(ONBOARDING).optional(),
+      account: enumOf(ACCOUNT).optional(),
+      subscription: z
+        .enum([...Object.values(SUBSCRIPTION), "GRACE_PERIOD", "GRACE"])
+        .transform((v) => (v === "GRACE_PERIOD" ? "GRACE" : v))
+        .optional(),
+      autopay: enumOf(AUTOPAY).optional(),
 
-// -- Change status (approve / unblock / deactivate / reactivate) --
-export const changeStatusSchema = z.object({
-  reason: z.string().trim().max(500).optional(),
-});
+      planId: z.string().cuid("Invalid plan ID").optional(),
+      planSource: enumOf(PLAN_SOURCE).optional(),
 
-// -- User management (deactivate / reactivate agent) --
-export const userIdParamSchema = z.object({
-  id: z.string().cuid("Invalid user ID"),
-});
+      createdFrom: dateText("createdFrom").optional(),
+      createdTo: dateText("createdTo", { endOfDay: true }).optional(),
 
-// -- SRAdmin registers a new tenant --
-export const registerTenantSchema = z.object({
-  tenantName: z.string().trim().min(1, "Tenant name is required").max(100),
-  firstName: z.string().trim().min(1, "First name is required").max(50),
-  lastName: z.string().trim().min(1, "Last name is required").max(50),
-  email: z.string().email("Valid email is required"),
-  password: z.string().min(8, "Password must be at least 8 characters"),
-  phone: z.string().trim().min(5, "Phone is required").max(20),
-  companySize: z.string().trim().min(1, "Company size is required"),
-  address: z.string().trim().max(500).optional(),
-  websiteUrl: z.string().trim().url().optional().or(z.literal("")),
-  industry: z.string().trim().max(100).optional(),
-  country: z.string().trim().max(100).optional(),
-  useCase: z.string().trim().max(500).optional(),
-  timezone: z.string().trim().max(50).optional(),
-});
+      neverLoggedIn: flag.optional(),
+      expiringWithinDays: z.coerce.number().int().min(1).max(365).optional(),
+
+      sortBy: z.enum(["createdAt", "lastLoginAt", "tenantName"]).default("createdAt"),
+      sortOrder: z.enum(["asc", "desc"]).default("desc"),
+    })
+    .refine(
+      (q) => !q.createdFrom || !q.createdTo || q.createdFrom <= q.createdTo,
+      { message: "createdFrom must be on or before createdTo", path: ["createdFrom"] },
+    ),
+);

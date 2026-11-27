@@ -89,7 +89,11 @@ const SAFE_TENANT_SELECT = {
 
 // What queries select. The password hash is loaded only so getSetupStatus can
 // see whether a password exists; it is never copied into a response.
-const TENANT_SELECT = { ...SAFE_TENANT_SELECT, password: true };
+const TENANT_SELECT = {
+  ...SAFE_TENANT_SELECT,
+  password: true,
+  tempPasswordExpiresAt: true,
+};
 
 
 // Include V2 subscription fields alongside tenant queries
@@ -218,6 +222,31 @@ const assertCanLogin = (access) => {
   if (!access.canLogin) {
     throw AuthError.fromCode(access.code, access.message);
   }
+};
+
+
+
+// A temporary password (admin-created tenant) is valid for a limited time.
+// Checked only after the password is proven. The way out is "Forgot password"
+// (which clears the flag) or an admin regenerating it.
+const isTempPasswordExpired = (tenant, now = new Date()) =>
+  Boolean(tenant.mustChangePassword) &&
+  tenant.tempPasswordExpiresAt != null &&
+  new Date(tenant.tempPasswordExpiresAt).getTime() <= now.getTime();
+
+
+
+const tempPasswordExpiredError = () =>
+  new AuthError(
+    'Your temporary password has expired. Use "Forgot password" to set a new one, or ask your administrator to issue a new one.',
+    401,
+    "TEMP_PASSWORD_EXPIRED",
+  );
+
+
+
+const assertTempPasswordUsable = (tenant) => {
+  if (isTempPasswordExpired(tenant)) throw tempPasswordExpiredError();
 };
 
 
@@ -619,6 +648,7 @@ export const loginService = async ({
   // -- Account state (only now that the password is proven) --
   const access = accessFor(tenant);
   assertCanLogin(access);
+  assertTempPasswordUsable(tenant);
 
 
   await touchLogin(tenant);
@@ -722,6 +752,13 @@ export const refreshTokenService = async ({ refreshToken }) => {
   if (!access.canLogin) {
     await deleteRefreshToken(refreshToken).catch(() => {});
     throw AuthError.fromCode(access.code, access.message);
+  }
+
+
+
+  if (isTempPasswordExpired(tenant)) {
+    await deleteRefreshToken(refreshToken).catch(() => {});
+    throw tempPasswordExpiredError();
   }
 
 
