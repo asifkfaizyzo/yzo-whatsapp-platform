@@ -127,7 +127,7 @@ const TENANT_DETAIL_SELECT = {
 // ---------------------------------------------------------------
 const subIs = (where) => ({ subscription: { is: where } });
 
-const subscriptionStateWhere = (value, now) => {
+export const subscriptionStateWhere = (value, now) => {
   switch (value) {
     case "NONE":
       return {
@@ -175,7 +175,7 @@ const subscriptionStateWhere = (value, now) => {
 };
 
 // TRIALING or ACTIVE with the paid period ending within N days.
-const expiringWhere = (days, now) =>
+export const expiringWhere = (days, now) =>
   subIs({
     subscriptionStatus: { in: [SUBSCRIPTION.TRIALING, SUBSCRIPTION.ACTIVE] },
     planPeriodEnd: { gte: now, lte: new Date(now.getTime() + days * DAY_MS) },

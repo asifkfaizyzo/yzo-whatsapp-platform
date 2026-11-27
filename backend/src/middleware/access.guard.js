@@ -40,8 +40,6 @@ const SUBSCRIPTION_SELECT = {
   autopayStatus: true,
   cancelRequestedAt: true,
   dataDeletionDate: true,
-  pendingPlanId: true,
-  pendingBillingCycle: true,
 };
 
 const NO_SUBSCRIPTION = Object.freeze({
@@ -57,8 +55,6 @@ const NO_SUBSCRIPTION = Object.freeze({
   autopayStatus: "NOT_APPLICABLE",
   cancelRequestedAt: null,
   dataDeletionDate: null,
-  pendingPlanId: null,
-  pendingBillingCycle: null,
 });
 
 // Safe owner fields only: no password, no integration secrets.

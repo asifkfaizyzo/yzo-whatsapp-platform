@@ -6,6 +6,7 @@ import {
   lockTenant,
   lockSubscription,
   activatePlanAccess,
+  cancelPlanMandateForAssignment,
   startTrialAccess,
   queueMandateCancels,
   setPlanAutopay,
@@ -365,11 +366,24 @@ export async function fulfillPayment({
   offlineMethod = null,
   offlineReference = null,
   recordedBy = null,
+  // Admin "Assign plan" with payment: { periodEnd: Date, graceDaysOverride?: number | null }.
+  // Offline only. Activates as ADMIN_ASSIGNED on the admin's end date and stops the live plan mandate.
+  assignment = null,
   meta = {},
 }) {
   const now = new Date();
   const isOffline = source === "OFFLINE";
   const paymentSource = isOffline ? "OFFLINE" : razorpaySubscriptionId ? "AUTOPAY" : "ONLINE";
+
+  if (assignment) {
+    const end = assignment.periodEnd;
+    if (!isOffline) {
+      throw new HttpError(400, "A plan assignment can only be recorded with an offline payment", "INVALID_ASSIGNMENT");
+    }
+    if (!(end instanceof Date) || Number.isNaN(end.getTime())) {
+      throw new HttpError(400, "A plan assignment with payment needs an end date", "INVALID_ASSIGNMENT");
+    }
+  }
 
   const result = await prisma.$transaction(async (tx) => {
     // Lock first, read after, so activation periods are computed from current data.
@@ -552,13 +566,17 @@ export async function fulfillPayment({
     let flag = null;
     let flagNote = null;
 
+    if (assignment && product.purchaseType !== "PLAN") {
+      return record("NO_INTENT", "A plan assignment was attached to a purchase that is not a plan");
+    }
+
     if (purchaseType === "PLAN") {
       planRecord = product.planId
         ? await tx.subscriptionPlan.findUnique({ where: { id: product.planId } })
         : null;
       if (!planRecord) return record("NO_INTENT", "The purchased plan no longer exists");
 
-      if (planRecord.status !== "ACTIVE") {
+      if (!assignment && planRecord.status === "ARCHIVED") {
         flag = "PLAN_ARCHIVED";
         flagNote = `Plan "${planRecord.name}" was ${planRecord.status} after checkout started; fulfilled as paid`;
       }
@@ -755,9 +773,19 @@ export async function fulfillPayment({
     });
 
     if (purchaseType === "PLAN") {
-      const period = computeActivationPeriod(sub, planCycle, now);
+      const period = assignment
+        ? { periodStart: now, periodEnd: assignment.periodEnd }
+        : computeActivationPeriod(sub, planCycle, now);
       periodStart = period.periodStart;
       periodEnd = period.periodEnd;
+
+      // Admin assignment: the live plan mandate must stop before the new plan starts,
+      // otherwise it would keep charging the old plan.
+      if (assignment) {
+        const stopped = await cancelPlanMandateForAssignment(tx, tenantId);
+        queuedCancels.push(...stopped.cancels);
+        cancelQueued = stopped.cancels.length > 0;
+      }
 
       const activation = await activatePlanAccess(
         tx,
@@ -768,7 +796,8 @@ export async function fulfillPayment({
           billingCycle: planCycle,
           periodStart,
           periodEnd,
-          planSource: PLAN_SOURCE.PURCHASE,
+          planSource: assignment ? PLAN_SOURCE.ADMIN_ASSIGNED : PLAN_SOURCE.PURCHASE,
+          graceDaysOverride: assignment?.graceDaysOverride, // undefined keeps the tenant's current override
           moneyReceived: true,
         },
         now,
@@ -1022,6 +1051,7 @@ export async function fulfillPayment({
         quantity,
         amount: invoice.amount,
         renewal: result.wasRenewal,
+        adminAssigned: Boolean(assignment),
         flag: result.flag,
         razorpayPaymentId,
         razorpayOrderId,

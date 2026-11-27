@@ -1,9 +1,10 @@
 // backend/src/modules/email/templates/index.js (do not remove this comment)
 
+
 /**
  * Email Template Registry
  *
- * Barrel file that re-exports all 25 email template functions.
+ * Barrel file that re-exports all email template functions.
  * Each template is a pure function: (context) => { subject, html }
  *
  * Usage:
@@ -16,9 +17,11 @@
  *   const { subject, html } = template(context);
  */
 
+
 // ── AUTH ──
 export { default as passwordReset } from "./passwordReset.js";
 export { default as otpVerification } from "./otpVerification.js";
+
 
 // ── BILLING ──
 export { default as invoice } from "./invoice.js";
@@ -35,7 +38,9 @@ export { default as trialExpiring } from "./trialExpiring.js";
 export { default as trialDeleted } from "./trialDeleted.js";
 export { default as addonPurchased } from "./addonPurchased.js";
 export { default as subscriptionExtended } from "./subscriptionExtended.js";
-export { default as scheduledPlanChangeCancelled } from "./scheduledPlanChangeCancelled.js";
+export { default as subscriptionBlocked } from "./subscriptionBlocked.js";
+export { default as subscriptionUnblocked } from "./subscriptionUnblocked.js";
+
 
 // ── NOTIFICATION ──
 export { default as ticketCreated } from "./ticketCreated.js";
@@ -49,6 +54,7 @@ export { default as enterpriseLeadConfirmation } from "./enterpriseLeadConfirmat
 export { default as enterpriseLeadNotification } from "./enterpriseLeadNotification.js";
 export { default as enterpriseActivation } from "./enterpriseActivation.js";
 
+
 // ── SYSTEM ──
 export { default as tenantWelcome } from "./tenantWelcome.js";
 export { default as whatsappStatus } from "./whatsappStatus.js";
@@ -61,6 +67,7 @@ export { default as subscriptionResumed } from "./subscriptionResumed.js";
 export { default as systemDeletionConfirmation } from "./systemDeletionConfirmation.js";
 export { default as accountBlocked } from "./accountBlocked.js";
 export { default as tenantTempPassword } from "./tenantTempPassword.js";
+
 
 // ── Dynamic Dispatch Map ──
 // Keys match the EmailCategory enum + action name for programmatic lookup.
@@ -101,12 +108,15 @@ import trialExpiring from "./trialExpiring.js";
 import trialDeleted from "./trialDeleted.js";
 import addonPurchased from "./addonPurchased.js";
 import subscriptionExtended from "./subscriptionExtended.js";
-import scheduledPlanChangeCancelled from "./scheduledPlanChangeCancelled.js";
+import subscriptionBlocked from "./subscriptionBlocked.js";
+import subscriptionUnblocked from "./subscriptionUnblocked.js";
+
 
 export const EMAIL_TEMPLATES = {
   // Auth
   PASSWORD_RESET: passwordReset,
   OTP_VERIFICATION: otpVerification,
+
 
   // Billing
   INVOICE: invoice,
@@ -123,7 +133,9 @@ export const EMAIL_TEMPLATES = {
   TRIAL_DELETED: trialDeleted,
   ADDON_PURCHASED: addonPurchased,
   SUBSCRIPTION_EXTENDED: subscriptionExtended,
-  SCHEDULED_PLAN_CHANGE_CANCELLED: scheduledPlanChangeCancelled,
+  SUBSCRIPTION_BLOCKED: subscriptionBlocked,
+  SUBSCRIPTION_UNBLOCKED: subscriptionUnblocked,
+
 
   // Notification
   TICKET_CREATED: ticketCreated,
@@ -136,6 +148,7 @@ export const EMAIL_TEMPLATES = {
   ENTERPRISE_LEAD_CONFIRMATION: enterpriseLeadConfirmation,
   ENTERPRISE_LEAD_NOTIFICATION: enterpriseLeadNotification,
   ENTERPRISE_ACTIVATION: enterpriseActivation,
+
 
   // System
   TENANT_WELCOME: tenantWelcome,
@@ -150,6 +163,7 @@ export const EMAIL_TEMPLATES = {
   ACCOUNT_BLOCKED: accountBlocked,
   TENANT_TEMP_PASSWORD: tenantTempPassword,
 };
+
 
 /**
  * Look up a template function by its registry key.

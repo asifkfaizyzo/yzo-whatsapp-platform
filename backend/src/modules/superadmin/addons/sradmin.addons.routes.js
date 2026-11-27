@@ -14,15 +14,17 @@ import {
 
 const router = express.Router();
 
+router.use(authenticate, requireSRAdmin);
+
 // Static paths BEFORE "/:id"
-router.patch("/reorder", authenticate, requireSRAdmin, reorderAddOns);
+router.patch("/reorder", reorderAddOns);
 
-router.get("/", authenticate, requireSRAdmin, listAddOns);
-router.post("/", authenticate, requireSRAdmin, createAddOn);
+router.get("/", listAddOns);
+router.post("/", createAddOn);
 
-router.get("/:id", authenticate, requireSRAdmin, getAddOn);
-router.put("/:id", authenticate, requireSRAdmin, updateAddOn);
-router.delete("/:id", authenticate, requireSRAdmin, deleteAddOn);
-router.patch("/:id/toggle-status", authenticate, requireSRAdmin, toggleAddOnStatus);
+router.get("/:id", getAddOn);
+router.put("/:id", updateAddOn);
+router.delete("/:id", deleteAddOn);
+router.patch("/:id/toggle-status", toggleAddOnStatus);
 
 export default router;

@@ -21,7 +21,7 @@ import { startOrderWebhookWorker } from "./cron/workers/order-webhook.worker.js"
 import { startBroadcastWorker } from "./cron/workers/broadcast.worker.js";
 import { startCallMediaWorker } from "./cron/workers/call-media.worker.js";
 import { startCleanupWorker } from "./cron/jobs/abandoned-accounts.job.js";
-import "./cron/jobs/expired-subscriptions.job.js";
+// import "./cron/jobs/expired-subscriptions.job.js"; // disabled until the B8 rewrite
 import "./cron/jobs/expiry-reminders.job.js";
 import "./cron/jobs/data-deletion.job.js";
 import { startAuditCleanupJob } from "./cron/jobs/audit-cleanup.job.js";

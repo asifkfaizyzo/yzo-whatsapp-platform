@@ -30,7 +30,7 @@ model SubscriptionPlan {
   trialDays               Int            @default(14)
   trialRequiresCard       Boolean        @default(false)
 
-  // Razorpay plan IDs — nulled on price change, lazily recreated
+  // Razorpay plan IDs — created lazily at first checkout. Price is locked while a plan is in use; a plan with no references may have them reset.
   razorpayMonthlyPlanId   String?
   razorpayQuarterlyPlanId String?
   razorpayAnnualPlanId    String?
@@ -40,7 +40,7 @@ model SubscriptionPlan {
   entitlements            Json           @default("{}")
 
   tenantSubscriptions     TenantSubscription[] @relation("CurrentPlan")
-  pendingSubscriptions    TenantSubscription[] @relation("PendingPlan") // scheduled plan changes targeting this plan
+  
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -68,11 +68,6 @@ model TenantSubscription {
   billingCycle         BillingCycle        @default(MONTHLY)
   currentPlan          String?             // plan name snapshot for emails/display
 
-  // Scheduled plan change: applied at planPeriodEnd (no proration).
-  // Cleared when applied, cancelled by the tenant, or the subscription expires.
-  pendingPlanId        String?
-  pendingPlan          SubscriptionPlan?   @relation("PendingPlan", fields: [pendingPlanId], references: [id], onDelete: SetNull)
-  pendingBillingCycle  BillingCycle?
 
   // Lifecycle (stored: NONE | TRIALING | ACTIVE | BLOCKED | EXPIRED)
   subscriptionStatus   SubscriptionStatus  @default(NONE)
@@ -91,7 +86,7 @@ model TenantSubscription {
   gracePeriodDays      Int?                // per-tenant override; null = PlatformSettings.defaultGraceDays
   graceEndsAt          DateTime?
   graceDebtDays        Int                 @default(0)
-  graceDebtPlanPrice   Int?                // paise, monthly-equivalent snapshot monthly-equivalent price snapshot at block time
+  graceDebtPlanPrice   Int?                // paise, monthly-equivalent price snapshot at block time
 
   // SuperAdmin per-tenant entitlement overrides
   customLimitsOverride Json?               @default("{}")
@@ -127,7 +122,6 @@ model TenantSubscription {
 
   @@index([razorpayAccountId])
   @@index([planId])
-  @@index([pendingPlanId])
   @@index([subscriptionStatus])
   @@index([planPeriodEnd])
   @@index([graceEndsAt])

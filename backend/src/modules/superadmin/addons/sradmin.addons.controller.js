@@ -1,6 +1,7 @@
 // backend/src/modules/superadmin/addons/sradmin.addons.controller.js (do not remove this comment)
+import logger from "../../../config/logger.js";
+import { HttpError } from "../../../lib/utils/http.error.js";
 import { extractRequestMeta } from "../../../lib/utils/request.meta.js";
-import { parseOrThrow, sendError } from "../../../lib/utils/http.error.js";
 import {
   createAddOnSchema,
   updateAddOnSchema,
@@ -18,107 +19,108 @@ import {
   deleteAddOnService,
 } from "./sradmin.addons.service.js";
 
-const getActor = (req) => ({
+const actorOf = (req) => ({
   id: req.srAdmin.id,
   name: req.srAdmin.name,
   email: req.srAdmin.email,
 });
 
-// GET /sradmin/addons
-export const listAddOns = async (req, res) => {
+const ok = (res, status, message, data, extra = {}) =>
+  res.status(status).json({ success: true, message, data, ...extra });
+
+const parse = (schema, input) => {
+  const result = schema.safeParse(input);
+  if (!result.success) {
+    throw new HttpError(
+      400,
+      "Validation failed",
+      result.error.issues.map((i) => ({ field: i.path.join("."), message: i.message })),
+    );
+  }
+  return result.data;
+};
+
+const handle = (fn) => async (req, res) => {
   try {
-    const query = parseOrThrow(listAddOnsQuerySchema, req.query);
-    const data = await listAddOnsService(query);
-    return res.json({ success: true, message: "Add-ons fetched", data });
-  } catch (error) {
-    return sendError(res, error);
+    await fn(req, res);
+  } catch (err) {
+    const status = err.statusCode ?? err.status ?? 500;
+    if (status >= 500) {
+      logger.error("[sradmin.addons] unexpected error", {
+        error: err.message,
+        stack: err.stack,
+      });
+      return res.status(500).json({ success: false, message: "Something went wrong" });
+    }
+    return res.status(status).json({
+      success: false,
+      message: err.message,
+      ...(err.code ? { code: err.code } : {}),
+      ...(err.details ? { errors: err.details } : {}),
+    });
   }
 };
+
+// GET /sradmin/addons
+export const listAddOns = handle(async (req, res) => {
+  const query = parse(listAddOnsQuerySchema, req.query);
+  const data = await listAddOnsService(query);
+  return ok(res, 200, "Add-ons fetched", data);
+});
 
 // GET /sradmin/addons/:id
-export const getAddOn = async (req, res) => {
-  try {
-    const { id } = parseOrThrow(addOnIdParamSchema, req.params);
-    const data = await getAddOnByIdService(id);
-    return res.json({ success: true, message: "Add-on fetched", data });
-  } catch (error) {
-    return sendError(res, error);
-  }
-};
+export const getAddOn = handle(async (req, res) => {
+  const { id } = parse(addOnIdParamSchema, req.params);
+  const data = await getAddOnByIdService(id);
+  return ok(res, 200, "Add-on fetched", data);
+});
 
 // POST /sradmin/addons
-export const createAddOn = async (req, res) => {
-  try {
-    const body = parseOrThrow(createAddOnSchema, req.body);
-    const data = await createAddOnService(body, getActor(req), extractRequestMeta(req));
-    return res.status(201).json({ success: true, message: "Add-on created", data });
-  } catch (error) {
-    return sendError(res, error);
-  }
-};
+export const createAddOn = handle(async (req, res) => {
+  const body = parse(createAddOnSchema, req.body);
+  const data = await createAddOnService(body, actorOf(req), extractRequestMeta(req));
+  return ok(res, 201, "Add-on created", data);
+});
 
 // PUT /sradmin/addons/:id
-export const updateAddOn = async (req, res) => {
-  try {
-    const { id } = parseOrThrow(addOnIdParamSchema, req.params);
-    const body = parseOrThrow(updateAddOnSchema, req.body);
-    const { addOn, impact } = await updateAddOnService(
-      id,
-      body,
-      getActor(req),
-      extractRequestMeta(req),
-    );
-
-    let message = impact.changed ? "Add-on updated" : "No changes detected";
-    if (impact.changed && impact.entitlementChanged && impact.activeSubscribers > 0) {
-      message += ` — entitlement change applies immediately to ${impact.activeSubscribers} active holder(s)`;
-    }
-    return res.json({ success: true, message, data: addOn, impact });
-  } catch (error) {
-    return sendError(res, error);
-  }
-};
+export const updateAddOn = handle(async (req, res) => {
+  const { id } = parse(addOnIdParamSchema, req.params);
+  const body = parse(updateAddOnSchema, req.body);
+  const { addOn, impact } = await updateAddOnService(
+    id,
+    body,
+    actorOf(req),
+    extractRequestMeta(req),
+  );
+  return ok(res, 200, impact.changed ? "Add-on updated" : "No changes detected", addOn, {
+    impact,
+  });
+});
 
 // PATCH /sradmin/addons/:id/toggle-status
-export const toggleAddOnStatus = async (req, res) => {
-  try {
-    const { id } = parseOrThrow(addOnIdParamSchema, req.params);
-    const { addOn, impact } = await toggleAddOnStatusService(
-      id,
-      getActor(req),
-      extractRequestMeta(req),
-    );
-    return res.json({
-      success: true,
-      message: addOn.isActive
-        ? "Add-on activated — available for purchase"
-        : `Add-on deactivated — hidden from purchase; ${impact.activeSubscribers} existing holder(s) keep it until their period ends`,
-      data: addOn,
-      impact,
-    });
-  } catch (error) {
-    return sendError(res, error);
-  }
-};
+export const toggleAddOnStatus = handle(async (req, res) => {
+  const { id } = parse(addOnIdParamSchema, req.params);
+  const { addOn, impact } = await toggleAddOnStatusService(
+    id,
+    actorOf(req),
+    extractRequestMeta(req),
+  );
+  const message = addOn.isActive
+    ? "Add-on activated. It is available for purchase."
+    : `Add-on deactivated. It is hidden from new purchases; ${impact.activeSubscribers} existing holder(s) are unaffected.`;
+  return ok(res, 200, message, addOn, { impact });
+});
 
 // PATCH /sradmin/addons/reorder
-export const reorderAddOns = async (req, res) => {
-  try {
-    const { orderedIds } = parseOrThrow(reorderAddOnsSchema, req.body);
-    const data = await reorderAddOnsService(orderedIds, getActor(req), extractRequestMeta(req));
-    return res.json({ success: true, message: "Add-ons reordered", data });
-  } catch (error) {
-    return sendError(res, error);
-  }
-};
+export const reorderAddOns = handle(async (req, res) => {
+  const { orderedIds } = parse(reorderAddOnsSchema, req.body);
+  const data = await reorderAddOnsService(orderedIds, actorOf(req), extractRequestMeta(req));
+  return ok(res, 200, "Add-ons reordered", data);
+});
 
 // DELETE /sradmin/addons/:id
-export const deleteAddOn = async (req, res) => {
-  try {
-    const { id } = parseOrThrow(addOnIdParamSchema, req.params);
-    const data = await deleteAddOnService(id, getActor(req), extractRequestMeta(req));
-    return res.json({ success: true, message: "Add-on deleted", data });
-  } catch (error) {
-    return sendError(res, error);
-  }
-};
+export const deleteAddOn = handle(async (req, res) => {
+  const { id } = parse(addOnIdParamSchema, req.params);
+  const data = await deleteAddOnService(id, actorOf(req), extractRequestMeta(req));
+  return ok(res, 200, "Add-on deleted", data);
+});

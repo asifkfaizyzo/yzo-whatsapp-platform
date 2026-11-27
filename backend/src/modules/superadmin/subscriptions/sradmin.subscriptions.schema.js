@@ -6,20 +6,15 @@ import {
   CHANNEL_CATALOG,
 } from "../../../lib/entitlements/registry.js";
 
+
 const idString = z.string().trim().min(1).max(64);
 const optionalReason = z.string().trim().max(500).optional();
 const requiredReason = z.string().trim().min(3).max(500);
 const isoDate = z.iso.datetime({ offset: true });
+const notInFuture = (v) => new Date(v).getTime() <= Date.now() + 60_000;
+
 
 export const BILLING_CYCLES = ["MONTHLY", "QUARTERLY", "ANNUAL"];
-export const SUBSCRIPTION_STATUSES = [
-  "trialing",
-  "active",
-  "cancel_at_period_end",
-  "payment_failed",
-  "expired",
-  "paused",
-];
 export const OFFLINE_PAYMENT_METHODS = [
   "offline_bank_transfer",
   "cash",
@@ -29,95 +24,128 @@ export const OFFLINE_PAYMENT_METHODS = [
   "neft",
   "rtgs",
 ];
-
+const PLAN_SOURCES = ["TRIAL", "PURCHASE", "ADMIN_ASSIGNED"];
 const cycle = z.enum(BILLING_CYCLES);
 
-const twoDecimals = (v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-6;
 
 // ── Params / query ───────────────────────────────────────────────────────────
-export const tenantParamSchema = z.object({ tenantId: idString });
-export const tenantAddOnParamSchema = z.object({
+export const tenantParamSchema = z.strictObject({ tenantId: idString });
+export const tenantAddOnParamSchema = z.strictObject({
   tenantId: idString,
   tenantAddOnId: idString,
 });
 
-export const listQuerySchema = z.object({
+
+export const listQuerySchema = z.strictObject({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
-  status: z.enum(SUBSCRIPTION_STATUSES).optional(),
+  subscription: z
+    .enum(["NONE", "TRIALING", "ACTIVE", "GRACE", "GRACE_PERIOD", "BLOCKED", "EXPIRED"])
+    .optional()
+    .transform((v) => (v === "GRACE_PERIOD" ? "GRACE" : v)),
   planId: idString.optional(),
+  planSource: z.enum(PLAN_SOURCES).optional(),
   search: z.string().trim().max(100).optional(),
   expiringWithinDays: z.coerce.number().int().min(1).max(365).optional(),
   sortBy: z.enum(["updatedAt", "planPeriodEnd"]).default("updatedAt"),
   sortOrder: z.enum(["asc", "desc"]).default("desc"),
 });
 
-// ── Lifecycle bodies ─────────────────────────────────────────────────────────
-export const extendSchema = z.strictObject({
-  days: z.number().int().min(1).max(3650),
-  reason: optionalReason,
+
+// ── Assign plan (§3.3) ───────────────────────────────────────────────────────
+const paymentSchema = z.strictObject({
+  method: z.enum(OFFLINE_PAYMENT_METHODS),
+  reference: z.string().trim().min(3).max(64),
+  // Integer paise, GST included. Omitted = the plan's GST-inclusive price for the cycle.
+  amountPaise: z.number().int().min(1).max(1_000_000_000).optional(),
+  paidAt: isoDate.refine(notInFuture, "paidAt cannot be in the future").optional(),
 });
 
-export const extendTrialSchema = z.strictObject({
-  days: z.number().int().min(1).max(365),
-  reason: optionalReason,
-});
 
-export const changePlanSchema = z.discriminatedUnion("mode", [
-  z.strictObject({
-    mode: z.literal("IMMEDIATE"),
+export const assignPlanSchema = z
+  .strictObject({
     planId: idString,
-    billingCycle: cycle.optional(),
-    detachAutopay: z.boolean().default(false),
+    billingCycle: cycle.default("MONTHLY"),
+    periodEnd: isoDate.optional(),
+    noExpiry: z.boolean().default(false),
+    paymentReceived: z.boolean(),
+    payment: paymentSchema.optional(),
+    // undefined keeps the tenant's current override, null clears it, 0 = no grace.
+    graceDays: z.number().int().min(0).max(365).nullable().optional(),
     reason: optionalReason,
-  }),
-  z.strictObject({
-    mode: z.literal("AT_PERIOD_END"),
-    planId: idString,
-    billingCycle: cycle.optional(),
+  })
+  .superRefine((v, ctx) => {
+    const add = (path, message) => ctx.addIssue({ code: "custom", path: [path], message });
+    if (v.noExpiry && v.periodEnd) add("periodEnd", "Choose an end date or no expiry, not both");
+    if (!v.noExpiry && !v.periodEnd) add("periodEnd", "Enter an end date, or choose no expiry");
+    if (v.paymentReceived) {
+      if (!v.payment) add("payment", "Payment details are required when payment is received");
+      if (v.noExpiry) add("noExpiry", "A plan with payment needs an end date");
+    } else if (v.payment) {
+      add("payment", "Remove the payment details when no payment was received");
+    }
+  });
+
+
+// ── Other lifecycle bodies ───────────────────────────────────────────────────
+export const extendSchema = z
+  .strictObject({
+    days: z.number().int().min(1).max(3650).optional(),
+    newPeriodEnd: isoDate.optional(),
     reason: optionalReason,
-  }),
-  z.strictObject({
-    mode: z.literal("CLEAR_PENDING"),
-    reason: optionalReason,
-  }),
-]);
+  })
+  .superRefine((v, ctx) => {
+    const both = v.days != null && v.newPeriodEnd != null;
+    const none = v.days == null && v.newPeriodEnd == null;
+    if (both || none) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["days"],
+        message: "Send exactly one of days or newPeriodEnd",
+      });
+    }
+  });
 
-export const manualActivateSchema = z.strictObject({
-  planId: idString,
-  billingCycle: cycle.default("MONTHLY"),
-  amount: z
-    .number()
-    .positive()
-    .max(10_000_000)
-    .refine(twoDecimals, "amount supports at most 2 decimal places"),
-  durationDays: z.number().int().min(1).max(3650).optional(),
-  paymentMethod: z.enum(OFFLINE_PAYMENT_METHODS),
-  paymentRef: z.string().trim().min(3).max(64),
-  paidAt: isoDate
-    .refine((v) => new Date(v).getTime() <= Date.now() + 60_000, "paidAt cannot be in the future")
-    .optional(),
-  carryOverRemainingDays: z.boolean().default(true),
-  notes: optionalReason,
-});
 
-export const pauseSchema = z.strictObject({ reason: optionalReason });
-
-export const reactivateSchema = z.strictObject({
-  days: z.number().int().min(1).max(3650).optional(),
-  planId: idString.optional(),
-  billingCycle: cycle.optional(),
-  activateAs: z.enum(["TRIAL", "ACTIVE"]).optional(),
+export const graceSchema = z.strictObject({
+  days: z.number().int().min(1).max(365), // lengthen only; enforced by the writer
   reason: optionalReason,
 });
 
-export const expireSchema = z.strictObject({ reason: requiredReason });
+
+export const blockSchema = z.strictObject({ reason: requiredReason });
+export const unblockSchema = z.strictObject({ reason: optionalReason });
+
+
+
+// ── Migrate a subscriber to another plan ─────────────────────────────────────
+// Two calls: dryRun:true returns the preview, then the real call must echo the
+// price the admin saw. The server refuses if the plan's price changed in between.
+export const migratePlanSchema = z
+  .strictObject({
+    planId: idString,
+    billingCycle: cycle.optional(), // omitted = keep the tenant's current cycle
+    dryRun: z.boolean().default(false),
+    expectedAmountPaise: z.number().int().min(1).max(1_000_000_000).optional(),
+    reason: optionalReason,
+  })
+  .superRefine((v, ctx) => {
+    if (!v.dryRun && v.expectedAmountPaise == null) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["expectedAmountPaise"],
+        message: "Preview first (dryRun) and send the price you confirmed",
+      });
+    }
+  });
+
 
 // ── Overrides ────────────────────────────────────────────────────────────────
 const CATALOG_BY_KEY = {
   allowedChannels: CHANNEL_CATALOG,
   allowedIntegrations: INTEGRATION_CATALOG,
 };
+
 
 const valueSchemaFor = (key, meta) => {
   switch (meta.type) {
@@ -128,7 +156,6 @@ const valueSchemaFor = (key, meta) => {
     case "STRING_ARRAY": {
       const catalog = CATALOG_BY_KEY[key];
       if (!catalog) {
-        // Fail fast at boot, same policy as the plans schema.
         throw new Error(`No catalog mapped for STRING_ARRAY entitlement "${key}"`);
       }
       return z
@@ -140,34 +167,28 @@ const valueSchemaFor = (key, meta) => {
   }
 };
 
+
 const limitsShape = Object.fromEntries(
   Object.entries(ENTITLEMENT_REGISTRY).map(([key, meta]) => [
     key,
     valueSchemaFor(key, meta).optional(),
-  ])
+  ]),
 );
+
 
 export const updateLimitsSchema = z.strictObject({
   limits: z.strictObject(limitsShape), // {} clears every override
   reason: optionalReason,
 });
 
-export const updateGraceSchema = z.strictObject({
-  gracePeriodDays: z.number().int().min(0).max(90).nullable(), // null = platform default
-  reason: optionalReason,
-});
-
-export const updateFreeUntilSchema = z.strictObject({
-  freeUntilDate: isoDate.nullable(), // null clears
-  reason: optionalReason,
-});
 
 // ── Add-on grants ────────────────────────────────────────────────────────────
 export const grantAddOnSchema = z.strictObject({
   addOnId: idString,
   quantity: z.number().int().min(1).max(1000).default(1),
-  expiresAt: isoDate.nullable().optional(), // null/omitted = until revoked
+  expiresAt: isoDate.nullable().optional(), // null / omitted = until revoked
   reason: optionalReason,
 });
+
 
 export const revokeAddOnSchema = z.strictObject({ reason: optionalReason });

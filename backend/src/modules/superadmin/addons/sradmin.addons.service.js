@@ -3,9 +3,11 @@ import prisma from "../../../config/prisma.js";
 import { HttpError } from "../../../lib/utils/http.error.js";
 import { logAdminAction, buildChangeSet } from "../../../lib/utils/admin.audit.js";
 import { ENTITLEMENT_REGISTRY } from "../../../lib/entitlements/registry.js";
+import { ADDON_STATUS } from "../../../lib/access/index.js";
 import { ENTITLEMENT_CATALOGS } from "../plans/sradmin.plans.schema.js";
 
 const MAX_INT = 2147483647;
+const LIVE_MANDATE_STATES = ["PENDING", "ENABLED", "PAUSED"];
 const AUDITED_FIELDS = [
   "name",
   "description",
@@ -19,6 +21,16 @@ const AUDITED_FIELDS = [
 // ─────────────────────────────────────────────
 // Helpers
 // ─────────────────────────────────────────────
+
+/** Domain refusal: an HttpError that also carries a machine-readable code. */
+const refuse = (status, code, message, details = null) => {
+  const err = new HttpError(status, message, details);
+  err.code = code;
+  return err;
+};
+
+/** Paise to a display string for audit descriptions, e.g. 49900 -> "499.00". */
+const rupees = (paise) => (paise / 100).toFixed(2);
 
 /**
  * Semantic validation against the entitlement registry.
@@ -61,7 +73,7 @@ const normalizeAddOnRules = ({ type, billingCycle, entitlementKey, entitlementVa
       if (!catalog) {
         throw new HttpError(
           500,
-          `No catalog is registered for "${entitlementKey}" — update ENTITLEMENT_CATALOGS`,
+          `No catalog is registered for "${entitlementKey}"; update ENTITLEMENT_CATALOGS`,
         );
       }
       if (!Array.isArray(entitlementValue) || entitlementValue.length === 0) {
@@ -106,46 +118,102 @@ const normalizeAddOnRules = ({ type, billingCycle, entitlementKey, entitlementVa
   return { billingCycle: cycle, entitlementValue: normalizedValue };
 };
 
-const getCountsByAddOn = async (ids) => {
-  if (!ids.length) return {};
-  const rows = await prisma.tenantAddOn.groupBy({
-    by: ["addOnId", "status"],
-    where: { addOnId: { in: ids } },
+const emptyUsage = () => ({
+  liveHolders: 0,
+  activeMandates: 0,
+  pendingCheckouts: 0,
+  holdersEver: 0,
+  paymentsEver: 0,
+  invoicesEver: 0,
+  intentsEver: 0,
+  editLocked: false,
+  hasHistory: false,
+});
+
+const countBy = async (delegate, where) => {
+  const rows = await delegate.groupBy({
+    by: ["addOnId"],
+    where,
     _count: { _all: true },
   });
-  const map = {};
-  for (const r of rows) {
-    const entry = (map[r.addOnId] ||= { active: 0, total: 0 });
-    entry.total += r._count._all;
-    if (r.status === "active" || r.status === "cancel_at_period_end") {
-      entry.active += r._count._all;
-    }
-  }
-  return map;
+  return new Map(rows.map((r) => [r.addOnId, r._count._all]));
 };
 
-const serializeAddOn = (addOn, counts = {}) => {
+/**
+ * Usage and lock figures for a set of add-ons, in a fixed number of queries.
+ *
+ *  editLocked = liveHolders + activeMandates + pendingCheckouts > 0
+ *    liveHolders      TenantAddOn ACTIVE and not past its expiry
+ *    activeMandates   any TenantAddOn whose mandate is PENDING / ENABLED / PAUSED
+ *    pendingCheckouts SubscriptionIntent PENDING and not yet expired
+ *  hasHistory = any holder, payment, invoice or intent ever referenced the add-on
+ */
+export const getAddOnUsageMap = async (ids, db = prisma, now = new Date()) => {
+  const usage = {};
+  for (const id of ids) usage[id] = emptyUsage();
+  if (!ids.length) return usage;
+
+  const inIds = { in: ids };
+  const [holders, live, mandates, pending, intents, payments, invoices] = await Promise.all([
+    countBy(db.tenantAddOn, { addOnId: inIds }),
+    countBy(db.tenantAddOn, {
+      addOnId: inIds,
+      status: ADDON_STATUS.ACTIVE,
+      OR: [{ expiresAt: null }, { expiresAt: { gte: now } }],
+    }),
+    countBy(db.tenantAddOn, {
+      addOnId: inIds,
+      autopayStatus: { in: LIVE_MANDATE_STATES },
+    }),
+    countBy(db.subscriptionIntent, {
+      addOnId: inIds,
+      status: "PENDING",
+      expiresAt: { gte: now },
+    }),
+    countBy(db.subscriptionIntent, { addOnId: inIds }),
+    countBy(db.payment, { addOnId: inIds }),
+    countBy(db.invoice, { addOnId: inIds }),
+  ]);
+
+  for (const id of ids) {
+    const u = usage[id];
+    u.holdersEver = holders.get(id) ?? 0;
+    u.liveHolders = live.get(id) ?? 0;
+    u.activeMandates = mandates.get(id) ?? 0;
+    u.pendingCheckouts = pending.get(id) ?? 0;
+    u.intentsEver = intents.get(id) ?? 0;
+    u.paymentsEver = payments.get(id) ?? 0;
+    u.invoicesEver = invoices.get(id) ?? 0;
+    u.editLocked = u.liveHolders + u.activeMandates + u.pendingCheckouts > 0;
+    u.hasHistory = u.holdersEver + u.paymentsEver + u.invoicesEver + u.intentsEver > 0;
+  }
+  return usage;
+};
+
+const serializeAddOn = (addOn, usage = emptyUsage()) => {
   const meta = ENTITLEMENT_REGISTRY[addOn.entitlementKey];
   return {
     ...addOn,
     entitlementLabel: meta?.label ?? addOn.entitlementKey,
     entitlementUnit: meta?.unit ?? null,
     entitlementImplemented: meta?.implemented ?? false,
-    activeSubscribers: counts.active ?? 0,
-    totalPurchases: counts.total ?? 0,
+    activeSubscribers: usage.liveHolders,
+    totalPurchases: usage.holdersEver,
+    locks: {
+      editLocked: usage.editLocked,
+      liveHolders: usage.liveHolders,
+      activeMandates: usage.activeMandates,
+      pendingCheckouts: usage.pendingCheckouts,
+      canDelete: !usage.hasHistory,
+    },
   };
 };
 
-const findAddOnOrThrow = async (id) => {
-  const addOn = await prisma.planAddOn.findUnique({ where: { id } });
+const findAddOnOrThrow = async (id, db = prisma) => {
+  const addOn = await db.planAddOn.findUnique({ where: { id } });
   if (!addOn) throw new HttpError(404, "Add-on not found");
   return addOn;
 };
-
-const countActiveHolders = (addOnId) =>
-  prisma.tenantAddOn.count({
-    where: { addOnId, status: { in: ["active", "cancel_at_period_end"] } },
-  });
 
 const auditTarget = (addOn) => ({
   targetId: addOn.id,
@@ -171,18 +239,18 @@ export const listAddOnsService = async ({ type, isActive, search } = {}) => {
     where,
     orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
   });
-  const counts = await getCountsByAddOn(addOns.map((a) => a.id));
+  const usage = await getAddOnUsageMap(addOns.map((a) => a.id));
 
   return {
-    addOns: addOns.map((a) => serializeAddOn(a, counts[a.id])),
+    addOns: addOns.map((a) => serializeAddOn(a, usage[a.id])),
     total: addOns.length,
   };
 };
 
 export const getAddOnByIdService = async (id) => {
   const addOn = await findAddOnOrThrow(id);
-  const counts = await getCountsByAddOn([id]);
-  return serializeAddOn(addOn, counts[id]);
+  const usage = await getAddOnUsageMap([id]);
+  return serializeAddOn(addOn, usage[id]);
 };
 
 // ─────────────────────────────────────────────
@@ -215,7 +283,7 @@ export const createAddOnService = async (data, actor, meta) => {
     });
   } catch (err) {
     if (err.code === "P2002") {
-      throw new HttpError(409, `An add-on with key "${data.key}" already exists`);
+      throw refuse(409, "ADDON_KEY_EXISTS", `An add-on with key "${data.key}" already exists`);
     }
     throw err;
   }
@@ -223,13 +291,13 @@ export const createAddOnService = async (data, actor, meta) => {
   await logAdminAction(actor, meta, {
     action: "ADDON_CREATED",
     module: "BILLING",
-    description: `SuperAdmin "${actor?.name}" created add-on "${created.name}" (${created.key}) — ${created.type}, ₹${created.price}`,
+    description: `SuperAdmin "${actor?.name}" created add-on "${created.name}" (${created.key}), ${created.type}, ₹${rupees(created.price)}`,
     ...auditTarget(created),
     metadata: {
       key: created.key,
       type: created.type,
       billingCycle: created.billingCycle,
-      price: created.price,
+      pricePaise: created.price,
       entitlementKey: created.entitlementKey,
       entitlementValue: created.entitlementValue,
       isActive: created.isActive,
@@ -240,59 +308,100 @@ export const createAddOnService = async (data, actor, meta) => {
 };
 
 export const updateAddOnService = async (id, data, actor, meta) => {
-  const existing = await findAddOnOrThrow(id);
+  const now = new Date();
 
-  const rules = normalizeAddOnRules({
-    type: existing.type,
-    billingCycle: data.billingCycle ?? existing.billingCycle,
-    entitlementKey: data.entitlementKey ?? existing.entitlementKey,
-    entitlementValue:
-      data.entitlementValue !== undefined ? data.entitlementValue : existing.entitlementValue,
-  });
+  const outcome = await prisma.$transaction(
+    async (tx) => {
+      const existing = await findAddOnOrThrow(id, tx);
 
-  const keyChanged =
-    data.entitlementKey !== undefined && data.entitlementKey !== existing.entitlementKey;
-  const cycleChanged = rules.billingCycle !== existing.billingCycle;
-  const priceChanged = data.price !== undefined && data.price !== existing.price;
-  const valueChanged =
-    JSON.stringify(rules.entitlementValue) !== JSON.stringify(existing.entitlementValue);
+      const rules = normalizeAddOnRules({
+        type: existing.type,
+        billingCycle: data.billingCycle ?? existing.billingCycle,
+        entitlementKey: data.entitlementKey ?? existing.entitlementKey,
+        entitlementValue:
+          data.entitlementValue !== undefined ? data.entitlementValue : existing.entitlementValue,
+      });
 
-  const activeSubscribers = await countActiveHolders(id);
+      const keyChanged =
+        data.entitlementKey !== undefined && data.entitlementKey !== existing.entitlementKey;
+      const cycleChanged = rules.billingCycle !== existing.billingCycle;
+      const priceChanged = data.price !== undefined && data.price !== existing.price;
+      const valueChanged =
+        JSON.stringify(rules.entitlementValue) !== JSON.stringify(existing.entitlementValue);
 
-  if ((keyChanged || cycleChanged) && activeSubscribers > 0) {
-    throw new HttpError(
-      409,
-      `${activeSubscribers} tenant(s) currently hold this add-on, so its entitlement key and billing cycle cannot change. Create a new add-on and deactivate this one instead.`,
-    );
-  }
+      const usage = (await getAddOnUsageMap([id], tx, now))[id];
 
-  const updateData = {};
-  if (data.name !== undefined && data.name !== existing.name) updateData.name = data.name;
-  if (data.description !== undefined && data.description !== existing.description) {
-    updateData.description = data.description;
-  }
-  if (priceChanged) updateData.price = data.price;
-  if (cycleChanged) updateData.billingCycle = rules.billingCycle;
-  if (keyChanged) updateData.entitlementKey = data.entitlementKey;
-  if (valueChanged) updateData.entitlementValue = rules.entitlementValue;
+      // Price and entitlements are frozen while anything depends on them.
+      const lockedFields = [];
+      if (priceChanged) lockedFields.push("price");
+      if (cycleChanged) lockedFields.push("billingCycle");
+      if (keyChanged) lockedFields.push("entitlementKey");
+      if (valueChanged) lockedFields.push("entitlementValue");
 
-  const razorpayPlanIdReset =
-    (priceChanged || cycleChanged) && existing.razorpayPlanId !== null;
-  if (razorpayPlanIdReset) updateData.razorpayPlanId = null;
+      if (lockedFields.length > 0 && usage.editLocked) {
+        throw refuse(
+          409,
+          "ADDON_EDIT_LOCKED",
+          "This add-on has live holders, a live AutoPay mandate or a checkout in progress, so its price, billing cycle and entitlement cannot change. Create a new add-on instead and deactivate this one.",
+          {
+            lockedFields,
+            liveHolders: usage.liveHolders,
+            activeMandates: usage.activeMandates,
+            pendingCheckouts: usage.pendingCheckouts,
+          },
+        );
+      }
 
-  if (Object.keys(updateData).length === 0) {
+      const updateData = {};
+      if (data.name !== undefined && data.name !== existing.name) updateData.name = data.name;
+      if (data.description !== undefined && data.description !== existing.description) {
+        updateData.description = data.description;
+      }
+      if (priceChanged) updateData.price = data.price;
+      if (cycleChanged) updateData.billingCycle = rules.billingCycle;
+      if (keyChanged) updateData.entitlementKey = data.entitlementKey;
+      if (valueChanged) updateData.entitlementValue = rules.entitlementValue;
+
+      // Safe here: the lock check above passed, so nothing references the old Razorpay plan.
+      const razorpayPlanIdReset =
+        (priceChanged || cycleChanged) && existing.razorpayPlanId !== null;
+      if (razorpayPlanIdReset) updateData.razorpayPlanId = null;
+
+      if (Object.keys(updateData).length === 0) {
+        return {
+          existing,
+          updated: null,
+          usage,
+          entitlementChanged: false,
+          razorpayPlanIdReset: false,
+        };
+      }
+
+      const updated = await tx.planAddOn.update({ where: { id }, data: updateData });
+      return {
+        existing,
+        updated,
+        usage,
+        entitlementChanged: valueChanged || keyChanged,
+        razorpayPlanIdReset,
+      };
+    },
+    { maxWait: 5000, timeout: 15000 },
+  );
+
+  const { existing, updated, usage } = outcome;
+
+  if (!updated) {
     return {
-      addOn: serializeAddOn(existing, { active: activeSubscribers }),
+      addOn: serializeAddOn(existing, usage),
       impact: {
-        activeSubscribers,
+        activeSubscribers: usage.liveHolders,
         changed: false,
         entitlementChanged: false,
         razorpayPlanIdReset: false,
       },
     };
   }
-
-  const updated = await prisma.planAddOn.update({ where: { id }, data: updateData });
 
   await logAdminAction(actor, meta, {
     action: "ADDON_UPDATED",
@@ -301,28 +410,30 @@ export const updateAddOnService = async (id, data, actor, meta) => {
     ...auditTarget(updated),
     metadata: {
       changes: buildChangeSet(existing, updated, AUDITED_FIELDS),
-      activeSubscribers,
+      liveHolders: usage.liveHolders,
     },
   });
 
   return {
-    addOn: serializeAddOn(updated, { active: activeSubscribers }),
+    addOn: serializeAddOn(updated, usage),
     impact: {
-      activeSubscribers,
+      activeSubscribers: usage.liveHolders,
       changed: true,
-      entitlementChanged: valueChanged || keyChanged,
-      razorpayPlanIdReset,
+      entitlementChanged: outcome.entitlementChanged,
+      razorpayPlanIdReset: outcome.razorpayPlanIdReset,
     },
   };
 };
 
+// isActive is the add-on's "deprecated" switch: existing holders keep it,
+// new purchases are hidden. Nothing else is touched.
 export const toggleAddOnStatusService = async (id, actor, meta) => {
   const existing = await findAddOnOrThrow(id);
   const updated = await prisma.planAddOn.update({
     where: { id },
     data: { isActive: !existing.isActive },
   });
-  const activeSubscribers = await countActiveHolders(id);
+  const usage = (await getAddOnUsageMap([id]))[id];
 
   await logAdminAction(actor, meta, {
     action: "ADDON_STATUS_CHANGED",
@@ -332,13 +443,13 @@ export const toggleAddOnStatusService = async (id, actor, meta) => {
     metadata: {
       from: existing.isActive,
       to: updated.isActive,
-      activeSubscribers,
+      liveHolders: usage.liveHolders,
     },
   });
 
   return {
-    addOn: serializeAddOn(updated, { active: activeSubscribers }),
-    impact: { activeSubscribers },
+    addOn: serializeAddOn(updated, usage),
+    impact: { activeSubscribers: usage.liveHolders },
   };
 };
 
@@ -351,9 +462,10 @@ export const reorderAddOnsService = async (orderedIds, actor, meta) => {
     throw new HttpError(404, `Unknown add-on id(s): ${unknown.join(", ")}`);
   }
   if (orderedIds.length !== all.length) {
-    throw new HttpError(
+    throw refuse(
       409,
-      "The submitted order is stale or incomplete — reload the add-on list and try again",
+      "ORDER_STALE",
+      "The submitted order is stale or incomplete. Reload the add-on list and try again",
     );
   }
 
@@ -374,22 +486,30 @@ export const reorderAddOnsService = async (orderedIds, actor, meta) => {
 };
 
 export const deleteAddOnService = async (id, actor, meta) => {
-  const existing = await findAddOnOrThrow(id);
+  const existing = await prisma.$transaction(
+    async (tx) => {
+      const addOn = await findAddOnOrThrow(id, tx);
+      const usage = (await getAddOnUsageMap([id], tx))[id];
 
-  const [holders, payments, invoices] = await Promise.all([
-    prisma.tenantAddOn.count({ where: { addOnId: id } }),
-    prisma.payment.count({ where: { addOnId: id } }),
-    prisma.invoice.count({ where: { addOnId: id } }),
-  ]);
+      if (usage.hasHistory) {
+        throw refuse(
+          409,
+          "ADDON_HAS_HISTORY",
+          `This add-on has billing history (${usage.holdersEver} subscription record(s), ${usage.paymentsEver} payment(s), ${usage.invoicesEver} invoice(s), ${usage.intentsEver} checkout(s)) and cannot be deleted. Deactivate it instead.`,
+          {
+            holders: usage.holdersEver,
+            payments: usage.paymentsEver,
+            invoices: usage.invoicesEver,
+            intents: usage.intentsEver,
+          },
+        );
+      }
 
-  if (holders + payments + invoices > 0) {
-    throw new HttpError(
-      409,
-      `This add-on has billing history (${holders} subscription record(s), ${payments} payment(s), ${invoices} invoice(s)) and cannot be deleted. Deactivate it instead.`,
-    );
-  }
-
-  await prisma.planAddOn.delete({ where: { id } });
+      await tx.planAddOn.delete({ where: { id } });
+      return addOn;
+    },
+    { maxWait: 5000, timeout: 15000 },
+  );
 
   await logAdminAction(actor, meta, {
     action: "ADDON_DELETED",
@@ -399,7 +519,7 @@ export const deleteAddOnService = async (id, actor, meta) => {
     metadata: {
       key: existing.key,
       type: existing.type,
-      price: existing.price,
+      pricePaise: existing.price,
       entitlementKey: existing.entitlementKey,
       entitlementValue: existing.entitlementValue,
     },

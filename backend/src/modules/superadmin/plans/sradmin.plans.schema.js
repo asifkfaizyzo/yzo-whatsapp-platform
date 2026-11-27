@@ -1,5 +1,6 @@
 // backend/src/modules/superadmin/plans/sradmin.plans.schema.js (do not remove this comment)
 
+
 import { z } from "zod";
 import {
   ENTITLEMENT_REGISTRY,
@@ -7,11 +8,26 @@ import {
   CHANNEL_CATALOG,
 } from "../../../lib/entitlements/registry.js";
 
+
 export const PLAN_TYPES = ["REGULAR", "CUSTOM", "PROMO"];
 export const PLAN_VISIBILITIES = ["PUBLIC", "HIDDEN_LINK_ONLY", "ADMIN_ONLY"];
-export const PLAN_STATUSES = ["ACTIVE", "INACTIVE"];
+export const PLAN_STATUSES = ["ACTIVE", "INACTIVE", "ARCHIVED"];
+// INACTIVE is stored and sent as-is; the admin UI shows it as "Deprecated".
+export const PLAN_STATUS_LABELS = Object.freeze({
+  ACTIVE: "Active",
+  INACTIVE: "Deprecated",
+  ARCHIVED: "Archived",
+});
+
 
 const INT32_MAX = 2147483647;
+
+// Prices travel as INTEGER PAISE (the frontend divides by 100 for display).
+// Postgres Int is 32-bit; 1,000,000,000 paise = 1 crore rupees, well inside it.
+const MAX_PRICE_PAISE = 1_000_000_000;
+// Razorpay cannot charge less than 1 rupee.
+const MIN_CHARGE_PAISE = 100;
+
 
 /**
  * Which STRING_ARRAY entitlements are restricted to a code-defined catalog.
@@ -22,6 +38,7 @@ export const ENTITLEMENT_CATALOGS = Object.freeze({
   allowedChannels: CHANNEL_CATALOG,
 });
 
+
 /**
  * Builds a strict zod schema straight from the registry.
  * - Unknown keys are rejected (typos can't silently pass).
@@ -30,6 +47,7 @@ export const ENTITLEMENT_CATALOGS = Object.freeze({
  */
 function buildEntitlementsSchema() {
   const shape = {};
+
 
   for (const [key, meta] of Object.entries(ENTITLEMENT_REGISTRY)) {
     if (meta.type === "INT") {
@@ -52,23 +70,31 @@ function buildEntitlementsSchema() {
     }
   }
 
+
   return z.object(shape).strict();
 }
 
+
 export const entitlementsSchema = buildEntitlementsSchema();
 
+
 // ── Field primitives ──
-const price = z
+// Integer paise. 0 is allowed here (CUSTOM plans may be free); the REGULAR/PROMO
+// "monthlyPrice > 0" rule is enforced in the service.
+const pricePaise = z
   .number()
+  .int()
   .min(0)
-  .max(10_000_000)
-  .refine((v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-6, {
-    message: "Maximum 2 decimal places allowed",
+  .max(MAX_PRICE_PAISE)
+  .refine((v) => v === 0 || v >= MIN_CHARGE_PAISE, {
+    message: "Minimum non-zero price is 100 paise (1 rupee)",
   });
+
 
 const isoDate = z.iso
   .datetime({ offset: true })
   .transform((value) => new Date(value));
+
 
 const planFields = {
   name: z.string().trim().min(2).max(60),
@@ -76,18 +102,20 @@ const planFields = {
   visibility: z.enum(PLAN_VISIBILITIES),
   sortOrder: z.number().int().min(0).max(100000),
   badgeText: z.string().trim().min(1).max(40).nullable(),
-  monthlyPrice: price,
-  quarterlyPrice: price.nullable(),
-  annualPrice: price.nullable(),
-  originalPrice: price.nullable(),
+  monthlyPrice: pricePaise,
+  quarterlyPrice: pricePaise.nullable(),
+  annualPrice: pricePaise.nullable(),
+  originalPrice: pricePaise.nullable(),
   offerValidUntil: isoDate.nullable(),
   hasTrial: z.boolean(),
   trialDays: z.number().int().min(1).max(365),
   entitlements: entitlementsSchema,
 };
 
+
 // ── Create ──
 // planType + customTenantId are only settable here (immutable afterwards).
+// New plans are always created ACTIVE; status changes go through toggle-status / archive.
 export const createPlanSchema = z
   .object({
     name: planFields.name,
@@ -108,6 +136,7 @@ export const createPlanSchema = z
   })
   .strict();
 
+
 // ── Update (PUT with partial body; planType/customTenantId rejected by .strict()) ──
 export const updatePlanSchema = z
   .object(
@@ -120,6 +149,7 @@ export const updatePlanSchema = z
     message: "At least one field is required",
   });
 
+
 export const reorderPlansSchema = z
   .object({
     orderedIds: z.array(z.string().trim().min(1)).min(1).max(500),
@@ -129,14 +159,28 @@ export const reorderPlansSchema = z
     message: "orderedIds must not contain duplicates",
   });
 
+
+export const archivePlanSchema = z.strictObject({
+  reason: z.string().trim().min(3).max(500).optional(),
+});
+
+
 export const idParamSchema = z.object({
   id: z.string().trim().min(1).max(64),
 });
 
-export const listPlansQuerySchema = z.object({
+
+// ARCHIVED plans are hidden from the default list. Pass status=ARCHIVED or includeArchived=true to see them.
+export const listPlansQuerySchema = z.strictObject({
   status: z.enum(PLAN_STATUSES).optional(),
   planType: z.enum(PLAN_TYPES).optional(),
   visibility: z.enum(PLAN_VISIBILITIES).optional(),
   customTenantId: z.string().trim().min(1).optional(),
   search: z.string().trim().max(100).optional(),
+  includeArchived: z
+    .enum(["true", "false"])
+    .transform((v) => v === "true")
+    .optional(),
 });
+
+

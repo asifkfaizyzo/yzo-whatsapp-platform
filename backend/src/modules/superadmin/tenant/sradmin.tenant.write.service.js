@@ -27,6 +27,7 @@ import { kickCancelWorker } from "../../../lib/razorpayCancel.service.js";
 import { eraseTenantWorkspaceData } from "../../../utils/tenantDeletion.js";
 import { sendTempPasswordEmail } from "../../email/index.js";
 import { getTenantByIdService } from "./sradmin.tenant.service.js";
+import { archiveCustomPlansForTenant } from "../plans/sradmin.plans.service.js";
 
 const conflict = (field, message) =>
   new AuthError(message, 409, "CONFLICT", [{ field, message }]);
@@ -414,6 +415,8 @@ export async function deleteTenantService(tenantId, { confirmName }, actor, meta
       await lockTenant(tx, tenantId);
       await tx.user.deleteMany({ where: { tenantId } });
       await tx.tenantSubscription.deleteMany({ where: { tenantId } });
+      // No orphan ACTIVE custom plan may outlive the tenant it was made for.
+      await archiveCustomPlansForTenant(tenantId, { actorId: actor.id }, tx, now);
       await tx.tenant.delete({ where: { id: tenantId } });
     });
 
@@ -492,14 +495,7 @@ export async function deleteTenantService(tenantId, { confirmName }, actor, meta
     });
 
     // 3. Archive CUSTOM plan if one was assigned
-    await tx.subscriptionPlan.updateMany({
-      where: { customTenantId: tenantId, status: { not: "ARCHIVED" } },
-      data: {
-        status: "ARCHIVED",
-        archivedAt: now,
-        archivedBy: actor.id,
-      },
-    });
+    await archiveCustomPlansForTenant(tenantId, { actorId: actor.id }, tx, now);
 
     // 4. Record canonical email in trial registry if account was COMPLETED
     if (tenant.onboardingStatus === ONBOARDING.COMPLETED && tenant.email) {

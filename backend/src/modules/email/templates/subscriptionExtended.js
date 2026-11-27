@@ -1,6 +1,8 @@
 // backend/src/modules/email/templates/subscriptionExtended.js (do not remove this comment)
 
+
 import { wrapEmail, renderHeader, renderButton, renderFooter, getFrontendUrl } from "./_helpers.js";
+
 
 /**
  * Subscription period extended by SuperAdmin notification.
@@ -28,19 +30,22 @@ export default function subscriptionExtended({
       })
     : "Updated";
 
+
   const subject = `Good news: Your SudoReply ${planName} subscription has been extended`;
   const billingUrl = getFrontendUrl("/dashboard/billing");
+
 
   const html = wrapEmail({
     title: "Subscription Extended",
     header: renderHeader({
       title: "Subscription Extended",
       subtitle: `+${daysAdded} day(s) added`,
-      bgColor: "#10B981",
+      bgColor: "#2563EB",
     }),
     body: `
       <p>Hi <strong>${tenantName}</strong>,</p>
       <p>Your <strong>${planName}</strong> subscription has been extended by <strong>${daysAdded} day(s)</strong>.</p>
+
 
       <div class="info-card">
         <table>
@@ -67,10 +72,12 @@ export default function subscriptionExtended({
         </table>
       </div>
 
+
       ${renderButton({ href: billingUrl, text: "View Subscription", color: "primary" })}
     `,
     footer: renderFooter({ extra: "Questions? Contact info@sudoreply.com" }),
   });
+
 
   return { subject, html };
 }

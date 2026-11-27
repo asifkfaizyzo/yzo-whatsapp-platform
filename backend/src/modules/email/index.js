@@ -58,7 +58,8 @@ import {
   trialDeleted,
   addonPurchased,
   subscriptionExtended,
-  scheduledPlanChangeCancelled,
+  subscriptionBlocked,
+  subscriptionUnblocked,
   tenantTempPassword,
 } from "./templates/index.js";
 
@@ -988,12 +989,13 @@ export const sendSubscriptionExtendedEmail = async (email, data) => {
 };
 
 /**
- * Send notification when a scheduled plan change is cancelled because the target plan was discontinued.
- * Signature: (email, data) where data = { tenantName, currentPlanName, discontinuedPlanName }
+ * Send notification when SuperAdmin blocks a tenant's subscription.
+ * Signature: (email, data) where data = { tenantName, planName, reason, paidThrough }
  */
-export const sendScheduledPlanChangeCancelledEmail = async (email, data) => {
+export const sendSubscriptionBlockedEmail = async (email, data) => {
   try {
-    const { subject, html } = scheduledPlanChangeCancelled(data);
+    const { subject, html } = subscriptionBlocked(data);
+
 
     await queueEmail({
       to: email,
@@ -1001,12 +1003,40 @@ export const sendScheduledPlanChangeCancelledEmail = async (email, data) => {
       html,
       category: "BILLING",
       fromName: "SudoReply Billing",
-      metadata: { template: "scheduled_plan_change_cancelled" },
+      metadata: { template: "subscription_blocked" },
     });
 
-    console.log("Scheduled plan change cancelled email sent to:", email);
+
+    console.log("Subscription blocked email sent to:", email);
   } catch (err) {
-    console.error("Error sending scheduled plan change cancelled email:", err.message);
+    console.error("Error sending subscription blocked email:", err.message);
+  }
+};
+
+
+/**
+ * Send notification when SuperAdmin unblocks a tenant's subscription.
+ * Signature: (email, data) where data = { tenantName, planName, status, paidThrough }
+ * status is the result of the unblock: "ACTIVE" (inside the paid period) or "EXPIRED".
+ */
+export const sendSubscriptionUnblockedEmail = async (email, data) => {
+  try {
+    const { subject, html } = subscriptionUnblocked(data);
+
+
+    await queueEmail({
+      to: email,
+      subject,
+      html,
+      category: "BILLING",
+      fromName: "SudoReply Billing",
+      metadata: { template: "subscription_unblocked", status: data?.status },
+    });
+
+
+    console.log("Subscription unblocked email sent to:", email);
+  } catch (err) {
+    console.error("Error sending subscription unblocked email:", err.message);
   }
 };
 

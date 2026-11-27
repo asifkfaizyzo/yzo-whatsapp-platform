@@ -103,11 +103,15 @@ export function assertPlanPurchasable(
   billingCycle,
   customTenantId = null,
   now = new Date(),
+  currentPlanId = null,
 ) {
   if (!plan) {
     throw new HttpError(404, "Plan not found", "PLAN_NOT_FOUND");
   }
-  if (plan.status !== "ACTIVE") {
+  // A deprecated (INACTIVE) plan can still be renewed by the tenant already on it.
+  // An ARCHIVED plan is never purchasable.
+  const isRenewal = Boolean(currentPlanId) && plan.id === currentPlanId;
+  if (!(plan.status === "ACTIVE" || (plan.status === "INACTIVE" && isRenewal))) {
     throw new HttpError(
       400,
       "This plan is not available for purchase",
@@ -125,7 +129,8 @@ export function assertPlanPurchasable(
       "CUSTOM_PLAN_UNAUTHORIZED",
     );
   }
-  if (isPlanOfferExpired(plan, now)) {
+  // A renewing tenant keeps their price even after the promo window closes.
+  if (!isRenewal && isPlanOfferExpired(plan, now)) {
     throw new HttpError(
       400,
       "The promotional offer for this plan has expired",
@@ -136,8 +141,7 @@ export function assertPlanPurchasable(
   // Ensure the requested billing cycle is supported
   if (
     billingCycle === "QUARTERLY" &&
-    plan.quarterlyPrice === null &&
-    plan.monthlyPrice === null
+    plan.quarterlyPrice == null
   ) {
     throw new HttpError(
       400,
@@ -147,8 +151,7 @@ export function assertPlanPurchasable(
   }
   if (
     billingCycle === "ANNUAL" &&
-    plan.annualPrice === null &&
-    plan.monthlyPrice === null
+    plan.annualPrice == null
   ) {
     throw new HttpError(
       400,

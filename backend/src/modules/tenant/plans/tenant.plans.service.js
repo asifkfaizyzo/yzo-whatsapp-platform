@@ -65,6 +65,7 @@ function formatPlanForDisplay(plan, gstConfig) {
     planType: plan.planType,
     visibility: plan.visibility,
     badgeText: plan.badgeText,
+    renewalOnly: false,
     sortOrder: plan.sortOrder,
     hasTrial: plan.hasTrial,
     trialDays: plan.trialDays,
@@ -97,7 +98,16 @@ async function loadPurchaseContext(tenantId, planId, billingCycle, now) {
   }
   if (!plan) throw new HttpError(404, "Plan not found", "PLAN_NOT_FOUND");
 
-  assertPlanPurchasable(plan, billingCycle, tenantId, now);
+  // Only a subscriber who is still paying (active or in grace) may renew a deprecated plan.
+  const eff = effectiveSubscription(tenant.subscription, now);
+  const renewingPlanId =
+    tenant.subscription?.subscriptionStatus === SUBSCRIPTION.ACTIVE &&
+    eff.state !== SUBSCRIPTION.EXPIRED
+      ? tenant.subscription.planId
+      : null;
+
+
+  assertPlanPurchasable(plan, billingCycle, tenantId, now, renewingPlanId);
 
   return { tenant, plan };
 }
@@ -342,8 +352,21 @@ export async function listTenantPlansService(tenantId) {
     orderBy: [{ sortOrder: "asc" }, { monthlyPrice: "asc" }],
   });
 
+  // A tenant still paying on a deprecated plan keeps seeing it, marked renewal-only,
+  // so they can renew at their current price. New buyers never see it.
+  const items = plans.map((p) => formatPlanForDisplay(p, gstConfig));
+  const currentPlan = tenant.subscription?.plan;
+  if (
+    currentPlan?.status === "INACTIVE" &&
+    tenant.subscription.subscriptionStatus === SUBSCRIPTION.ACTIVE &&
+    eff.state !== SUBSCRIPTION.EXPIRED
+  ) {
+    items.push({ ...formatPlanForDisplay(currentPlan, gstConfig), renewalOnly: true });
+  }
+
+
   return {
-    plans: plans.map((p) => formatPlanForDisplay(p, gstConfig)),
+    plans: items,
     currentSubscription: formatCurrentSubscriptionSummary(tenant.subscription, now),
     canTrial,
     taxConfig: {

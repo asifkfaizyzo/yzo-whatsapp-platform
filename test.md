@@ -1,1847 +1,1603 @@
-Here is **B5 Drop 1**. It delivers the core billing math library, period calculations, invoice generation with bill-to snapshots, the idempotent fulfillment engine, the Razorpay webhook handler, and the reconcile service.
+## Batch 3: Subscriptions module
 
----
+Four new files in `backend/src/modules/superadmin/subscriptions/` replace the old ones wholesale, plus two one-word edits in the B4 tenant service. Nothing was patched from the old service, because it cannot run on the new schema.
 
-### 1. `backend/src/lib/billing.js`
+### Edit to `backend/src/modules/superadmin/tenant/sradmin.tenant.service.js`
 
-Replace the entire contents of `backend/src/lib/billing.js` with:
+The subscriptions list reuses B4's state and "expiring" rules instead of copying them. Export the two helpers.
 
-```javascript
-// backend/src/lib/billing.js (do not remove this comment)
-import prisma from "../config/prisma.js";
-import logger from "../config/logger.js";
+Find:
+```js
+const subscriptionStateWhere = (value, now) => {
+```
+Replace with:
+```js
+export const subscriptionStateWhere = (value, now) => {
+```
 
-const DEFAULT_GST_SETTINGS = Object.freeze({
-  gstEnabled: true,
-  gstPercent: 18.0,
-  gstType: "CGST_SGST",
-  pricingType: "EXCLUSIVE", // EXCLUSIVE = GST added on top, INCLUSIVE = GST inside base
-  companyGstNumber: "27AABCU9603R1ZM",
-  companyName: "SudoReply Technologies Pvt Ltd",
-  companyEmail: "support@sudoreply.com",
-  companyAddress: "Mumbai, Maharashtra, India",
-  sacCode: "998314",
-  currency: "INR",
+Find:
+```js
+const expiringWhere = (days, now) =>
+```
+Replace with:
+```js
+export const expiringWhere = (days, now) =>
+```
+
+### 1. `sradmin.subscriptions.schema.js`
+
+```js
+// backend/src/modules/superadmin/subscriptions/sradmin.subscriptions.schema.js (do not remove this comment)
+import { z } from "zod";
+import {
+  ENTITLEMENT_REGISTRY,
+  INTEGRATION_CATALOG,
+  CHANNEL_CATALOG,
+} from "../../../lib/entitlements/registry.js";
+
+
+const idString = z.string().trim().min(1).max(64);
+const optionalReason = z.string().trim().max(500).optional();
+const requiredReason = z.string().trim().min(3).max(500);
+const isoDate = z.iso.datetime({ offset: true });
+const notInFuture = (v) => new Date(v).getTime() <= Date.now() + 60_000;
+
+
+export const BILLING_CYCLES = ["MONTHLY", "QUARTERLY", "ANNUAL"];
+export const OFFLINE_PAYMENT_METHODS = [
+  "offline_bank_transfer",
+  "cash",
+  "direct_upi",
+  "cheque",
+  "imps",
+  "neft",
+  "rtgs",
+];
+const PLAN_SOURCES = ["TRIAL", "PURCHASE", "ADMIN_ASSIGNED"];
+const cycle = z.enum(BILLING_CYCLES);
+
+
+// ── Params / query ───────────────────────────────────────────────────────────
+export const tenantParamSchema = z.strictObject({ tenantId: idString });
+export const tenantAddOnParamSchema = z.strictObject({
+  tenantId: idString,
+  tenantAddOnId: idString,
 });
 
-/**
- * Loads current GST and Company configuration from PlatformSettings.
- */
-export async function getGSTConfig(db = prisma) {
-  try {
-    const settings = await db.platformSettings.findFirst({
-      orderBy: { updatedAt: "desc" },
-    });
 
-    if (!settings) return { ...DEFAULT_GST_SETTINGS };
-
-    return {
-      gstEnabled: Boolean(settings.gstEnabled ?? true),
-      gstPercent: Number(settings.gstPercent ?? 18.0),
-      gstType: settings.gstType || "CGST_SGST",
-      pricingType: settings.pricingType || "EXCLUSIVE",
-      companyGstNumber:
-        settings.companyGstNumber || DEFAULT_GST_SETTINGS.companyGstNumber,
-      companyName: settings.companyName || DEFAULT_GST_SETTINGS.companyName,
-      companyEmail: settings.companyEmail || DEFAULT_GST_SETTINGS.companyEmail,
-      companyAddress:
-        settings.companyAddress || DEFAULT_GST_SETTINGS.companyAddress,
-      sacCode: settings.sacCode || DEFAULT_GST_SETTINGS.sacCode,
-      currency: "INR",
-    };
-  } catch (err) {
-    logger.warn("Failed to load platform GST settings, using defaults", {
-      error: err?.message,
-    });
-    return { ...DEFAULT_GST_SETTINGS };
-  }
-}
-
-/**
- * Computes baseAmount, gstAmount, and totalAmount in integer PAISE.
- *
- * @param {number} amountPaise Integer paise
- * @param {object} config Resolved GST settings
- * @returns {{
- *   baseAmount: number,
- *   gstAmount: number,
- *   totalAmount: number,
- *   gstPercent: number,
- *   gstType: string,
- *   pricingType: string,
- *   gstEnabled: boolean,
- *   currency: string
- * }}
- */
-export function computeTaxPaise(amountPaise, config = DEFAULT_GST_SETTINGS) {
-  const safeAmount = Math.max(0, Math.round(Number(amountPaise || 0)));
-  const gstEnabled = Boolean(config.gstEnabled);
-  const gstPercent = gstEnabled
-    ? Math.max(0, Number(config.gstPercent ?? 18))
-    : 0;
-  const pricingType = config.pricingType || "EXCLUSIVE";
-
-  if (!gstEnabled || gstPercent <= 0 || safeAmount === 0) {
-    return {
-      baseAmount: safeAmount,
-      gstAmount: 0,
-      totalAmount: safeAmount,
-      gstPercent: 0,
-      gstType: config.gstType || "CGST_SGST",
-      pricingType,
-      gstEnabled: false,
-      currency: config.currency || "INR",
-    };
-  }
-
-  let baseAmount = 0;
-  let gstAmount = 0;
-  let totalAmount = 0;
-
-  if (pricingType === "INCLUSIVE") {
-    // Total is fixed; reverse calculate base and tax
-    // base = total / (1 + rate/100)
-    totalAmount = safeAmount;
-    baseAmount = Math.round(totalAmount / (1 + gstPercent / 100));
-    gstAmount = totalAmount - baseAmount;
-  } else {
-    // EXCLUSIVE: base is fixed; tax added on top
-    baseAmount = safeAmount;
-    gstAmount = Math.round((baseAmount * gstPercent) / 100);
-    totalAmount = baseAmount + gstAmount;
-  }
-
-  return {
-    baseAmount,
-    gstAmount,
-    totalAmount,
-    gstPercent,
-    gstType: config.gstType || "CGST_SGST",
-    pricingType,
-    gstEnabled: true,
-    currency: config.currency || "INR",
-  };
-}
-
-/**
- * Legacy/rupee-aware wrapper for calculateGST.
- * Accepts rupees or paise (if already large) and returns decimal rupees format.
- */
-export async function calculateGST(amountInRupees, db = prisma) {
-  const config = await getGSTConfig(db);
-  const amountPaise = Math.round(Number(amountInRupees || 0) * 100);
-  const tax = computeTaxPaise(amountPaise, config);
-
-  return {
-    baseAmount: tax.baseAmount / 100,
-    gstAmount: tax.gstAmount / 100,
-    taxAmount: tax.gstAmount / 100,
-    totalAmount: tax.totalAmount / 100,
-    gstPercent: tax.gstPercent,
-    taxRate: tax.gstPercent,
-    gstType: tax.gstType,
-    pricingType: tax.pricingType,
-    gstRegistered: tax.gstEnabled,
-    taxLabel: tax.gstType === "IGST" ? "IGST" : "GST",
-    currency: tax.currency,
-    companyGstNumber: config.companyGstNumber,
-    companyName: config.companyName,
-    companyEmail: config.companyEmail,
-    companyAddress: config.companyAddress,
-    sacCode: config.sacCode,
-  };
-}
-
-export function toPaise(rupees) {
-  return Math.round(Number(rupees || 0) * 100);
-}
-
-export function toRupees(paise) {
-  return Number((Number(paise || 0) / 100).toFixed(2));
-}
-
-export function formatPaise(paise, currency = "INR") {
-  const rupees = toRupees(paise);
-  return new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency,
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(rupees);
-}
-```
-
----
-
-### 2. `backend/src/lib/billingPeriod.js`
-
-Replace the entire contents of `backend/src/lib/billingPeriod.js` with:
-
-```javascript
-// backend/src/lib/billingPeriod.js (do not remove this comment)
-import crypto from "crypto";
-import razorpay from "../config/razorpay.js";
-import prisma from "../config/prisma.js";
-import logger from "../config/logger.js";
-import { HttpError } from "./utils/http.error.js";
-import { computeTaxPaise, getGSTConfig } from "./billing.js";
-
-const DAY_MS = 86_400_000;
-
-export function addDays(date, days) {
-  return new Date(new Date(date).getTime() + Number(days) * DAY_MS);
-}
-
-export function addMonthsUTC(date, count) {
-  const d = new Date(date);
-  const targetMonth = d.getUTCMonth() + Number(count);
-  const targetYear = d.getUTCFullYear() + Math.floor(targetMonth / 12);
-  const normMonth = ((targetMonth % 12) + 12) % 12;
-  const originalDay = d.getUTCDate();
-
-  // Find max days in target month
-  const maxDays = new Date(Date.UTC(targetYear, normMonth + 1, 0)).getUTCDate();
-  const targetDay = Math.min(originalDay, maxDays);
-
-  return new Date(
-    Date.UTC(
-      targetYear,
-      normMonth,
-      targetDay,
-      d.getUTCHours(),
-      d.getUTCMinutes(),
-      d.getUTCSeconds(),
-      d.getUTCMilliseconds(),
-    ),
-  );
-}
-
-export function addCycleDuration(startDate, billingCycle) {
-  const start = new Date(startDate);
-  switch (billingCycle) {
-    case "QUARTERLY":
-      return addMonthsUTC(start, 3);
-    case "ANNUAL":
-      return addMonthsUTC(start, 12);
-    case "MONTHLY":
-    default:
-      return addMonthsUTC(start, 1);
-  }
-}
-
-/**
- * Returns integer PAISE price for a specific billing cycle of a plan.
- */
-export function getPlanPriceForCycle(plan, billingCycle) {
-  if (!plan) return 0;
-  switch (billingCycle) {
-    case "QUARTERLY":
-      return plan.quarterlyPrice !== null && plan.quarterlyPrice !== undefined
-        ? Number(plan.quarterlyPrice)
-        : Math.round(Number(plan.monthlyPrice || 0) * 3);
-    case "ANNUAL":
-      return plan.annualPrice !== null && plan.annualPrice !== undefined
-        ? Number(plan.annualPrice)
-        : Math.round(Number(plan.monthlyPrice || 0) * 12);
-    case "MONTHLY":
-    default:
-      return Number(plan.monthlyPrice || 0);
-  }
-}
-
-/**
- * Returns integer PAISE monthly-equivalent price.
- */
-export function monthlyEquivalent(pricePaise, billingCycle) {
-  const p = Math.max(0, Number(pricePaise || 0));
-  switch (billingCycle) {
-    case "QUARTERLY":
-      return Math.round(p / 3);
-    case "ANNUAL":
-      return Math.round(p / 12);
-    case "MONTHLY":
-    default:
-      return p;
-  }
-}
-
-export function getMonthlyEquivalentPrice(plan, billingCycle = "MONTHLY") {
-  const price = getPlanPriceForCycle(plan, billingCycle);
-  return monthlyEquivalent(price, billingCycle);
-}
-
-export function isPlanOfferExpired(plan, now = new Date()) {
-  if (!plan?.offerValidUntil) return false;
-  return new Date(plan.offerValidUntil).getTime() <= now.getTime();
-}
-
-/**
- * Validates whether a plan is purchasable for the given tenant & cycle.
- */
-export function assertPlanPurchasable(
-  plan,
-  billingCycle,
-  customTenantId = null,
-  now = new Date(),
-) {
-  if (!plan) {
-    throw new HttpError(404, "Plan not found", "PLAN_NOT_FOUND");
-  }
-  if (plan.status !== "ACTIVE") {
-    throw new HttpError(
-      400,
-      "This plan is not available for purchase",
-      "PLAN_NOT_ACTIVE",
-    );
-  }
-  if (
-    plan.planType === "CUSTOM" &&
-    plan.customTenantId &&
-    plan.customTenantId !== customTenantId
-  ) {
-    throw new HttpError(
-      403,
-      "This custom plan is not available for your account",
-      "CUSTOM_PLAN_UNAUTHORIZED",
-    );
-  }
-  if (isPlanOfferExpired(plan, now)) {
-    throw new HttpError(
-      400,
-      "The promotional offer for this plan has expired",
-      "PLAN_OFFER_EXPIRED",
-    );
-  }
-
-  // Ensure the requested billing cycle is supported
-  if (
-    billingCycle === "QUARTERLY" &&
-    plan.quarterlyPrice === null &&
-    plan.monthlyPrice === null
-  ) {
-    throw new HttpError(
-      400,
-      "Quarterly billing is not offered for this plan",
-      "CYCLE_NOT_OFFERED",
-    );
-  }
-  if (
-    billingCycle === "ANNUAL" &&
-    plan.annualPrice === null &&
-    plan.monthlyPrice === null
-  ) {
-    throw new HttpError(
-      400,
-      "Annual billing is not offered for this plan",
-      "CYCLE_NOT_OFFERED",
-    );
-  }
-}
-
-/**
- * Computes periodStart and periodEnd for subscription activation.
- * Stacks from current periodEnd if the tenant is already ACTIVE and within paid-through date.
- */
-export function computeActivationPeriod(
-  currentSubscription,
-  billingCycle,
-  now = new Date(),
-) {
-  const isPaidAndActive =
-    currentSubscription?.subscriptionStatus === "ACTIVE" &&
-    currentSubscription?.planPeriodEnd &&
-    new Date(currentSubscription.planPeriodEnd).getTime() > now.getTime();
-
-  const periodStart = isPaidAndActive
-    ? new Date(currentSubscription.planPeriodEnd)
-    : now;
-  const periodEnd = addCycleDuration(periodStart, billingCycle);
-
-  return { periodStart, periodEnd };
-}
-
-export function extractAddOnUnits(addOn) {
-  const raw = addOn?.entitlementValue ?? addOn?.amountPerUnit;
-  if (typeof raw === "number") return raw;
-  if (typeof raw === "boolean") return raw ? 1 : 0;
-  if (
-    typeof raw === "string" &&
-    raw.trim() !== "" &&
-    !Number.isNaN(Number(raw))
-  ) {
-    return Number(raw);
-  }
-  if (raw && typeof raw === "object") {
-    return Number(raw.amount ?? raw.value ?? 1);
-  }
-  return 1;
-}
-
-export function verifyRazorpayHmac(
-  dataString,
-  signature,
-  secret = process.env.RAZORPAY_KEY_SECRET,
-) {
-  if (!signature || !dataString || !secret) return false;
-  try {
-    const expected = crypto
-      .createHmac("sha256", secret)
-      .update(dataString)
-      .digest("hex");
-    return crypto.timingSafeEqual(
-      Buffer.from(signature, "utf8"),
-      Buffer.from(expected, "utf8"),
-    );
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Resolves or creates a Razorpay Plan entity matching the plan price & cycle in paise.
- */
-export async function getOrCreateRazorpayPlanForSubscriptionPlan(
-  plan,
-  billingCycle,
-  forceRecreate = false,
-) {
-  const cycleField =
-    billingCycle === "ANNUAL"
-      ? "razorpayAnnualPlanId"
-      : billingCycle === "QUARTERLY"
-        ? "razorpayQuarterlyPlanId"
-        : "razorpayMonthlyPlanId";
-
-  let rzpPlanId = forceRecreate ? null : plan[cycleField];
-  const gstConfig = await getGSTConfig();
-  const basePricePaise = getPlanPriceForCycle(plan, billingCycle);
-  const tax = computeTaxPaise(basePricePaise, gstConfig);
-  const expectedTotalPaise = tax.totalAmount;
-
-  if (rzpPlanId) {
-    try {
-      const existing = await razorpay.plans.fetch(rzpPlanId);
-      if (
-        existing &&
-        existing.item &&
-        Number(existing.item.amount) === expectedTotalPaise
-      ) {
-        return rzpPlanId;
-      }
-      logger.info("Razorpay plan amount mismatch — creating updated plan", {
-        planId: plan.id,
-        rzpPlanId,
-        expected: expectedTotalPaise,
-        found: existing?.item?.amount,
-      });
-    } catch (err) {
-      logger.warn("Razorpay plan fetch failed, will recreate", {
-        rzpPlanId,
-        error: err?.message,
-      });
-    }
-  }
-
-  const period = billingCycle === "ANNUAL" ? "yearly" : "monthly";
-  const interval = billingCycle === "QUARTERLY" ? 3 : 1;
-
-  const created = await razorpay.plans.create({
-    period,
-    interval,
-    item: {
-      name: `${plan.name} (${billingCycle})`,
-      amount: expectedTotalPaise,
-      currency: "INR",
-      description: plan.description
-        ? plan.description.slice(0, 200)
-        : `${plan.name} subscription`,
-    },
-    notes: {
-      platformPlanId: plan.id,
-      billingCycle,
-    },
-  });
-
-  await prisma.subscriptionPlan.update({
-    where: { id: plan.id },
-    data: { [cycleField]: created.id },
-  });
-
-  return created.id;
-}
-
-/**
- * Resolves or creates a Razorpay Plan entity for a recurring PlanAddOn.
- */
-export async function getOrCreateRazorpayPlanForAddOn(
-  addOn,
-  forceRecreate = false,
-) {
-  let rzpPlanId = forceRecreate ? null : addOn.razorpayPlanId;
-  const gstConfig = await getGSTConfig();
-  const basePricePaise = Number(addOn.price || 0);
-  const tax = computeTaxPaise(basePricePaise, gstConfig);
-  const expectedTotalPaise = tax.totalAmount;
-
-  if (rzpPlanId) {
-    try {
-      const existing = await razorpay.plans.fetch(rzpPlanId);
-      if (
-        existing &&
-        existing.item &&
-        Number(existing.item.amount) === expectedTotalPaise
-      ) {
-        return rzpPlanId;
-      }
-    } catch (err) {
-      logger.warn("Razorpay add-on plan fetch failed, recreating", {
-        rzpPlanId,
-        error: err?.message,
-      });
-    }
-  }
-
-  const period = addOn.billingCycle === "ANNUAL" ? "yearly" : "monthly";
-  const interval = addOn.billingCycle === "QUARTERLY" ? 3 : 1;
-
-  const created = await razorpay.plans.create({
-    period,
-    interval,
-    item: {
-      name: `${addOn.name} (${addOn.billingCycle})`,
-      amount: expectedTotalPaise,
-      currency: "INR",
-      description: addOn.description
-        ? addOn.description.slice(0, 200)
-        : `${addOn.name} add-on`,
-    },
-    notes: {
-      platformAddOnId: addOn.id,
-      billingCycle: addOn.billingCycle,
-    },
-  });
-
-  await prisma.planAddOn.update({
-    where: { id: addOn.id },
-    data: { razorpayPlanId: created.id },
-  });
-
-  return created.id;
-}
-
-export async function cancelRazorpaySubscriptionBestEffort(
-  razorpaySubscriptionId,
-  { atCycleEnd = false } = {},
-) {
-  if (!razorpaySubscriptionId) return { success: true };
-  try {
-    const res = await razorpay.subscriptions.cancel(
-      razorpaySubscriptionId,
-      atCycleEnd,
-    );
-    return { success: true, res };
-  } catch (err) {
-    logger.warn("Razorpay cancel direct call failed", {
-      razorpaySubscriptionId,
-      atCycleEnd,
-      error: err?.message,
-    });
-    return { success: false, error: err?.message };
-  }
-}
-```
-
----
-
-### 3. `backend/src/lib/invoice.js`
-
-Replace the entire contents of `backend/src/lib/invoice.js` with:
-
-```javascript
-// backend/src/lib/invoice.js (do not remove this comment)
-import fs from "fs";
-import path from "path";
-import PDFDocument from "pdfkit";
-import prisma from "../config/prisma.js";
-import logger from "../config/logger.js";
-import { formatPaise, toRupees } from "./billing.js";
-
-const INVOICE_DIR = path.resolve(process.cwd(), "uploads", "invoices");
-
-export async function getInvoiceSettings(db = prisma) {
-  const row = await db.platformSettings.findFirst({
-    orderBy: { updatedAt: "desc" },
-  });
-
-  return {
-    companyName: row?.companyName || "SudoReply Technologies Pvt Ltd",
-    companyEmail: row?.companyEmail || "support@sudoreply.com",
-    companyAddress: row?.companyAddress || "Mumbai, Maharashtra, India",
-    companyGstNumber: row?.companyGstNumber || "27AABCU9603R1ZM",
-    sacCode: row?.sacCode || "998314",
-    gstType: row?.gstType || "CGST_SGST",
-    pricingType: row?.pricingType || "EXCLUSIVE",
-  };
-}
-
-/**
- * Generates an Indian Financial Year sequential or timestamped invoice number.
- * Example: INV-2425-000123 or INV-2026-X8F1
- */
-export function generateInvoiceNumber(now = new Date()) {
-  const year = now.getFullYear();
-  const month = now.getMonth() + 1; // 1-12
-  const fyStart = month >= 4 ? year % 100 : (year - 1) % 100;
-  const fyEnd = (fyStart + 1) % 100;
-  const fy = `${String(fyStart).padStart(2, "0")}${String(fyEnd).padStart(2, "0")}`;
-  const random = Math.random().toString(36).substring(2, 6).toUpperCase();
-  const time = Date.now().toString(36).slice(-4).toUpperCase();
-
-  return `INV-${fy}-${time}${random}`;
-}
-
-/**
- * Builds immutable bill-to and seller snapshot payload for Invoice creation.
- */
-export function buildInvoiceSnapshot({ tenant, settings, taxBreakdown }) {
-  return {
-    billToName:
-      tenant?.tenantName ||
-      tenant?.businessName ||
-      tenant?.name ||
-      tenant?.email ||
-      "Valued Customer",
-    billToEmail: tenant?.email || "",
-    billToPhone: tenant?.phone || null,
-    billToAddress: tenant?.address || null,
-    billToCountry: tenant?.country || "IN",
-    sellerName: settings?.companyName || "SudoReply Technologies Pvt Ltd",
-    sellerAddress: settings?.companyAddress || "Mumbai, Maharashtra, India",
-    sellerGstNumber: settings?.companyGstNumber || "27AABCU9603R1ZM",
-    sacCode: settings?.sacCode || "998314",
-    gstType: taxBreakdown?.gstType || settings?.gstType || "CGST_SGST",
-    pricingType:
-      taxBreakdown?.pricingType || settings?.pricingType || "EXCLUSIVE",
-  };
-}
-
-export function resolveInvoicePdfPath(invoice) {
-  if (!fs.existsSync(INVOICE_DIR)) {
-    fs.mkdirSync(INVOICE_DIR, { recursive: true });
-  }
-  return path.join(INVOICE_DIR, `${invoice.invoiceNumber}.pdf`);
-}
-
-/**
- * Renders an invoice PDF purely from snapshot fields on the Invoice row.
- */
-export async function generateInvoicePDF(invoice) {
-  const filePath = resolveInvoicePdfPath(invoice);
-
-  return new Promise((resolve, reject) => {
-    try {
-      const doc = new PDFDocument({ margin: 50, size: "A4" });
-      const stream = fs.createWriteStream(filePath);
-
-      doc.pipe(stream);
-
-      // Colors
-      const primaryColor = "#2563EB";
-      const textColor = "#1F2937";
-      const lightText = "#6B7280";
-      const borderColor = "#E5E7EB";
-
-      // Header
-      doc
-        .fillColor(primaryColor)
-        .fontSize(20)
-        .text(invoice.sellerName || "SudoReply", 50, 45);
-      doc
-        .fillColor(lightText)
-        .fontSize(9)
-        .text(invoice.sellerAddress || "India", 50, 70);
-      if (invoice.sellerGstNumber) {
-        doc.text(
-          `GSTIN: ${invoice.sellerGstNumber}  |  SAC: ${invoice.sacCode || "998314"}`,
-          50,
-          83,
-        );
-      }
-
-      // Title & Meta
-      doc
-        .fillColor(primaryColor)
-        .fontSize(16)
-        .text("TAX INVOICE", 400, 45, { align: "right" });
-      doc
-        .fillColor(textColor)
-        .fontSize(9)
-        .text(`Invoice #: ${invoice.invoiceNumber}`, 400, 68, {
-          align: "right",
-        });
-      doc
-        .fillColor(lightText)
-        .text(
-          `Date: ${new Date(invoice.createdAt).toLocaleDateString("en-IN")}`,
-          400,
-          81,
-          { align: "right" },
-        );
-      doc.text(`Status: ${(invoice.status || "PAID").toUpperCase()}`, 400, 94, {
-        align: "right",
-      });
-
-      doc.moveTo(50, 115).lineTo(550, 115).strokeColor(borderColor).stroke();
-
-      // Bill To
-      doc.fillColor(lightText).fontSize(9).text("BILLED TO:", 50, 130);
-      doc
-        .fillColor(textColor)
-        .fontSize(10)
-        .text(invoice.billToName || "Customer", 50, 143);
-      if (invoice.billToEmail)
-        doc.fillColor(lightText).fontSize(9).text(invoice.billToEmail, 50, 156);
-      if (invoice.billToPhone) doc.text(invoice.billToPhone, 50, 168);
-      if (invoice.billToAddress)
-        doc.text(invoice.billToAddress, 50, 180, { width: 220 });
-
-      // Period
-      if (invoice.billingPeriodStart && invoice.billingPeriodEnd) {
-        doc.fillColor(lightText).fontSize(9).text("SERVICE PERIOD:", 350, 130);
-        const pStart = new Date(invoice.billingPeriodStart).toLocaleDateString(
-          "en-IN",
-        );
-        const pEnd = new Date(invoice.billingPeriodEnd).toLocaleDateString(
-          "en-IN",
-        );
-        doc
-          .fillColor(textColor)
-          .fontSize(9)
-          .text(`${pStart} — ${pEnd}`, 350, 143);
-        doc
-          .fillColor(lightText)
-          .text(`Billing: ${invoice.billingCycle || "ONE_TIME"}`, 350, 156);
-      }
-
-      // Table Header
-      const tableTop = 220;
-      doc.rect(50, tableTop, 500, 22).fill("#F3F4F6");
-      doc.fillColor(textColor).fontSize(9);
-      doc.text("Description", 60, tableTop + 6);
-      doc.text("Type", 280, tableTop + 6);
-      doc.text("Base (INR)", 360, tableTop + 6, { align: "right", width: 80 });
-      doc.text("Total (INR)", 450, tableTop + 6, { align: "right", width: 90 });
-
-      // Table Row
-      const rowTop = tableTop + 30;
-      doc.fillColor(textColor).fontSize(9);
-      doc.text(invoice.planName || "Platform Subscription", 60, rowTop);
-      doc
-        .fillColor(lightText)
-        .text(invoice.purchaseType || "PLAN", 280, rowTop);
-      doc
-        .fillColor(textColor)
-        .text(formatPaise(invoice.baseAmount || invoice.amount), 360, rowTop, {
-          align: "right",
-          width: 80,
-        });
-      doc.text(formatPaise(invoice.amount), 450, rowTop, {
-        align: "right",
-        width: 90,
-      });
-
-      doc
-        .moveTo(50, rowTop + 25)
-        .lineTo(550, rowTop + 25)
-        .strokeColor(borderColor)
-        .stroke();
-
-      // Calculation Breakdown
-      const sumTop = rowTop + 40;
-      doc.fontSize(9).fillColor(lightText);
-
-      doc.text("Taxable Base Amount:", 320, sumTop, {
-        width: 120,
-        align: "right",
-      });
-      doc
-        .fillColor(textColor)
-        .text(formatPaise(invoice.baseAmount || invoice.amount), 450, sumTop, {
-          width: 90,
-          align: "right",
-        });
-
-      if (invoice.gstEnabled && invoice.gstAmount > 0) {
-        const rateStr = invoice.gstPercent ? `${invoice.gstPercent}%` : "";
-        doc
-          .fillColor(lightText)
-          .text(
-            `GST (${invoice.gstType || "CGST/SGST"} ${rateStr}):`,
-            300,
-            sumTop + 16,
-            {
-              width: 140,
-              align: "right",
-            },
-          );
-        doc
-          .fillColor(textColor)
-          .text(formatPaise(invoice.gstAmount), 450, sumTop + 16, {
-            width: 90,
-            align: "right",
-          });
-      }
-
-      doc.rect(300, sumTop + 34, 250, 24).fill(primaryColor);
-      doc.fillColor("#FFFFFF").fontSize(10);
-      doc.text("Total Paid:", 310, sumTop + 41);
-      doc.text(formatPaise(invoice.amount), 450, sumTop + 41, {
-        width: 90,
-        align: "right",
-      });
-
-      // Footer
-      doc
-        .fillColor(lightText)
-        .fontSize(8)
-        .text(
-          "This is a computer-generated tax invoice. No physical signature required.",
-          50,
-          740,
-          { align: "center", width: 500 },
-        );
-
-      doc.end();
-
-      stream.on("finish", () => {
-        const fileUrl = `/uploads/invoices/${invoice.invoiceNumber}.pdf`;
-        resolve({ filePath, fileUrl, url: fileUrl });
-      });
-
-      stream.on("error", (err) => reject(err));
-    } catch (err) {
-      reject(err);
+export const listQuerySchema = z.strictObject({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  subscription: z
+    .enum(["NONE", "TRIALING", "ACTIVE", "GRACE", "GRACE_PERIOD", "BLOCKED", "EXPIRED"])
+    .optional()
+    .transform((v) => (v === "GRACE_PERIOD" ? "GRACE" : v)),
+  planId: idString.optional(),
+  planSource: z.enum(PLAN_SOURCES).optional(),
+  search: z.string().trim().max(100).optional(),
+  expiringWithinDays: z.coerce.number().int().min(1).max(365).optional(),
+  sortBy: z.enum(["updatedAt", "planPeriodEnd"]).default("updatedAt"),
+  sortOrder: z.enum(["asc", "desc"]).default("desc"),
+});
+
+
+// ── Assign plan (§3.3) ───────────────────────────────────────────────────────
+const paymentSchema = z.strictObject({
+  method: z.enum(OFFLINE_PAYMENT_METHODS),
+  reference: z.string().trim().min(3).max(64),
+  // Integer paise, GST included. Omitted = the plan's GST-inclusive price for the cycle.
+  amountPaise: z.number().int().min(1).max(1_000_000_000).optional(),
+  paidAt: isoDate.refine(notInFuture, "paidAt cannot be in the future").optional(),
+});
+
+
+export const assignPlanSchema = z
+  .strictObject({
+    planId: idString,
+    billingCycle: cycle.default("MONTHLY"),
+    periodEnd: isoDate.optional(),
+    noExpiry: z.boolean().default(false),
+    paymentReceived: z.boolean(),
+    payment: paymentSchema.optional(),
+    // undefined keeps the tenant's current override, null clears it, 0 = no grace.
+    graceDays: z.number().int().min(0).max(365).nullable().optional(),
+    reason: optionalReason,
+  })
+  .superRefine((v, ctx) => {
+    const add = (path, message) => ctx.addIssue({ code: "custom", path: [path], message });
+    if (v.noExpiry && v.periodEnd) add("periodEnd", "Choose an end date or no expiry, not both");
+    if (!v.noExpiry && !v.periodEnd) add("periodEnd", "Enter an end date, or choose no expiry");
+    if (v.paymentReceived) {
+      if (!v.payment) add("payment", "Payment details are required when payment is received");
+      if (v.noExpiry) add("noExpiry", "A plan with payment needs an end date");
+    } else if (v.payment) {
+      add("payment", "Remove the payment details when no payment was received");
     }
   });
-}
+
+
+// ── Other lifecycle bodies ───────────────────────────────────────────────────
+export const extendSchema = z
+  .strictObject({
+    days: z.number().int().min(1).max(3650).optional(),
+    newPeriodEnd: isoDate.optional(),
+    reason: optionalReason,
+  })
+  .superRefine((v, ctx) => {
+    const both = v.days != null && v.newPeriodEnd != null;
+    const none = v.days == null && v.newPeriodEnd == null;
+    if (both || none) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["days"],
+        message: "Send exactly one of days or newPeriodEnd",
+      });
+    }
+  });
+
+
+export const graceSchema = z.strictObject({
+  days: z.number().int().min(1).max(365), // lengthen only; enforced by the writer
+  reason: optionalReason,
+});
+
+
+export const blockSchema = z.strictObject({ reason: requiredReason });
+export const unblockSchema = z.strictObject({ reason: optionalReason });
+
+
+// ── Overrides ────────────────────────────────────────────────────────────────
+const CATALOG_BY_KEY = {
+  allowedChannels: CHANNEL_CATALOG,
+  allowedIntegrations: INTEGRATION_CATALOG,
+};
+
+
+const valueSchemaFor = (key, meta) => {
+  switch (meta.type) {
+    case "INT":
+      return z.number().int().min(-1).max(2_000_000_000); // -1 = unlimited
+    case "BOOLEAN":
+      return z.boolean();
+    case "STRING_ARRAY": {
+      const catalog = CATALOG_BY_KEY[key];
+      if (!catalog) {
+        throw new Error(`No catalog mapped for STRING_ARRAY entitlement "${key}"`);
+      }
+      return z
+        .array(z.enum(catalog))
+        .refine((a) => new Set(a).size === a.length, "duplicate values");
+    }
+    default:
+      throw new Error(`Unsupported entitlement type "${meta.type}" for "${key}"`);
+  }
+};
+
+
+const limitsShape = Object.fromEntries(
+  Object.entries(ENTITLEMENT_REGISTRY).map(([key, meta]) => [
+    key,
+    valueSchemaFor(key, meta).optional(),
+  ]),
+);
+
+
+export const updateLimitsSchema = z.strictObject({
+  limits: z.strictObject(limitsShape), // {} clears every override
+  reason: optionalReason,
+});
+
+
+// ── Add-on grants ────────────────────────────────────────────────────────────
+export const grantAddOnSchema = z.strictObject({
+  addOnId: idString,
+  quantity: z.number().int().min(1).max(1000).default(1),
+  expiresAt: isoDate.nullable().optional(), // null / omitted = until revoked
+  reason: optionalReason,
+});
+
+
+export const revokeAddOnSchema = z.strictObject({ reason: optionalReason });
 ```
 
----
+### 2. `sradmin.subscriptions.service.js`
 
-### 4. `backend/src/lib/fulfillment/fulfillment.service.js`
-
-Create new file `backend/src/lib/fulfillment/fulfillment.service.js`:
-
-```javascript
-// backend/src/lib/fulfillment/fulfillment.service.js (do not remove this comment)
-import prisma from "../../config/prisma.js";
-import razorpay from "../../config/razorpay.js";
-import logger from "../../config/logger.js";
-import { HttpError } from "../utils/http.error.js";
+```js
+// backend/src/modules/superadmin/subscriptions/sradmin.subscriptions.service.js (do not remove this comment)
+import prisma from "../../../config/prisma.js";
+import logger from "../../../config/logger.js";
+import { logAdminAction } from "../../../lib/utils/admin.audit.js";
 import {
-  lockTenant,
-  lockSubscription,
-  lockPayment,
-  activatePlanAccess,
-  startTrialAccess,
-  queueMandateCancels,
-  setPlanAutopay,
-  setAddOnAutopay,
-  setAddOnStatus,
-  applyPaymentStatus,
-  assertTransition,
-  AXIS,
+  AuthError,
+  ACCESS_CODES,
+  ACCOUNT,
   SUBSCRIPTION,
-  AUTOPAY,
-  PAYMENT_STATUS,
+  SUBSCRIPTION_GRACE,
   ADDON_STATUS,
   PLAN_SOURCE,
-} from "../access/index.js";
-import { computeTaxPaise, getGSTConfig } from "../billing.js";
+  effectiveSubscription,
+  getAccessSettings,
+  runInTx,
+  lockTenant,
+  lockSubscription,
+  activatePlanAccess,
+  cancelPlanMandateForAssignment,
+  cascadeSubscriptionBlock,
+  unblockSubscription,
+  extendPeriod,
+  setGraceDays,
+  setAddOnStatus,
+} from "../../../lib/access/index.js";
 import {
-  computeActivationPeriod,
-  extractAddOnUnits,
-  getPlanPriceForCycle,
-} from "../billingPeriod.js";
+  createSubscriptionIntent,
+  fulfillPayment,
+  topUpProblem,
+} from "../../../lib/fulfillment/fulfillment.service.js";
+import { extractAddOnUnits } from "../../../lib/billingPeriod.js";
+import { resolveAllEntitlements } from "../../../lib/entitlements/entitlement.service.js";
+import { getUsageSummary, grantCredits } from "../../../lib/entitlements/usage.service.js";
+import { kickCancelWorker } from "../../../lib/razorpayCancel.service.js";
 import {
-  buildInvoiceSnapshot,
-  generateInvoiceNumber,
-  generateInvoicePDF,
-  getInvoiceSettings,
-} from "../invoice.js";
-import { grantCredits } from "../entitlements/usage.service.js";
-import { logTenantAudit } from "../../modules/audit/tenant.audit.js";
-import { createSuperAdminNotification } from "../../modules/superadmin-notifications/superadminNotification.service.js";
-import {
-  sendInvoiceEmail,
-  sendAddonPurchasedEmail,
-} from "../../modules/email/index.js";
+  sendStatusUpdateEmail,
+  sendSubscriptionExtendedEmail,
+  sendSubscriptionBlockedEmail,
+  sendSubscriptionUnblockedEmail,
+} from "../../email/index.js";
+import { subscriptionStateWhere, expiringWhere } from "../tenant/sradmin.tenant.service.js";
 
-/**
- * Creates and persists a SubscriptionIntent before opening Razorpay checkout.
- */
-export async function createSubscriptionIntent({
-  tenantId,
-  purchaseType = "PLAN",
-  planId = null,
-  addOnId = null,
-  billingCycle = "MONTHLY",
-  quantity = 1,
-  isTrial = false,
-  tx = prisma,
-}) {
-  const gstConfig = await getGSTConfig(tx);
-  let baseAmountPaise = 0;
-  let planOrAddOnName = "Subscription";
 
-  if (purchaseType === "PLAN") {
-    const plan = await tx.subscriptionPlan.findUnique({
-      where: { id: planId },
-    });
-    if (!plan) throw new HttpError(404, "Plan not found", "PLAN_NOT_FOUND");
-    baseAmountPaise = isTrial ? 0 : getPlanPriceForCycle(plan, billingCycle);
-    planOrAddOnName = plan.name;
-  } else {
-    const addOn = await tx.planAddOn.findUnique({ where: { id: addOnId } });
-    if (!addOn) throw new HttpError(404, "Add-on not found", "ADDON_NOT_FOUND");
-    baseAmountPaise = Number(addOn.price || 0) * Math.max(1, quantity);
-    planOrAddOnName = addOn.name;
-  }
+// ─────────────────────────────────────────────────────────────────────────────
+// Helpers
+// ─────────────────────────────────────────────────────────────────────────────
+const DAY_MS = 86_400_000;
+const addDays = (date, n) => new Date(new Date(date).getTime() + n * DAY_MS);
 
-  const tax = computeTaxPaise(baseAmountPaise, gstConfig);
 
-  const intent = await tx.subscriptionIntent.create({
-    data: {
-      tenantId,
-      purchaseType,
-      planId: purchaseType === "PLAN" ? planId : null,
-      addOnId: purchaseType !== "PLAN" ? addOnId : null,
-      billingCycle,
-      quantity: Math.max(1, quantity),
-      expectedAmount: isTrial ? 0 : tax.totalAmount,
-      isTrial,
-      status: "PENDING",
-      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000), // 24 hours
-    },
+const fmtDate = (d) =>
+  d
+    ? new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
+    : null;
+
+
+const notFound = (what = "Tenant") =>
+  AuthError.fromCode(ACCESS_CODES.NOT_FOUND, `${what} not found`);
+const conflict = (code, message, details = null) => new AuthError(message, 409, code, details);
+const invalid = (message, details = null) =>
+  new AuthError(message, 422, ACCESS_CODES.INVALID_ARGUMENT, details);
+
+
+const TENANT_SELECT = {
+  id: true,
+  tenantName: true,
+  email: true,
+  accountStatus: true,
+  onboardingStatus: true,
+  deletedAt: true,
+};
+
+
+const PLAN_SELECT = {
+  id: true,
+  name: true,
+  planType: true,
+  status: true,
+  customTenantId: true,
+  monthlyPrice: true,
+  quarterlyPrice: true,
+  annualPrice: true,
+};
+
+
+// Explicit allow-list: merchant gateway secrets on this row are never selected.
+const SUB_CORE = {
+  tenantId: true,
+  planId: true,
+  currentPlan: true,
+  billingCycle: true,
+  subscriptionStatus: true,
+  planSource: true,
+  moneyReceived: true,
+  planPeriodStart: true,
+  planPeriodEnd: true,
+  graceEndsAt: true,
+  gracePeriodDays: true,
+  cancelRequestedAt: true,
+  autopayStatus: true,
+  autopayMethod: true,
+  subscriptionBlockedAt: true,
+  subscriptionBlockReason: true,
+  updatedAt: true,
+};
+const PLAN_BRIEF = { select: { id: true, name: true, planType: true } };
+const SUB_WITH_PLAN = { ...SUB_CORE, plan: PLAN_BRIEF };
+const SUB_DETAIL = {
+  ...SUB_WITH_PLAN,
+  planActivatedAt: true,
+  dataDeletionDate: true,
+  graceDebtDays: true,
+  graceDebtPlanPrice: true,
+  cancellationReason: true,
+  customLimitsOverride: true,
+  razorpaySubscriptionId: true,
+  subscriptionBlockedBy: true,
+  createdAt: true,
+};
+
+
+const audit = (actor, meta, tenant, action, description, metadata = {}) =>
+  logAdminAction(actor, meta, {
+    action,
+    module: "BILLING",
+    description,
+    targetId: tenant.id,
+    targetType: "TenantSubscription",
+    targetName: tenant.tenantName,
+    tenantId: tenant.id,
+    metadata,
   });
 
+
+// Emails are queued and non-throwing; this also guards against template errors.
+const notify = async (fn, to, payload) => {
+  if (!to) return;
+  try {
+    await fn(to, payload);
+  } catch (err) {
+    logger.warn("[sradmin.subscriptions] email failed", { error: err?.message });
+  }
+};
+
+
+const kick = (flag) => {
+  if (!flag) return;
+  try {
+    kickCancelWorker();
+  } catch (err) {
+    logger.warn("[sradmin.subscriptions] could not kick cancel worker", { error: err?.message });
+  }
+};
+
+
+const diffObjects = (before = {}, after = {}) => {
+  const out = {};
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (JSON.stringify(before[key]) !== JSON.stringify(after[key])) {
+      out[key] = { from: before[key] ?? null, to: after[key] ?? null };
+    }
+  }
+  return out;
+};
+
+
+// Locks the tenant row first, then returns it. Subscription locks always come second.
+async function loadTenant(tx, tenantId) {
+  await lockTenant(tx, tenantId);
+  const tenant = await tx.tenant.findUnique({ where: { id: tenantId }, select: TENANT_SELECT });
+  if (!tenant || tenant.deletedAt || tenant.accountStatus === ACCOUNT.DELETED) throw notFound();
+  return tenant;
+}
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Shaping
+// ─────────────────────────────────────────────────────────────────────────────
+function shapeSubscription(sub, now) {
+  const s = sub ?? { subscriptionStatus: SUBSCRIPTION.NONE };
+  const eff = effectiveSubscription(s, now);
   return {
-    intent,
-    tax,
-    planOrAddOnName,
+    state: eff.inGrace ? SUBSCRIPTION_GRACE : eff.state,
+    storedState: s.subscriptionStatus,
+    inGrace: !!eff.inGrace,
+    planId: sub?.planId ?? null,
+    planName: sub?.plan?.name ?? sub?.currentPlan ?? null,
+    planType: sub?.plan?.planType ?? null,
+    billingCycle: sub?.billingCycle ?? null,
+    planSource: sub?.planSource ?? null,
+    moneyReceived: sub?.moneyReceived ?? false,
+    periodStart: sub?.planPeriodStart ?? null,
+    periodEnd: sub?.planPeriodEnd ?? null,
+    noExpiry: s.subscriptionStatus === SUBSCRIPTION.ACTIVE && !sub?.planPeriodEnd,
+    graceEndsAt: sub?.graceEndsAt ?? null,
+    graceDaysOverride: sub?.gracePeriodDays ?? null,
+    cancelRequestedAt: sub?.cancelRequestedAt ?? null,
+    autopay: {
+      status: sub?.autopayStatus ?? "NOT_APPLICABLE",
+      method: sub?.autopayMethod ?? null,
+    },
+    block:
+      s.subscriptionStatus === SUBSCRIPTION.BLOCKED
+        ? {
+            blockedAt: sub.subscriptionBlockedAt,
+            reason: sub.subscriptionBlockReason,
+            paidThrough: eff.paidThrough,
+          }
+        : null,
   };
 }
 
-/**
- * Transactional, single fulfillment entrypoint for plans, add-ons, top-ups, and renewals.
- */
-export async function fulfillPayment({
-  tenantId,
-  intentId = null,
-  razorpayPaymentId = null,
-  razorpayOrderId = null,
-  razorpaySubscriptionId = null,
-  paymentMethod = null,
-  amountPaise = null,
-  currency = "INR",
-  paidAt = new Date(),
-  source = "ONLINE",
-  offlineMethod = null,
-  offlineReference = null,
-  recordedBy = null,
-  meta = {},
-}) {
+
+async function loadSummary(tenantId, now = new Date()) {
+  const sub = await prisma.tenantSubscription.findUnique({
+    where: { tenantId },
+    select: SUB_WITH_PLAN,
+  });
+  return shapeSubscription(sub, now);
+}
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Reads
+// ─────────────────────────────────────────────────────────────────────────────
+export const listSubscriptionsService = async (q) => {
   const now = new Date();
 
-  // 1. Transactional State Mutation
-  const result = await prisma.$transaction(async (tx) => {
-    // Row lock tenant and subscription
-    const tenant = await tx.tenant.findUnique({
-      where: { id: tenantId },
-      include: { subscription: true },
+
+  // The B4 helpers are written from the Tenant side, so they sit under `tenant`.
+  const tenantAnd = [{ accountStatus: { not: ACCOUNT.DELETED } }]; // [D27]
+  if (q.subscription) tenantAnd.push(subscriptionStateWhere(q.subscription, now));
+  if (q.expiringWithinDays) tenantAnd.push(expiringWhere(q.expiringWithinDays, now));
+  if (q.search) {
+    const contains = { contains: q.search, mode: "insensitive" };
+    tenantAnd.push({
+      OR: [{ tenantName: contains }, { email: contains }, { username: contains }],
+    });
+  }
+
+
+  const where = {
+    tenant: { AND: tenantAnd },
+    ...(q.planId && { planId: q.planId }),
+    ...(q.planSource && { planSource: q.planSource }),
+  };
+
+
+  const orderBy =
+    q.sortBy === "planPeriodEnd"
+      ? { planPeriodEnd: { sort: q.sortOrder, nulls: "last" } }
+      : { updatedAt: q.sortOrder };
+
+
+  const [rows, total] = await prisma.$transaction([
+    prisma.tenantSubscription.findMany({
+      where,
+      orderBy,
+      skip: (q.page - 1) * q.limit,
+      take: q.limit,
+      select: {
+        ...SUB_WITH_PLAN,
+        customLimitsOverride: true,
+        tenant: {
+          select: {
+            id: true,
+            tenantName: true,
+            email: true,
+            accountStatus: true,
+            onboardingStatus: true,
+          },
+        },
+      },
+    }),
+    prisma.tenantSubscription.count({ where }),
+  ]);
+
+
+  const items = rows.map((row) => ({
+    tenant: row.tenant,
+    subscription: shapeSubscription(row, now),
+    hasCustomLimits: Object.keys(row.customLimitsOverride ?? {}).length > 0,
+    updatedAt: row.updatedAt,
+  }));
+
+
+  return {
+    items,
+    pagination: {
+      page: q.page,
+      limit: q.limit,
+      total,
+      totalPages: Math.ceil(total / q.limit),
+    },
+  };
+};
+
+
+export const getSubscriptionDetailService = async (tenantId) => {
+  const now = new Date();
+  const tenant = await prisma.tenant.findFirst({
+    where: { id: tenantId, deletedAt: null },
+    select: {
+      id: true,
+      tenantName: true,
+      email: true,
+      phone: true,
+      createdAt: true,
+      accountStatus: true,
+      onboardingStatus: true,
+    },
+  });
+  if (!tenant) throw notFound();
+
+
+  const [sub, addOns, payments, invoices, settings] = await Promise.all([
+    prisma.tenantSubscription.findUnique({ where: { tenantId }, select: SUB_DETAIL }),
+    prisma.tenantAddOn.findMany({
+      where: { tenantId },
+      orderBy: { createdAt: "desc" },
+      include: {
+        addOn: {
+          select: {
+            id: true,
+            name: true,
+            key: true,
+            type: true,
+            billingCycle: true,
+            price: true,
+            entitlementKey: true,
+            entitlementValue: true,
+          },
+        },
+      },
+    }),
+    prisma.payment.findMany({
+      where: { tenantId },
+      orderBy: { createdAt: "desc" },
+      take: 10,
+      select: {
+        id: true,
+        purchaseType: true,
+        planName: true,
+        totalAmount: true,
+        refundedAmount: true,
+        status: true,
+        source: true,
+        paymentMethod: true,
+        offlineMethod: true,
+        offlineReference: true,
+        flag: true,
+        flagNote: true,
+        paidAt: true,
+        createdAt: true,
+      },
+    }),
+    prisma.invoice.findMany({
+      where: { tenantId },
+      orderBy: { createdAt: "desc" },
+      take: 10,
+      select: {
+        id: true,
+        invoiceNumber: true,
+        purchaseType: true,
+        planName: true,
+        amount: true,
+        billingCycle: true,
+        status: true,
+        billingPeriodStart: true,
+        billingPeriodEnd: true,
+        createdAt: true,
+      },
+    }),
+    getAccessSettings({ db: prisma }),
+  ]);
+
+
+  // The detail view must survive an engine hiccup.
+  const [entitlements, usage] = await Promise.all([
+    resolveAllEntitlements(tenantId).catch((e) => {
+      logger.warn("[sradmin.subscriptions] resolveAllEntitlements failed", { error: e?.message });
+      return null;
+    }),
+    getUsageSummary(tenantId).catch((e) => {
+      logger.warn("[sradmin.subscriptions] getUsageSummary failed", { error: e?.message });
+      return null;
+    }),
+  ]);
+
+
+  const subscription = {
+    ...shapeSubscription(sub, now),
+    planActivatedAt: sub?.planActivatedAt ?? null,
+    dataDeletionDate: sub?.dataDeletionDate ?? null,
+    graceDebtDays: sub?.graceDebtDays ?? 0,
+    graceDebtPlanPrice: sub?.graceDebtPlanPrice ?? null, // paise
+    cancellationReason: sub?.cancellationReason ?? null,
+    customLimitsOverride: sub?.customLimitsOverride ?? {},
+    razorpaySubscriptionId: sub?.razorpaySubscriptionId ?? null,
+    blockedBy: sub?.subscriptionBlockedBy ?? null,
+  };
+
+
+  return {
+    tenant,
+    subscription,
+    effectiveGraceDays: sub?.gracePeriodDays ?? settings.defaultGraceDays,
+    addOns,
+    entitlements,
+    usage,
+    recentPayments: payments,
+    recentInvoices: invoices,
+  };
+};
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Assign plan (§3.3)
+// ─────────────────────────────────────────────────────────────────────────────
+function assertAssignableTenant(tenant) {
+  if (tenant.accountStatus === ACCOUNT.BLOCKED) {
+    throw conflict("ACCOUNT_BLOCKED", "This account is blocked. Unblock it before assigning a plan.");
+  }
+  if (tenant.onboardingStatus === "PENDING") {
+    throw conflict(
+      "ACCOUNT_NOT_OPERATIONAL",
+      "This tenant has not finished signup, so a plan cannot be assigned yet.",
+    );
+  }
+}
+
+
+const CYCLE_PRICE_FIELD = {
+  MONTHLY: "monthlyPrice",
+  QUARTERLY: "quarterlyPrice",
+  ANNUAL: "annualPrice",
+};
+
+
+function assertAssignablePlan(plan, tenantId, cycle) {
+  if (!plan) throw notFound("Plan");
+  if (plan.status === "ARCHIVED") {
+    throw conflict("PLAN_NOT_ASSIGNABLE", `Plan "${plan.name}" is archived and cannot be assigned.`);
+  }
+  if (plan.planType === "CUSTOM" && plan.customTenantId !== tenantId) {
+    throw conflict(
+      "PLAN_NOT_ASSIGNABLE",
+      `Plan "${plan.name}" is a custom plan that belongs to a different tenant.`,
+    );
+  }
+  const price = plan[CYCLE_PRICE_FIELD[cycle]];
+  if (cycle !== "MONTHLY" && !(price > 0)) {
+    throw invalid(`Plan "${plan.name}" has no ${cycle.toLowerCase()} price. Choose a cycle it offers.`);
+  }
+}
+
+
+const cancelIntent = (intentId) =>
+  prisma.subscriptionIntent
+    .updateMany({ where: { id: intentId, status: "PENDING" }, data: { status: "CANCELLED" } })
+    .catch(() => {});
+
+
+export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
+  const now = new Date();
+  const periodEnd = input.noExpiry ? null : new Date(input.periodEnd);
+  if (periodEnd && periodEnd <= now) throw invalid("The end date must be in the future");
+  const cycle = input.billingCycle;
+
+
+  let kind; // "PAID" | "FREE"
+  let tenant;
+  let plan;
+  let prev;
+  let payment = null;
+  let invoice = null;
+  let mandatesQueued = 0;
+  let forgivenDebtDays = 0;
+
+
+  if (input.paymentReceived) {
+    kind = "PAID";
+
+
+    // Pre-checks give clean errors. fulfillPayment re-checks everything under lock.
+    tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, select: TENANT_SELECT });
+    if (!tenant || tenant.deletedAt || tenant.accountStatus === ACCOUNT.DELETED) throw notFound();
+    assertAssignableTenant(tenant);
+
+
+    plan = await prisma.subscriptionPlan.findUnique({
+      where: { id: input.planId },
+      select: PLAN_SELECT,
+    });
+    assertAssignablePlan(plan, tenantId, cycle);
+    if (input.payment.amountPaise == null && !(plan[CYCLE_PRICE_FIELD[cycle]] > 0)) {
+      throw invalid("This plan has no price for the chosen cycle. Enter the amount received.");
+    }
+
+
+    prev = await prisma.tenantSubscription.findUnique({
+      where: { tenantId },
+      select: { subscriptionStatus: true, currentPlan: true, graceDebtDays: true },
     });
 
-    if (!tenant) {
-      throw new HttpError(404, "Tenant not found", "TENANT_NOT_FOUND");
-    }
 
-    await lockTenant(tx, tenantId);
-    await lockSubscription(tx, tenantId);
+    const ref = input.payment.reference.trim();
+    const normalizedRef = ref.replace(/\s+/g, " ").toUpperCase();
+    // Tenant-scoped idempotency key (cheque / UTR numbers can repeat across tenants).
+    const razorpayPaymentId = `OFFLINE:${tenantId}:${normalizedRef}`;
+    const duplicateError = () =>
+      conflict("DUPLICATE_PAYMENT_REFERENCE", `Reference "${ref}" was already recorded for this tenant.`);
 
-    // Look up Payment idempotency
-    let existingPayment = null;
-    if (razorpayPaymentId) {
-      existingPayment = await tx.payment.findUnique({
-        where: { razorpayPaymentId },
-        include: { invoice: true },
-      });
-    } else if (razorpayOrderId) {
-      existingPayment = await tx.payment.findFirst({
-        where: { razorpayOrderId, tenantId },
-        include: { invoice: true },
-      });
-    }
 
-    if (
-      existingPayment &&
-      existingPayment.status === "CAPTURED" &&
-      existingPayment.invoice
-    ) {
-      return {
-        alreadyHandled: true,
-        payment: existingPayment,
-        invoice: existingPayment.invoice,
-        tenant,
-      };
-    }
+    const dup = await prisma.payment.findUnique({
+      where: { razorpayPaymentId },
+      select: { id: true },
+    });
+    if (dup) throw duplicateError();
 
-    // Match intent or fallback to active subscription mandate
-    let intent = null;
-    if (intentId) {
-      intent = await tx.subscriptionIntent.findUnique({
-        where: { id: intentId },
-      });
-    } else if (razorpaySubscriptionId) {
-      intent = await tx.subscriptionIntent.findUnique({
-        where: { razorpaySubscriptionId },
-      });
-    }
 
-    // Check account status guard (Blocked / Deleted guard)
-    const isTenantBlockedOrDeleted =
-      tenant.accountStatus === "BLOCKED" || tenant.accountStatus === "DELETED";
+    const { intent } = await createSubscriptionIntent({
+      tenantId,
+      purchaseType: "PLAN",
+      planId: plan.id,
+      billingCycle: cycle,
+    });
 
-    if (isTenantBlockedOrDeleted) {
-      logger.warn("Payment received for blocked or deleted tenant", {
+
+    let result;
+    try {
+      result = await fulfillPayment({
         tenantId,
+        intentId: intent.id,
         razorpayPaymentId,
-        accountStatus: tenant.accountStatus,
-      });
-
-      const payment = await tx.payment.create({
-        data: {
-          tenantId,
-          purchaseType: intent?.purchaseType || "PLAN",
-          planId: intent?.planId || tenant.subscription?.planId,
-          planName:
-            tenant.subscription?.currentPlan || "Blocked Account Charge",
-          billingCycle:
-            intent?.billingCycle ||
-            tenant.subscription?.billingCycle ||
-            "MONTHLY",
-          quantity: intent?.quantity || 1,
-          source:
-            source === "OFFLINE"
-              ? "OFFLINE"
-              : razorpaySubscriptionId
-                ? "AUTOPAY"
-                : "ONLINE",
-          status: "CAPTURED",
-          paymentMethod,
-          intentId: intent?.id || null,
-          razorpayOrderId,
-          razorpayPaymentId,
-          razorpaySubscriptionId,
-          baseAmount: amountPaise || 0,
-          gstAmount: 0,
-          totalAmount: amountPaise || 0,
-          currency,
-          flag: "CHARGE_AFTER_BLOCK",
-          flagNote: `Received charge while tenant was ${tenant.accountStatus}`,
-          paidAt,
+        source: "OFFLINE",
+        amountPaise: input.payment.amountPaise ?? null,
+        paidAt: input.payment.paidAt ? new Date(input.payment.paidAt) : now,
+        offlineMethod: input.payment.method,
+        offlineReference: ref,
+        recordedBy: String(actor.id),
+        assignment: { periodEnd, graceDaysOverride: input.graceDays },
+        meta: {
+          actorName: actor.name || actor.email || "Admin",
+          ipAddress: meta.ipAddress ?? null,
+          userAgent: meta.userAgent ?? null,
         },
       });
-
-      return {
-        alreadyHandled: false,
-        blocked: true,
-        payment,
-        invoice: null,
-        tenant,
-      };
+    } catch (err) {
+      await cancelIntent(intent.id);
+      if (err?.code === "P2002" && String(err.meta?.target ?? "").includes("razorpayPaymentId")) {
+        throw duplicateError();
+      }
+      throw err;
     }
 
-    // Resolve Product & Billing Details
-    const purchaseType =
-      intent?.purchaseType || (existingPayment?.purchaseType ?? "PLAN");
-    const planId =
-      intent?.planId || existingPayment?.planId || tenant.subscription?.planId;
-    const addOnId = intent?.addOnId || existingPayment?.addOnId || null;
-    const billingCycle =
-      intent?.billingCycle ||
-      existingPayment?.billingCycle ||
-      tenant.subscription?.billingCycle ||
-      "MONTHLY";
-    const quantity = intent?.quantity || existingPayment?.quantity || 1;
 
-    let planRecord = null;
-    let addOnRecord = null;
-    let productName = "Subscription";
-
-    if (purchaseType === "PLAN" && planId) {
-      planRecord = await tx.subscriptionPlan.findUnique({
-        where: { id: planId },
-      });
-      productName = planRecord?.name || "Platform Plan";
-    } else if (addOnId) {
-      addOnRecord = await tx.planAddOn.findUnique({ where: { id: addOnId } });
-      productName = addOnRecord?.name || "Add-On";
-    }
-
-    const gstConfig = await getGSTConfig(tx);
-    const resolvedTotalPaise = amountPaise ?? intent?.expectedAmount ?? 0;
-    const taxBreakdown = computeTaxPaise(resolvedTotalPaise, gstConfig);
-
-    // Create or Update Payment Row
-    let payment;
-    if (existingPayment) {
-      payment = await tx.payment.update({
-        where: { id: existingPayment.id },
-        data: {
-          status: "CAPTURED",
-          paymentMethod: paymentMethod || existingPayment.paymentMethod,
-          razorpayPaymentId:
-            razorpayPaymentId || existingPayment.razorpayPaymentId,
-          razorpaySubscriptionId:
-            razorpaySubscriptionId || existingPayment.razorpaySubscriptionId,
-          paidAt,
-        },
-      });
-    } else {
-      payment = await tx.payment.create({
-        data: {
-          tenantId,
-          purchaseType,
-          planId: planRecord?.id || null,
-          planName: productName,
-          addOnId: addOnRecord?.id || null,
-          billingCycle,
-          quantity,
-          source:
-            source === "OFFLINE"
-              ? "OFFLINE"
-              : razorpaySubscriptionId
-                ? "AUTOPAY"
-                : "ONLINE",
-          status: "CAPTURED",
-          paymentMethod,
-          intentId: intent?.id || null,
-          razorpayOrderId,
-          razorpayPaymentId,
-          razorpaySubscriptionId,
-          offlineMethod,
-          offlineReference,
-          recordedBy,
-          baseAmount: taxBreakdown.baseAmount,
-          gstPercent: taxBreakdown.gstPercent,
-          gstAmount: taxBreakdown.gstAmount,
-          totalAmount: taxBreakdown.totalAmount,
-          currency,
-          paidAt,
-        },
-      });
-    }
-
-    // Apply Entitlement / Lifecycle Mutations
-    let periodStart = now;
-    let periodEnd = now;
-    let updatedAddOn = null;
-
-    if (purchaseType === "PLAN" && planRecord) {
-      const activationPeriod = computeActivationPeriod(
-        tenant.subscription,
-        billingCycle,
-        now,
+    if (result.kind === "HANDLED") throw duplicateError();
+    if (result.kind !== "FULFILLED") {
+      await cancelIntent(intent.id);
+      throw conflict(
+        "PAYMENT_RECORDED_NOT_APPLIED",
+        `The payment was recorded but the plan was not assigned (${result.flag}). ${result.flagNote ?? ""}`.trim(),
+        { paymentId: result.payment?.id ?? null, flag: result.flag ?? null },
       );
-      periodStart = activationPeriod.periodStart;
-      periodEnd = activationPeriod.periodEnd;
+    }
 
+
+    payment = result.payment;
+    invoice = result.invoice;
+    mandatesQueued = result.cancelQueued ? 1 : 0; // fulfillPayment reports only whether any were queued
+
+
+    // The admin chose the end date, so any grace debt is forgiven (same as the old manual activation).
+    const cleared = await prisma.tenantSubscription.updateMany({
+      where: { tenantId, graceDebtDays: { gt: 0 } },
+      data: { graceDebtDays: 0, graceDebtPlanPrice: null },
+    });
+    forgivenDebtDays = cleared.count > 0 ? (prev?.graceDebtDays ?? 0) : 0;
+  } else {
+    kind = "FREE";
+    const out = await runInTx(async (tx) => {
+      const t = await loadTenant(tx, tenantId);
+      assertAssignableTenant(t);
+      await lockSubscription(tx, tenantId);
+
+
+      const p = await tx.subscriptionPlan.findUnique({
+        where: { id: input.planId },
+        select: PLAN_SELECT,
+      });
+      assertAssignablePlan(p, tenantId, cycle);
+
+
+      const before = await tx.tenantSubscription.findUnique({
+        where: { tenantId },
+        select: { subscriptionStatus: true, currentPlan: true, graceDebtDays: true },
+      });
+
+
+      // Stop the live plan mandate first, otherwise it would keep charging the old plan.
+      const stopped = await cancelPlanMandateForAssignment(tx, tenantId);
       await activatePlanAccess(
         tx,
         tenantId,
         {
-          planId: planRecord.id,
-          planName: planRecord.name,
-          billingCycle,
-          periodStart,
+          planId: p.id,
+          planName: p.name,
+          billingCycle: cycle,
+          periodStart: now,
           periodEnd,
-          planSource: PLAN_SOURCE.PURCHASE,
-          moneyReceived: true,
+          planSource: PLAN_SOURCE.ADMIN_ASSIGNED,
+          moneyReceived: false,
+          graceDaysOverride: input.graceDays, // undefined keeps, null clears
         },
         now,
       );
 
-      // If autopay subscription checkout, enable autopay status
-      if (razorpaySubscriptionId) {
-        await setPlanAutopay(tx, tenantId, AUTOPAY.ENABLED, {
-          via: "WEBHOOK",
-          extra: {
-            razorpaySubscriptionId,
-            autopayMethod: paymentMethod,
-          },
-        });
-      }
-    } else if (
-      purchaseType === "TOPUP" ||
-      addOnRecord?.type === "ONE_TIME_TOPUP"
-    ) {
-      const unitsPerUnit = extractAddOnUnits(addOnRecord);
-      const totalCredits = unitsPerUnit * quantity;
-      if (addOnRecord?.entitlementKey) {
-        await grantCredits(
-          tenantId,
-          addOnRecord.entitlementKey,
-          totalCredits,
-          tx,
-        );
-      }
-    } else if (addOnRecord) {
-      // Recurring Add-On
-      const addOnCycle = addOnRecord.billingCycle || billingCycle;
-      periodEnd = addCycleDuration(now, addOnCycle);
 
-      const existingTenantAddOn = await tx.tenantAddOn.findFirst({
-        where: {
-          tenantId,
-          addOnId: addOnRecord.id,
-          status: ADDON_STATUS.ACTIVE,
-        },
+      const cleared = await tx.tenantSubscription.updateMany({
+        where: { tenantId, graceDebtDays: { gt: 0 } },
+        data: { graceDebtDays: 0, graceDebtPlanPrice: null },
       });
 
-      if (existingTenantAddOn) {
-        updatedAddOn = await tx.tenantAddOn.update({
-          where: { id: existingTenantAddOn.id },
-          data: {
-            expiresAt: periodEnd,
-            quantity,
-            razorpaySubscriptionId:
-              razorpaySubscriptionId ||
-              existingTenantAddOn.razorpaySubscriptionId,
-          },
-        });
-      } else {
-        updatedAddOn = await tx.tenantAddOn.create({
-          data: {
-            tenantId,
-            addOnId: addOnRecord.id,
-            quantity,
-            status: ADDON_STATUS.ACTIVE,
-            source: "PURCHASE",
-            startsAt: now,
-            expiresAt: periodEnd,
-            razorpaySubscriptionId,
-          },
-        });
-      }
 
-      if (razorpaySubscriptionId && updatedAddOn) {
-        await setAddOnAutopay(tx, updatedAddOn.id, AUTOPAY.ENABLED, {
-          via: "WEBHOOK",
-          extra: { razorpaySubscriptionId },
-        });
-      }
-    }
-
-    // Generate Invoice with Snapshots
-    const invoiceSettings = await getInvoiceSettings(tx);
-    const invoiceNumber = generateInvoiceNumber(now);
-    const snapshot = buildInvoiceSnapshot({
-      tenant,
-      settings: invoiceSettings,
-      taxBreakdown,
+      return {
+        tenant: t,
+        plan: p,
+        before,
+        stopped,
+        forgiven: cleared.count > 0 ? (before?.graceDebtDays ?? 0) : 0,
+      };
     });
 
-    const invoice = await tx.invoice.create({
-      data: {
-        tenantId,
-        invoiceNumber,
-        purchaseType,
-        planName: productName,
-        addOnId: addOnRecord?.id || null,
-        billingCycle,
-        paymentId: payment.id,
-        amount: taxBreakdown.totalAmount,
-        baseAmount: taxBreakdown.baseAmount,
-        gstEnabled: taxBreakdown.gstEnabled,
-        gstPercent: taxBreakdown.gstPercent,
-        gstAmount: taxBreakdown.gstAmount,
-        currency,
-        status: "paid",
-        billingPeriodStart: periodStart,
-        billingPeriodEnd: periodEnd,
-        pdfUrl: `/uploads/invoices/${invoiceNumber}.pdf`,
-        ...snapshot,
-      },
-    });
 
-    // Mark Intent Fulfilled
-    if (intent) {
-      await tx.subscriptionIntent.update({
-        where: { id: intent.id },
-        data: {
-          status: "FULFILLED",
-          fulfilledAt: now,
-        },
-      });
+    kick(out.stopped.postCommit?.kickCancelWorker);
+    tenant = out.tenant;
+    plan = out.plan;
+    prev = out.before;
+    mandatesQueued = out.stopped.cancels.length;
+    forgivenDebtDays = out.forgiven;
+  }
+
+
+  const replacedBlock = prev?.subscriptionStatus === SUBSCRIPTION.BLOCKED;
+
+
+  await audit(
+    actor,
+    meta,
+    tenant,
+    "PLAN_ASSIGNED",
+    `Assigned plan "${plan.name}" (${cycle}) to "${tenant.tenantName}"${kind === "PAID" ? " with payment" : " without payment"}`,
+    {
+      reason: input.reason ?? null,
+      planId: plan.id,
+      planName: plan.name,
+      billingCycle: cycle,
+      periodEnd,
+      noExpiry: input.noExpiry,
+      paymentReceived: input.paymentReceived,
+      paymentMethod: input.payment?.method ?? null,
+      paymentReference: input.payment?.reference ?? null,
+      amountPaise: payment?.totalAmount ?? null,
+      paymentId: payment?.id ?? null,
+      invoiceNumber: invoice?.invoiceNumber ?? null,
+      graceDays: input.graceDays === undefined ? "unchanged" : input.graceDays,
+      previousStatus: prev?.subscriptionStatus ?? SUBSCRIPTION.NONE,
+      previousPlan: prev?.currentPlan ?? null,
+      replacedSubscriptionBlock: replacedBlock,
+      mandatesQueuedForCancel: mandatesQueued,
+      forgivenGraceDebtDays: forgivenDebtDays,
+    },
+  );
+
+
+  await notify(sendStatusUpdateEmail, tenant.email, {
+    tenantName: tenant.tenantName,
+    ...(prev?.currentPlan ? { oldPlan: prev.currentPlan } : {}),
+    newPlan: plan.name,
+    newStatus: "ACTIVE",
+    effectiveDate: fmtDate(now),
+  });
+
+
+  return {
+    subscription: await loadSummary(tenantId),
+    payment: payment
+      ? { id: payment.id, totalAmount: payment.totalAmount, status: payment.status }
+      : null,
+    invoice: invoice ? { id: invoice.id, invoiceNumber: invoice.invoiceNumber } : null,
+    replacedSubscriptionBlock: replacedBlock,
+    mandatesQueuedForCancel: mandatesQueued,
+    forgivenGraceDebtDays: forgivenDebtDays,
+  };
+};
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Extend paid period
+// ─────────────────────────────────────────────────────────────────────────────
+export const extendSubscriptionService = async (tenantId, input, actor, meta = {}) => {
+  const now = new Date();
+
+
+  const out = await runInTx(async (tx) => {
+    const tenant = await loadTenant(tx, tenantId);
+    await lockSubscription(tx, tenantId);
+
+
+    const cur = await tx.tenantSubscription.findUnique({
+      where: { tenantId },
+      select: { subscriptionStatus: true, planPeriodEnd: true, currentPlan: true },
+    });
+    if (!cur) throw conflict("NO_SUBSCRIPTION", "This tenant has no subscription to extend.");
+
+
+    let newEnd;
+    if (input.days != null) {
+      // Count from the later of the current end and now, so the tenant gets N full days.
+      const base = cur.planPeriodEnd && cur.planPeriodEnd > now ? cur.planPeriodEnd : now;
+      newEnd = addDays(base, input.days);
+    } else {
+      newEnd = new Date(input.newPeriodEnd);
     }
 
+
+    const res = await extendPeriod(tx, tenantId, { newPeriodEnd: newEnd }, now);
+    return { tenant, cur, res, newEnd };
+  });
+
+
+  const { tenant, cur, res, newEnd } = out;
+  const daysAdded =
+    input.days ?? Math.max(1, Math.ceil((newEnd.getTime() - cur.planPeriodEnd.getTime()) / DAY_MS));
+
+
+  await audit(
+    actor,
+    meta,
+    tenant,
+    "SUBSCRIPTION_EXTENDED",
+    `Extended "${tenant.tenantName}" paid period by ${daysAdded} day(s)`,
+    {
+      reason: input.reason ?? null,
+      daysAdded,
+      previousPeriodEnd: cur.planPeriodEnd,
+      newPeriodEnd: newEnd,
+      status: res.before,
+      staysBlocked: res.before === SUBSCRIPTION.BLOCKED,
+    },
+  );
+
+
+  await notify(sendSubscriptionExtendedEmail, tenant.email, {
+    tenantName: tenant.tenantName,
+    planName: cur.currentPlan ?? "your plan",
+    daysAdded,
+    newPeriodEnd: fmtDate(newEnd),
+    reason: input.reason || "Extended by the SudoReply team",
+  });
+
+
+  return {
+    subscription: await loadSummary(tenantId),
+    daysAdded,
+    previousPeriodEnd: cur.planPeriodEnd,
+    newPeriodEnd: newEnd,
+  };
+};
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Grace (lengthen only)
+// ─────────────────────────────────────────────────────────────────────────────
+export const setGraceService = async (tenantId, { days, reason }, actor, meta = {}) => {
+  const now = new Date();
+
+
+  const out = await runInTx(async (tx) => {
+    const tenant = await loadTenant(tx, tenantId);
+    await lockSubscription(tx, tenantId);
+
+
+    const cur = await tx.tenantSubscription.findUnique({
+      where: { tenantId },
+      select: { gracePeriodDays: true },
+    });
+    const settings = await getAccessSettings({ db: tx });
+    const res = await setGraceDays(tx, tenantId, { days }, now);
     return {
-      alreadyHandled: false,
-      blocked: false,
-      payment,
-      invoice,
       tenant,
-      planRecord,
-      addOnRecord,
-      updatedAddOn,
-      purchaseType,
-      productName,
-      quantity,
+      res,
+      previousDays: cur?.gracePeriodDays ?? settings.defaultGraceDays,
+      defaultGraceDays: settings.defaultGraceDays,
     };
   });
 
-  if (result.alreadyHandled || result.blocked) {
-    return result;
-  }
 
-  // 2. Post-Commit Non-Blocking Tasks (PDF, Email, Audit)
-  const { invoice, tenant, productName, purchaseType, quantity, payment } =
-    result;
+  const sub = out.res.subscription;
 
-  try {
-    const { filePath } = await generateInvoicePDF(invoice);
 
-    if (tenant.email) {
-      if (purchaseType === "ADDON" || purchaseType === "TOPUP") {
-        await sendAddonPurchasedEmail(tenant.email, {
-          tenantName: tenant.tenantName || tenant.email,
-          addOnName: productName,
-          quantity,
-          amount: invoice.amount / 100,
-          invoiceNumber: invoice.invoiceNumber,
-          pdfPath: filePath,
-        });
-      } else {
-        await sendInvoiceEmail(tenant.email, {
-          tenantName: tenant.tenantName || tenant.email,
-          invoiceNumber: invoice.invoiceNumber,
-          amount: invoice.amount / 100,
-          planName: productName,
-          pdfPath: filePath,
-        });
-      }
-    }
-  } catch (pdfErr) {
-    logger.error("Non-fatal PDF / email error during fulfillment", {
-      invoiceId: invoice.id,
-      error: pdfErr?.message,
-    });
-  }
-
-  try {
-    await logTenantAudit({
-      tenantId,
-      actorType: meta.actorType || "SYSTEM",
-      actorId: meta.actorId || tenantId,
-      actorName: meta.actorName || "Payment Processor",
-      action: "PAYMENT_SUCCESS",
-      module: "BILLING",
-      targetId: payment.id,
-      targetRef: invoice.invoiceNumber,
-      ipAddress: meta.ipAddress || null,
-      userAgent: meta.userAgent || null,
-      details: {
-        productName,
-        purchaseType,
-        quantity,
-        amount: invoice.amount,
-        razorpayPaymentId,
-        razorpayOrderId,
-      },
-    });
-
-    await createSuperAdminNotification({
-      type: "payment_received",
-      title: "Payment Received",
-      message: `${tenant.tenantName || tenant.email} paid ₹${(invoice.amount / 100).toFixed(2)} for ${productName}.`,
-      tenantId,
-      metadata: {
-        invoiceId: invoice.id,
-        invoiceNumber: invoice.invoiceNumber,
-        paymentId: payment.id,
-      },
-    });
-  } catch (auditErr) {
-    logger.warn("Non-fatal audit / notification error in fulfillment", {
-      error: auditErr?.message,
-    });
-  }
-
-  return result;
-}
-```
-
----
-
-### 5. `backend/src/modules/webhook/razorpay/razorpay.webhook.controller.js`
-
-Replace the entire contents of `backend/src/modules/webhook/razorpay/razorpay.webhook.controller.js` with:
-
-```javascript
-// backend/src/modules/webhook/razorpay/razorpay.webhook.controller.js (do not remove this comment)
-import crypto from "crypto";
-import prisma from "../../../config/prisma.js";
-import logger from "../../../config/logger.js";
-import {
-  setPlanAutopay,
-  setAddOnAutopay,
-  applyPaymentStatus,
-  AUTOPAY,
-  PAYMENT_STATUS,
-} from "../../../lib/access/index.js";
-import { fulfillPayment } from "../../../lib/fulfillment/fulfillment.service.js";
-import { logTenantAudit } from "../../audit/tenant.audit.js";
-
-function verifyWebhookSignature(rawBody, signature, secret) {
-  if (!signature || !secret || !rawBody) return false;
-  try {
-    const expected = crypto
-      .createHmac("sha256", secret)
-      .update(rawBody)
-      .digest("hex");
-    return crypto.timingSafeEqual(
-      Buffer.from(signature, "utf8"),
-      Buffer.from(expected, "utf8"),
-    );
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Razorpay Platform Webhook Controller with deduplication and state verification.
- */
-export async function handleRazorpayWebhook(req, res) {
-  const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
-  const signature = req.headers["x-razorpay-signature"];
-
-  const rawPayload = req.rawBody
-    ? req.rawBody.toString("utf8")
-    : typeof req.body === "string"
-      ? req.body
-      : JSON.stringify(req.body);
-
-  if (!verifyWebhookSignature(rawPayload, signature, webhookSecret)) {
-    logger.warn("Invalid Razorpay webhook signature");
-    return res.status(400).json({ error: "Invalid signature" });
-  }
-
-  const event = typeof req.body === "string" ? JSON.parse(req.body) : req.body;
-  const eventId =
-    req.headers["x-razorpay-event-id"] ||
-    event.event_id ||
-    event.id ||
-    `evt_${Date.now()}_${Math.random()}`;
-  const eventType = event.event;
-  const payload = event.payload || {};
-
-  logger.info("Razorpay webhook received", { eventId, eventType });
-
-  // 1. Transactional Deduplication via WebhookEvent
-  const eventRecord = await prisma.$transaction(async (tx) => {
-    const existing = await tx.webhookEvent.findUnique({
-      where: {
-        provider_eventId: {
-          provider: "RAZORPAY_PLATFORM",
-          eventId,
-        },
-      },
-    });
-
-    if (existing) {
-      return { duplicate: true, processed: existing.processed, row: existing };
-    }
-
-    const created = await tx.webhookEvent.create({
-      data: {
-        provider: "RAZORPAY_PLATFORM",
-        eventId,
-        eventType,
-        payload: event,
-        processed: false,
-      },
-    });
-
-    return { duplicate: false, processed: false, row: created };
-  });
-
-  if (eventRecord.duplicate && eventRecord.processed) {
-    logger.info("Ignoring already processed Razorpay webhook", {
-      eventId,
-      eventType,
-    });
-    return res.status(200).json({ status: "already_processed" });
-  }
-
-  // 2. Event Dispatching
-  try {
-    switch (eventType) {
-      // ── Subscriptions ──
-      case "subscription.authenticated": {
-        const subEntity = payload.subscription?.entity;
-        const tenantId = subEntity?.notes?.tenantId;
-        if (tenantId) {
-          await prisma.$transaction(async (tx) => {
-            await setPlanAutopay(tx, tenantId, AUTOPAY.PENDING, {
-              via: "WEBHOOK",
-              strict: false,
-              extra: { razorpaySubscriptionId: subEntity.id },
-            });
-          });
-        }
-        break;
-      }
-
-      case "subscription.activated": {
-        const subEntity = payload.subscription?.entity;
-        const tenantId = subEntity?.notes?.tenantId;
-        if (tenantId) {
-          await prisma.$transaction(async (tx) => {
-            await setPlanAutopay(tx, tenantId, AUTOPAY.ENABLED, {
-              via: "WEBHOOK",
-              strict: false,
-              extra: { razorpaySubscriptionId: subEntity.id },
-            });
-          });
-        }
-        break;
-      }
-
-      case "subscription.charged": {
-        const subEntity = payload.subscription?.entity;
-        const payEntity = payload.payment?.entity;
-        const tenantId = subEntity?.notes?.tenantId;
-
-        if (tenantId && payEntity && payEntity.status === "captured") {
-          await fulfillPayment({
-            tenantId,
-            razorpayPaymentId: payEntity.id,
-            razorpayOrderId: payEntity.order_id || null,
-            razorpaySubscriptionId: subEntity.id,
-            paymentMethod: payEntity.method,
-            amountPaise: Number(payEntity.amount),
-            currency: payEntity.currency || "INR",
-            paidAt: payEntity.created_at
-              ? new Date(payEntity.created_at * 1000)
-              : new Date(),
-            source: "AUTOPAY",
-            meta: { actorType: "SYSTEM", actorName: "Razorpay Webhook" },
-          });
-        }
-        break;
-      }
-
-      case "subscription.halted": {
-        const subEntity = payload.subscription?.entity;
-        const tenantId = subEntity?.notes?.tenantId;
-        if (tenantId) {
-          await prisma.$transaction(async (tx) => {
-            await setPlanAutopay(tx, tenantId, AUTOPAY.FAILED, {
-              via: "WEBHOOK",
-              strict: false,
-            });
-          });
-        }
-        break;
-      }
-
-      case "subscription.paused": {
-        const subEntity = payload.subscription?.entity;
-        const tenantId = subEntity?.notes?.tenantId;
-        if (tenantId) {
-          await prisma.$transaction(async (tx) => {
-            await setPlanAutopay(tx, tenantId, AUTOPAY.PAUSED, {
-              via: "WEBHOOK",
-              strict: false,
-            });
-          });
-        }
-        break;
-      }
-
-      case "subscription.resumed": {
-        const subEntity = payload.subscription?.entity;
-        const tenantId = subEntity?.notes?.tenantId;
-        if (tenantId) {
-          await prisma.$transaction(async (tx) => {
-            await setPlanAutopay(tx, tenantId, AUTOPAY.ENABLED, {
-              via: "WEBHOOK",
-              strict: false,
-            });
-          });
-        }
-        break;
-      }
-
-      case "subscription.cancelled":
-      case "subscription.completed": {
-        const subEntity = payload.subscription?.entity;
-        const tenantId = subEntity?.notes?.tenantId;
-        if (tenantId) {
-          await prisma.$transaction(async (tx) => {
-            await setPlanAutopay(tx, tenantId, AUTOPAY.CANCELLED, {
-              via: "WEBHOOK",
-              strict: false,
-            });
-          });
-        }
-        break;
-      }
-
-      // ── One-Time Orders ──
-      case "order.paid": {
-        const orderEntity = payload.order?.entity;
-        const payEntity = payload.payment?.entity;
-        const tenantId = orderEntity?.notes?.tenantId;
-
-        // Skip if this order is linked to a subscription charge (which has an invoice_id)
-        if (payEntity?.invoice_id) {
-          break;
-        }
-
-        if (tenantId && payEntity && payEntity.status === "captured") {
-          await fulfillPayment({
-            tenantId,
-            razorpayPaymentId: payEntity.id,
-            razorpayOrderId: orderEntity.id,
-            paymentMethod: payEntity.method,
-            amountPaise: Number(payEntity.amount),
-            currency: payEntity.currency || "INR",
-            paidAt: payEntity.created_at
-              ? new Date(payEntity.created_at * 1000)
-              : new Date(),
-            source: "ONLINE",
-            meta: { actorType: "SYSTEM", actorName: "Razorpay Webhook" },
-          });
-        }
-        break;
-      }
-
-      // ── Payment Failures ──
-      case "payment.failed": {
-        const payEntity = payload.payment?.entity;
-        if (payEntity?.order_id) {
-          await prisma.$transaction(async (tx) => {
-            const pending = await tx.payment.findFirst({
-              where: {
-                razorpayOrderId: payEntity.order_id,
-                status: {
-                  in: [PAYMENT_STATUS.CREATED, PAYMENT_STATUS.PENDING],
-                },
-              },
-            });
-
-            if (pending) {
-              await applyPaymentStatus(tx, pending.id, PAYMENT_STATUS.FAILED, {
-                strict: false,
-                data: {
-                  failureCode: payEntity.error_code || null,
-                  failureReason: payEntity.error_description || null,
-                  razorpayPaymentId: payEntity.id,
-                },
-              });
-            }
-          });
-        }
-        break;
-      }
-
-      // ── Refunds ──
-      case "refund.created":
-      case "refund.processed": {
-        const refundEntity = payload.refund?.entity;
-        const paymentId = refundEntity?.payment_id;
-
-        if (paymentId) {
-          await prisma.$transaction(async (tx) => {
-            const payment = await tx.payment.findUnique({
-              where: { razorpayPaymentId: paymentId },
-            });
-
-            if (payment) {
-              const totalRefundedPaise = Math.min(
-                payment.totalAmount,
-                (payment.refundedAmount || 0) +
-                  Number(refundEntity.amount || 0),
-              );
-
-              const nextStatus =
-                totalRefundedPaise >= payment.totalAmount
-                  ? PAYMENT_STATUS.REFUNDED
-                  : PAYMENT_STATUS.PARTIALLY_REFUNDED;
-
-              await applyPaymentStatus(tx, payment.id, nextStatus, {
-                strict: false,
-                data: {
-                  refundedAmount: totalRefundedPaise,
-                  refundedAt: new Date(),
-                },
-              });
-            }
-          });
-        }
-        break;
-      }
-
-      default:
-        logger.info(`Unhandled Razorpay event: ${eventType}`);
-        break;
-    }
-
-    // 3. Mark Event Processed
-    await prisma.webhookEvent.update({
-      where: {
-        provider_eventId: {
-          provider: "RAZORPAY_PLATFORM",
-          eventId,
-        },
-      },
-      data: {
-        processed: true,
-        processedAt: new Date(),
-      },
-    });
-
-    return res.status(200).json({ status: "success" });
-  } catch (err) {
-    logger.error("Razorpay webhook execution error", {
-      eventId,
-      eventType,
-      error: err?.message,
-    });
-    return res.status(500).json({ error: "Webhook processing failed" });
-  }
-}
-```
-
----
-
-### 6. `backend/src/lib/billing/reconcile.service.js`
-
-Create new file `backend/src/lib/billing/reconcile.service.js`:
-
-```javascript
-// backend/src/lib/billing/reconcile.service.js (do not remove this comment)
-import prisma from "../../config/prisma.js";
-import razorpay from "../../config/razorpay.js";
-import logger from "../../config/logger.js";
-import { fulfillPayment } from "../fulfillment/fulfillment.service.js";
-import { applyPaymentStatus, PAYMENT_STATUS } from "../access/index.js";
-
-/**
- * Scans stale CREATED or PENDING payments against Razorpay and expires abandoned checkout intents.
- */
-export async function reconcilePendingMoney() {
-  const thirtyMinutesAgo = new Date(Date.now() - 30 * 60 * 1000);
-  const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
-
-  logger.info("Starting billing reconcile pass...");
-
-  // 1. Reconcile Stale Pending Payments
-  const pendingPayments = await prisma.payment.findMany({
-    where: {
-      status: { in: [PAYMENT_STATUS.CREATED, PAYMENT_STATUS.PENDING] },
-      createdAt: { lt: thirtyMinutesAgo },
-      razorpayOrderId: { not: null },
+  await audit(
+    actor,
+    meta,
+    out.tenant,
+    "SUBSCRIPTION_GRACE_UPDATED",
+    `Set grace for "${out.tenant.tenantName}" to ${days} day(s)`,
+    {
+      reason: reason ?? null,
+      previousDays: out.previousDays,
+      newDays: days,
+      platformDefault: out.defaultGraceDays,
+      graceEndsAt: sub.graceEndsAt,
+      statusBefore: out.res.before,
+      statusAfter: sub.subscriptionStatus,
     },
-    take: 50,
-  });
+  );
 
-  for (const payment of pendingPayments) {
-    try {
-      const rzpOrder = await razorpay.orders.fetch(payment.razorpayOrderId);
-      if (rzpOrder && rzpOrder.status === "paid") {
-        const orderPayments = await razorpay.orders.fetchPayments(
-          payment.razorpayOrderId,
-        );
-        const captured = orderPayments?.items?.find(
-          (p) => p.status === "captured",
-        );
-
-        if (captured) {
-          logger.info("Reconcile found captured payment for order", {
-            paymentId: payment.id,
-            orderId: payment.razorpayOrderId,
-            capturedId: captured.id,
-          });
-
-          await fulfillPayment({
-            tenantId: payment.tenantId,
-            intentId: payment.intentId,
-            razorpayPaymentId: captured.id,
-            razorpayOrderId: payment.razorpayOrderId,
-            paymentMethod: captured.method,
-            amountPaise: Number(captured.amount),
-            currency: captured.currency || "INR",
-            paidAt: captured.created_at
-              ? new Date(captured.created_at * 1000)
-              : new Date(),
-            source: "ONLINE",
-            meta: { actorType: "SYSTEM", actorName: "Reconcile Worker" },
-          });
-          continue;
-        }
-      }
-
-      // If order is older than 24 hours and not paid, mark failed
-      if (payment.createdAt < oneDayAgo) {
-        await prisma.$transaction(async (tx) => {
-          await applyPaymentStatus(tx, payment.id, PAYMENT_STATUS.FAILED, {
-            strict: false,
-            data: { failureReason: "Payment intent expired without capture" },
-          });
-        });
-      }
-    } catch (err) {
-      logger.warn("Reconcile error checking order", {
-        paymentId: payment.id,
-        orderId: payment.razorpayOrderId,
-        error: err?.message,
-      });
-    }
-  }
-
-  // 2. Expire Abandoned Intents
-  const expiredIntents = await prisma.subscriptionIntent.updateMany({
-    where: {
-      status: "PENDING",
-      expiresAt: { lt: new Date() },
-    },
-    data: {
-      status: "EXPIRED",
-    },
-  });
-
-  logger.info("Billing reconcile pass complete", {
-    reconciledCount: pendingPayments.length,
-    expiredIntentsCount: expiredIntents.count,
-  });
 
   return {
-    reconciledPayments: pendingPayments.length,
-    expiredIntents: expiredIntents.count,
+    graceDaysOverride: sub.gracePeriodDays,
+    graceEndsAt: sub.graceEndsAt,
+    status: sub.subscriptionStatus,
+    subscription: await loadSummary(tenantId),
   };
-}
+};
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Block / unblock subscription
+// ─────────────────────────────────────────────────────────────────────────────
+export const blockSubscriptionService = async (tenantId, { reason }, actor, meta = {}) => {
+  const now = new Date();
+
+
+  const out = await runInTx(async (tx) => {
+    const tenant = await loadTenant(tx, tenantId);
+    await lockSubscription(tx, tenantId);
+    const res = await cascadeSubscriptionBlock(tx, tenantId, { reason, actorId: actor.id }, now);
+    return { tenant, res };
+  });
+
+
+  const { tenant, res } = out;
+  const sub = res.subscription;
+  kick(res.postCommit?.kickCancelWorker);
+
+
+  await audit(
+    actor,
+    meta,
+    tenant,
+    "SUBSCRIPTION_BLOCKED",
+    `Blocked subscription of "${tenant.tenantName}"`,
+    {
+      reason: sub.subscriptionBlockReason,
+      previousStatus: res.before,
+      planName: sub.currentPlan,
+      paidThrough: sub.planPeriodEnd,
+      mandatesQueuedForCancel: res.cancels.length,
+    },
+  );
+
+
+  await notify(sendSubscriptionBlockedEmail, tenant.email, {
+    tenantName: tenant.tenantName,
+    planName: sub.currentPlan ?? "your plan",
+    reason: sub.subscriptionBlockReason,
+    paidThrough: fmtDate(sub.planPeriodEnd),
+  });
+
+
+  return {
+    subscription: await loadSummary(tenantId),
+    mandatesQueuedForCancel: res.cancels.length,
+  };
+};
+
+
+export const unblockSubscriptionService = async (tenantId, { reason } = {}, actor, meta = {}) => {
+  const now = new Date();
+
+
+  const out = await runInTx(async (tx) => {
+    const tenant = await loadTenant(tx, tenantId);
+    await lockSubscription(tx, tenantId);
+
+
+    const cur = await tx.tenantSubscription.findUnique({
+      where: { tenantId },
+      select: { subscriptionBlockReason: true, subscriptionBlockedAt: true },
+    });
+    const res = await unblockSubscription(tx, tenantId, now);
+    return { tenant, cur, res };
+  });
+
+
+  const { tenant, cur, res } = out;
+  const sub = res.subscription;
+
+
+  await audit(
+    actor,
+    meta,
+    tenant,
+    "SUBSCRIPTION_UNBLOCKED",
+    `Unblocked subscription of "${tenant.tenantName}" (now ${res.to})`,
+    {
+      reason: reason ?? null,
+      blockReason: cur?.subscriptionBlockReason ?? null,
+      blockedAt: cur?.subscriptionBlockedAt ?? null,
+      resultingStatus: res.to,
+      paidThrough: sub.planPeriodEnd,
+      mandateRestored: false, // a cancelled mandate is never restored
+    },
+  );
+
+
+  await notify(sendSubscriptionUnblockedEmail, tenant.email, {
+    tenantName: tenant.tenantName,
+    planName: sub.currentPlan ?? "your plan",
+    status: res.to,
+    paidThrough: fmtDate(sub.planPeriodEnd),
+  });
+
+
+  return { status: res.to, subscription: await loadSummary(tenantId) };
+};
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Limits override
+// ─────────────────────────────────────────────────────────────────────────────
+export const updateLimitsService = async (tenantId, { limits, reason }, actor, meta = {}) => {
+  const out = await runInTx(async (tx) => {
+    const tenant = await loadTenant(tx, tenantId);
+    await lockSubscription(tx, tenantId);
+
+
+    const cur = await tx.tenantSubscription.findUnique({
+      where: { tenantId },
+      select: { customLimitsOverride: true },
+    });
+    if (!cur) {
+      throw conflict("NO_SUBSCRIPTION", "This tenant has no subscription to override limits on.");
+    }
+
+
+    const changes = diffObjects(cur.customLimitsOverride ?? {}, limits);
+    if (Object.keys(changes).length === 0) {
+      return { tenant, changes, after: cur.customLimitsOverride ?? {} };
+    }
+    const updated = await tx.tenantSubscription.update({
+      where: { tenantId },
+      data: { customLimitsOverride: limits },
+      select: { customLimitsOverride: true },
+    });
+    return { tenant, changes, after: updated.customLimitsOverride ?? {} };
+  });
+
+
+  const changed = Object.keys(out.changes).length > 0;
+  if (changed) {
+    await audit(
+      actor,
+      meta,
+      out.tenant,
+      "SUBSCRIPTION_LIMITS_UPDATED",
+      `Updated custom limit overrides for "${out.tenant.tenantName}"`,
+      { reason: reason ?? null, changes: out.changes },
+    );
+  }
+  return { changed, customLimitsOverride: out.after, changes: out.changes };
+};
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Add-on grant / revoke
+// ─────────────────────────────────────────────────────────────────────────────
+export const grantAddOnService = async (
+  tenantId,
+  { addOnId, quantity, expiresAt, reason },
+  actor,
+  meta = {},
+) => {
+  const now = new Date();
+  const expires = expiresAt ? new Date(expiresAt) : null;
+  if (expires && expires <= now) throw invalid("expiresAt must be in the future");
+
+
+  const out = await runInTx(async (tx) => {
+    const tenant = await loadTenant(tx, tenantId);
+    await lockSubscription(tx, tenantId);
+
+
+    // Design §8.4: a grant needs an ACTIVE or TRIALING subscription.
+    const cur = await tx.tenantSubscription.findUnique({
+      where: { tenantId },
+      select: {
+        subscriptionStatus: true,
+        planSource: true,
+        planPeriodEnd: true,
+        graceEndsAt: true,
+      },
+    });
+    const eff = effectiveSubscription(cur ?? { subscriptionStatus: SUBSCRIPTION.NONE }, now);
+    const grantable =
+      cur &&
+      [SUBSCRIPTION.ACTIVE, SUBSCRIPTION.TRIALING].includes(cur.subscriptionStatus) &&
+      eff.state !== SUBSCRIPTION.EXPIRED;
+    if (!grantable) {
+      throw conflict(
+        "SUBSCRIPTION_NOT_ACTIVE",
+        "Add-ons can only be granted while the subscription is active or trialing. Assign a plan first.",
+        { status: eff.state },
+      );
+    }
+
+
+    const addOn = await tx.planAddOn.findUnique({ where: { id: addOnId } });
+    if (!addOn) throw notFound("Add-on");
+    if (!addOn.isActive) throw conflict("ADDON_INACTIVE", `Add-on "${addOn.name}" is inactive.`);
+
+
+    // One-time top-up: credits go straight into the perpetual pool (no TenantAddOn row).
+    if (addOn.type === "ONE_TIME_TOPUP") {
+      if (expires) throw invalid("Top-up credits never expire. Remove expiresAt.");
+      const problem = topUpProblem(addOn, quantity);
+      if (problem) {
+        throw conflict("ADDON_MISCONFIGURED", `Top-up "${addOn.name}" cannot be granted: ${problem}`);
+      }
+      const amount = extractAddOnUnits(addOn) * quantity;
+      const credits = await grantCredits(tenantId, addOn.entitlementKey, amount, tx);
+      return { kind: "TOPUP", tenant, addOn, amount, credits };
+    }
+
+
+    const existing = await tx.tenantAddOn.findFirst({
+      where: {
+        tenantId,
+        addOnId,
+        status: ADDON_STATUS.ACTIVE,
+        source: "ADMIN_GRANT",
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+      },
+      select: { id: true },
+    });
+    if (existing) {
+      throw conflict(
+        "ADDON_ALREADY_GRANTED",
+        "An active admin grant of this add-on already exists. Revoke it first.",
+      );
+    }
+
+
+    // setAddOnStatus needs an end date, so an "until revoked" grant is a direct row write.
+    // The entitlement resolver treats a null expiresAt as running until revoked.
+    const row = await tx.tenantAddOn.create({
+      data: {
+        tenantId,
+        addOnId,
+        quantity,
+        status: ADDON_STATUS.ACTIVE,
+        source: "ADMIN_GRANT",
+        startsAt: now,
+        expiresAt: expires,
+        grantedBy: String(actor.id),
+      },
+    });
+    return { kind: "RECURRING", tenant, addOn, row };
+  });
+
+
+  const { kind, tenant, addOn } = out;
+
+
+  await audit(
+    actor,
+    meta,
+    tenant,
+    "SUBSCRIPTION_ADDON_GRANTED",
+    `Granted ${kind === "TOPUP" ? "top-up" : "add-on"} "${addOn.name}" x${quantity} to "${tenant.tenantName}"`,
+    {
+      reason: reason ?? null,
+      kind,
+      tenantAddOnId: out.row?.id ?? null,
+      addOnId,
+      addOnKey: addOn.key,
+      entitlementKey: addOn.entitlementKey,
+      entitlementValue: addOn.entitlementValue,
+      quantity,
+      expiresAt: expires,
+      creditsAdded: out.amount ?? null,
+      creditPool: out.credits ?? null,
+    },
+  );
+
+
+  const addOnInfo = { id: addOn.id, name: addOn.name, key: addOn.key };
+  return kind === "TOPUP"
+    ? { kind, addOn: addOnInfo, credits: out.credits }
+    : { kind, tenantAddOn: out.row, addOn: addOnInfo };
+};
+
+
+export const revokeAddOnService = async (tenantId, tenantAddOnId, { reason }, actor, meta = {}) => {
+  const now = new Date();
+
+
+  const out = await runInTx(async (tx) => {
+    const tenant = await loadTenant(tx, tenantId);
+
+
+    const found = await tx.tenantAddOn.findFirst({
+      where: { id: tenantAddOnId, tenantId },
+      include: { addOn: { select: { id: true, name: true, key: true } } },
+    });
+    if (!found) throw notFound("Tenant add-on");
+    if (found.source !== "ADMIN_GRANT") {
+      throw conflict(
+        "ADDON_NOT_REVOCABLE",
+        "Only admin-granted add-ons can be revoked here. Purchased add-ons are cancelled by the tenant.",
+      );
+    }
+    if (found.status !== ADDON_STATUS.ACTIVE) {
+      throw conflict("ADDON_NOT_ACTIVE", `This add-on is already ${found.status.toLowerCase()}.`);
+    }
+
+
+    await setAddOnStatus(
+      tx,
+      found.id,
+      ADDON_STATUS.REVOKED,
+      { actorId: String(actor.id), strict: true },
+      now,
+    );
+    const row = await tx.tenantAddOn.findUnique({
+      where: { id: found.id },
+      include: { addOn: { select: { id: true, name: true, key: true } } },
+    });
+    return { tenant, row };
+  });
+
+
+  await audit(
+    actor,
+    meta,
+    out.tenant,
+    "SUBSCRIPTION_ADDON_REVOKED",
+    `Revoked granted add-on "${out.row.addOn.name}" from "${out.tenant.tenantName}"`,
+    {
+      reason: reason ?? null,
+      tenantAddOnId: out.row.id,
+      addOnId: out.row.addOn.id,
+      addOnKey: out.row.addOn.key,
+    },
+  );
+
+
+  return { tenantAddOn: out.row };
+};
 ```
 
----
+### 3. `sradmin.subscriptions.controller.js`
 
-### Verification
+I did not import `parseOrThrow` from `http.error.js`, because I haven't seen its text this session. The six-line helper below uses only `HttpError`, whose signature is verified. Error handling matches B4: `AuthError` and `HttpError` both carry `statusCode`, and 5xx responses are hidden.
 
-You can verify syntax and compilation of these new files by running:
+```js
+// backend/src/modules/superadmin/subscriptions/sradmin.subscriptions.controller.js (do not remove this comment)
+import logger from "../../../config/logger.js";
+import { HttpError } from "../../../lib/utils/http.error.js";
+import { extractRequestMeta } from "../../../lib/utils/request.meta.js";
+import {
+  tenantParamSchema,
+  tenantAddOnParamSchema,
+  listQuerySchema,
+  assignPlanSchema,
+  extendSchema,
+  graceSchema,
+  blockSchema,
+  unblockSchema,
+  updateLimitsSchema,
+  grantAddOnSchema,
+  revokeAddOnSchema,
+} from "./sradmin.subscriptions.schema.js";
+import {
+  listSubscriptionsService,
+  getSubscriptionDetailService,
+  assignPlanService,
+  extendSubscriptionService,
+  setGraceService,
+  blockSubscriptionService,
+  unblockSubscriptionService,
+  updateLimitsService,
+  grantAddOnService,
+  revokeAddOnService,
+} from "./sradmin.subscriptions.service.js";
+
+
+const actorOf = (req) => ({
+  id: req.srAdmin?.id,
+  name: req.srAdmin?.name ?? req.srAdmin?.email ?? null,
+  email: req.srAdmin?.email ?? null,
+});
+
+
+const ok = (res, message, data) => res.status(200).json({ success: true, message, data });
+
+
+function parse(schema, data) {
+  const result = schema.safeParse(data);
+  if (result.success) return result.data;
+  throw new HttpError(
+    400,
+    "Validation failed",
+    result.error.issues.map((i) => ({ field: i.path.join("."), message: i.message })),
+  );
+}
+
+
+// AuthError and HttpError both carry statusCode. Anything else is a bug: log it, hide it.
+const handle = (fn) => async (req, res) => {
+  try {
+    await fn(req, res);
+  } catch (err) {
+    const status = err?.statusCode ?? err?.status ?? 500;
+    if (status >= 500) {
+      logger.error("[sradmin.subscriptions] unexpected error", { error: err?.message, stack: err?.stack });
+      return res.status(500).json({ success: false, message: "Internal server error" });
+    }
+    return res.status(status).json({
+      success: false,
+      message: err.message,
+      ...(err.code ? { code: err.code } : {}),
+      ...(err.details ? { errors: err.details } : {}),
+    });
+  }
+};
+
+
+export const listSubscriptions = handle(async (req, res) => {
+  const q = parse(listQuerySchema, req.query);
+  return ok(res, "Subscriptions fetched", await listSubscriptionsService(q));
+});
+
+
+export const getSubscription = handle(async (req, res) => {
+  const { tenantId } = parse(tenantParamSchema, req.params);
+  return ok(res, "Subscription fetched", await getSubscriptionDetailService(tenantId));
+});
+
+
+export const assignPlan = handle(async (req, res) => {
+  const { tenantId } = parse(tenantParamSchema, req.params);
+  const body = parse(assignPlanSchema, req.body);
+  const data = await assignPlanService(tenantId, body, actorOf(req), extractRequestMeta(req));
+  return ok(res, "Plan assigned", data);
+});
+
+
+export const extendSubscription = handle(async (req, res) => {
+  const { tenantId } = parse(tenantParamSchema, req.params);
+  const body = parse(extendSchema, req.body);
+  const data = await extendSubscriptionService(tenantId, body, actorOf(req), extractRequestMeta(req));
+  return ok(res, "Paid period extended", data);
+});
+
+
+export const updateGrace = handle(async (req, res) => {
+  const { tenantId } = parse(tenantParamSchema, req.params);
+  const body = parse(graceSchema, req.body);
+  const data = await setGraceService(tenantId, body, actorOf(req), extractRequestMeta(req));
+  return ok(res, "Grace period updated", data);
+});
+
+
+export const blockSubscription = handle(async (req, res) => {
+  const { tenantId } = parse(tenantParamSchema, req.params);
+  const body = parse(blockSchema, req.body);
+  const data = await blockSubscriptionService(tenantId, body, actorOf(req), extractRequestMeta(req));
+  return ok(res, "Subscription blocked", data);
+});
+
+
+export const unblockSubscription = handle(async (req, res) => {
+  const { tenantId } = parse(tenantParamSchema, req.params);
+  const body = parse(unblockSchema, req.body ?? {});
+  const data = await unblockSubscriptionService(tenantId, body, actorOf(req), extractRequestMeta(req));
+  return ok(res, "Subscription unblocked", data);
+});
+
+
+export const updateLimits = handle(async (req, res) => {
+  const { tenantId } = parse(tenantParamSchema, req.params);
+  const body = parse(updateLimitsSchema, req.body);
+  const data = await updateLimitsService(tenantId, body, actorOf(req), extractRequestMeta(req));
+  return ok(res, data.changed ? "Limits updated" : "No changes", data);
+});
+
+
+export const grantAddOn = handle(async (req, res) => {
+  const { tenantId } = parse(tenantParamSchema, req.params);
+  const body = parse(grantAddOnSchema, req.body);
+  const data = await grantAddOnService(tenantId, body, actorOf(req), extractRequestMeta(req));
+  return ok(res, "Add-on granted", data);
+});
+
+
+export const revokeAddOn = handle(async (req, res) => {
+  const { tenantId, tenantAddOnId } = parse(tenantAddOnParamSchema, req.params);
+  const body = parse(revokeAddOnSchema, req.body ?? {});
+  const data = await revokeAddOnService(tenantId, tenantAddOnId, body, actorOf(req), extractRequestMeta(req));
+  return ok(res, "Add-on revoked", data);
+});
+```
+
+### 4. `sradmin.subscriptions.routes.js`
+
+```js
+// backend/src/modules/superadmin/subscriptions/sradmin.subscriptions.routes.js (do not remove this comment)
+import { Router } from "express";
+import { authenticate } from "../../../middleware/authenticate.js";
+import { requireSRAdmin } from "../../../middleware/requireSRAdmin.js";
+import {
+  listSubscriptions,
+  getSubscription,
+  assignPlan,
+  extendSubscription,
+  updateGrace,
+  blockSubscription,
+  unblockSubscription,
+  updateLimits,
+  grantAddOn,
+  revokeAddOn,
+} from "./sradmin.subscriptions.controller.js";
+
+
+const router = Router();
+
+
+router.use(authenticate, requireSRAdmin);
+
+
+router.get("/", listSubscriptions);
+router.get("/:tenantId", getSubscription);
+
+
+router.post("/:tenantId/assign-plan", assignPlan);
+router.post("/:tenantId/extend", extendSubscription);
+router.put("/:tenantId/grace", updateGrace);
+router.post("/:tenantId/block", blockSubscription);
+router.post("/:tenantId/unblock", unblockSubscription);
+router.put("/:tenantId/limits", updateLimits);
+
+
+router.post("/:tenantId/addons/grant", grantAddOn);
+router.post("/:tenantId/addons/:tenantAddOnId/revoke", revokeAddOn);
+
+
+export default router;
+```
+
+### Verify and lookups
+
+Run from `backend/`, with the dev server stopped:
 
 ```powershell
-node -e "console.log('B5 Drop 1 syntax valid')"
+node -e "Promise.all([import('./src/modules/superadmin/subscriptions/sradmin.subscriptions.schema.js'), import('./src/modules/superadmin/subscriptions/sradmin.subscriptions.service.js'), import('./src/modules/superadmin/subscriptions/sradmin.subscriptions.routes.js')]).then(([s, v, r]) => console.log(typeof s.assignPlanSchema, typeof v.assignPlanService, typeof r.default)).catch(e => { console.error(e.message); process.exit(1) })"
 ```
+Expected: `object function function`. If it says `does not provide an export named …`, paste the line.
 
-When ready, say **proceed with tenant plans** to generate the complete `tenant/plans` module (service, controller, schema, and routes).
+Then run these three lookups:
+
+```powershell
+Select-String -Path src\app.js -Pattern "sradmin" | ForEach-Object { "$($_.Path.Replace((Get-Location).Path + '\','')):$($_.LineNumber): $($_.Line.Trim())" }
+```
+```powershell
+Select-String -Path prisma\schema\billing.prisma -Pattern "offlineMethod|offlineReference" | ForEach-Object { "$($_.Path.Replace((Get-Location).Path + '\','')):$($_.LineNumber): $($_.Line.Trim())" }
+```
+```powershell
+Select-String -Path src\modules\email\templates\subscriptionBlocked.js,src\modules\email\templates\subscriptionUnblocked.js,src\modules\email\templates\subscriptionExtended.js -Pattern "paidThrough|newPeriodEnd" | ForEach-Object { "$($_.Path.Replace((Get-Location).Path + '\','')):$($_.LineNumber): $($_.Line.Trim())" }
+```
+- **First lookup:** I wrote the routes file with `export default router`. This shows how `app.js` imports it, and it also covers the plans and add-ons mounts for Batches 4 and 5. If it uses a named import, I'll adjust the last line.
+- **Second lookup:** I need to know whether `Payment.offlineMethod` is a plain string or an enum. I kept your seven old method values (`offline_bank_transfer`, `cash`, and so on) and pass them through unchanged. If it's an enum, I'll change that one constant.
+- **Third lookup:** the emails get dates as preformatted strings like `05 Mar 2025`, the same way the old service did. The lookup shows whether the Batch 1 templates expect that.
+
+### Decisions in this batch
+
+- **Revoke add-on:** I kept the old rule, so only `ADMIN_GRANT` rows can be revoked. Design §8.4 says "any active add-on", but revoking a purchased one means cancelling its mandate and deciding on a refund. Tell me if you want purchased add-ons revocable too.
+- **Grace debt:** an admin assign forgives any grace debt, because the admin picks the end date. This matches the old manual activation and is recorded in the audit entry.
+- **Limits override:** it needs an existing subscription row and no longer creates one.
+- **List query:** the status filter is now `subscription=` and takes `NONE`, `TRIALING`, `ACTIVE`, `GRACE`, `BLOCKED` or `EXPIRED`. Deleted tenants are always excluded.
+- **Money:** all amounts in responses and in `payment.amountPaise` are integer paise.
+- **Errors:** validation returns 400. Domain refusals return 409 or 422 with a `code`, such as `ACCOUNT_BLOCKED`, `PLAN_NOT_ASSIGNABLE`, `DUPLICATE_PAYMENT_REFERENCE`, `PAYMENT_RECORDED_NOT_APPLIED` and `SUBSCRIPTION_NOT_ACTIVE`.
+- **Audit:** I used `logAdminAction` because its call shape is fully known from the old service. `auditEvent` needs an actor `type` for super-admins that I haven't seen.
+
+Batch 4 (plans) needs these four files, in `backend/src/modules/superadmin/plans/`: `sradmin.plans.service.js`, `sradmin.plans.schema.js`, `sradmin.plans.routes.js`, `sradmin.plans.controller.js`.
