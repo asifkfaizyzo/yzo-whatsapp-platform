@@ -4,29 +4,25 @@ import {
   getPublicPlanByIdService,
   listTenantPlansService,
   startTrialService,
-  schedulePlanChangeService,
-  clearScheduledPlanChangeService,
   createPlanOrderService,
   verifyPlanOrderService,
   createPlanSubscriptionService,
   verifyPlanSubscriptionService,
+  formatCurrentSubscriptionSummary,
 } from "./tenant.plans.service.js";
 import { success } from "../../../utils/response.js";
+import prisma from "../../../config/prisma.js";
 
 function extractAuditMeta(req) {
   return {
     actorId: req.user?.id || req.tenant?.id || null,
-    actorName:
-      req.user?.name || req.tenant?.businessName || req.tenant?.email || null,
+    actorName: req.user?.name || req.tenant?.tenantName || req.tenant?.email || null,
     ipAddress: req.ip || req.headers["x-forwarded-for"] || null,
     userAgent: req.get("user-agent") || null,
   };
 }
 
-/**
- * GET /tenant/plans/public
- */
-export async function listPublicPlans(req, res, next) {
+export async function listPublicPlans(_req, res, next) {
   try {
     const data = await listPublicPlansService();
     return success(res, data, "Public plans fetched successfully");
@@ -35,9 +31,6 @@ export async function listPublicPlans(req, res, next) {
   }
 }
 
-/**
- * GET /tenant/plans/public/:id
- */
 export async function getPublicPlanById(req, res, next) {
   try {
     const data = await getPublicPlanByIdService(req.params.id);
@@ -47,21 +40,28 @@ export async function getPublicPlanById(req, res, next) {
   }
 }
 
-/**
- * GET /tenant/plans
- */
 export async function listTenantPlans(req, res, next) {
   try {
     const data = await listTenantPlansService(req.tenant.id);
-    return success(res, data, "Tenant plans fetched successfully");
+    return success(res, data, "Plans catalog fetched successfully");
   } catch (err) {
     return next(err);
   }
 }
 
-/**
- * POST /tenant/plans/start-trial
- */
+export async function getCurrentSubscriptionSummary(req, res, next) {
+  try {
+    const sub = await prisma.tenantSubscription.findUnique({
+      where: { tenantId: req.tenant.id },
+      include: { plan: true },
+    });
+    const data = formatCurrentSubscriptionSummary(sub);
+    return success(res, data, "Subscription summary fetched successfully");
+  } catch (err) {
+    return next(err);
+  }
+}
+
 export async function startTrial(req, res, next) {
   try {
     const data = await startTrialService(
@@ -69,62 +69,21 @@ export async function startTrial(req, res, next) {
       req.body,
       extractAuditMeta(req),
     );
-    return success(res, data, "Free trial started successfully", 201);
+    return success(res, data, "Free trial started successfully");
   } catch (err) {
     return next(err);
   }
 }
 
-/**
- * POST /tenant/plans/schedule-change
- */
-export async function schedulePlanChange(req, res, next) {
-  try {
-    const data = await schedulePlanChangeService(
-      req.tenant.id,
-      req.body,
-      extractAuditMeta(req),
-    );
-    return success(
-      res,
-      data,
-      "Plan change scheduled for the end of your current billing period",
-    );
-  } catch (err) {
-    return next(err);
-  }
-}
-
-/**
- * DELETE /tenant/plans/schedule-change
- */
-export async function clearScheduledPlanChange(req, res, next) {
-  try {
-    const data = await clearScheduledPlanChangeService(
-      req.tenant.id,
-      extractAuditMeta(req),
-    );
-    return success(res, data, "Scheduled plan change cancelled");
-  } catch (err) {
-    return next(err);
-  }
-}
-
-/**
- * POST /tenant/plans/create-order
- */
 export async function createPlanOrder(req, res, next) {
   try {
     const data = await createPlanOrderService(req.tenant.id, req.body);
-    return success(res, data, "Payment order created successfully", 201);
+    return success(res, data, "Plan order created successfully", 201);
   } catch (err) {
     return next(err);
   }
 }
 
-/**
- * POST /tenant/plans/verify-order
- */
 export async function verifyPlanOrder(req, res, next) {
   try {
     const data = await verifyPlanOrderService(
@@ -132,33 +91,21 @@ export async function verifyPlanOrder(req, res, next) {
       req.body,
       extractAuditMeta(req),
     );
-    return success(
-      res,
-      data,
-      data.wasExtended
-        ? "Plan extended successfully"
-        : "Payment verified and plan activated successfully",
-    );
+    return success(res, data, "Plan payment verified and subscription activated");
   } catch (err) {
     return next(err);
   }
 }
 
-/**
- * POST /tenant/plans/create-subscription
- */
 export async function createPlanSubscription(req, res, next) {
   try {
     const data = await createPlanSubscriptionService(req.tenant.id, req.body);
-    return success(res, data, "Autopay subscription created successfully", 201);
+    return success(res, data, "Recurring subscription created successfully", 201);
   } catch (err) {
     return next(err);
   }
 }
 
-/**
- * POST /tenant/plans/verify-subscription
- */
 export async function verifyPlanSubscription(req, res, next) {
   try {
     const data = await verifyPlanSubscriptionService(
@@ -166,11 +113,7 @@ export async function verifyPlanSubscription(req, res, next) {
       req.body,
       extractAuditMeta(req),
     );
-    return success(
-      res,
-      data,
-      "Subscription verified and autopay activated successfully",
-    );
+    return success(res, data, "Recurring subscription verified and activated");
   } catch (err) {
     return next(err);
   }

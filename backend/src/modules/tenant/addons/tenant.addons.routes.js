@@ -4,20 +4,19 @@ import { authenticate } from "../../../middleware/authenticate.js";
 import { requireTenantBilling } from "../../../middleware/requireTenant.js";
 import { HttpError } from "../../../lib/utils/http.error.js";
 import {
-  tenantAddOnIdParamSchema,
-  createAddOnOrderSchema,
-  verifyAddOnOrderSchema,
-  createAddOnSubscriptionSchema,
-  verifyAddOnSubscriptionSchema,
-  cancelTenantAddOnSchema,
+  addOnIdParamSchema,
+  purchaseAddOnSchema,
+  verifyAddOnPaymentSchema,
+  cancelAddOnAutopaySchema,
 } from "./tenant.addons.schema.js";
 import {
-  listTenantAddOns,
-  createAddOnOrder,
-  verifyAddOnOrder,
-  createAddOnSubscription,
-  verifyAddOnSubscription,
-  cancelTenantAddOn,
+  listAvailableAddOns,
+  listMyAddOns,
+  purchaseAddOn,
+  verifyAddOnPayment,
+  cancelAddOnAutopay,
+  pauseAddOnAutopay,
+  resumeAddOnAutopay,
 } from "./tenant.addons.controller.js";
 
 const router = Router();
@@ -35,7 +34,7 @@ function validateRequest({ params, body }) {
           ),
         );
       }
-      Object.assign(req.params, parsed.data);
+      req.params = parsed.data;
     }
 
     if (body) {
@@ -58,39 +57,18 @@ function validateRequest({ params, body }) {
 
 router.use(authenticate, requireTenantBilling);
 
-router.get("/", listTenantAddOns);
+router.get("/available", listAvailableAddOns);
+router.get("/mine", listMyAddOns);
+
+router.post("/purchase", validateRequest({ body: purchaseAddOnSchema }), purchaseAddOn);
+router.post("/verify", validateRequest({ body: verifyAddOnPaymentSchema }), verifyAddOnPayment);
 
 router.post(
-  "/create-order",
-  validateRequest({ body: createAddOnOrderSchema }),
-  createAddOnOrder,
+  "/:id/cancel-autopay",
+  validateRequest({ params: addOnIdParamSchema, body: cancelAddOnAutopaySchema }),
+  cancelAddOnAutopay,
 );
-
-router.post(
-  "/verify-order",
-  validateRequest({ body: verifyAddOnOrderSchema }),
-  verifyAddOnOrder,
-);
-
-router.post(
-  "/create-subscription",
-  validateRequest({ body: createAddOnSubscriptionSchema }),
-  createAddOnSubscription,
-);
-
-router.post(
-  "/verify-subscription",
-  validateRequest({ body: verifyAddOnSubscriptionSchema }),
-  verifyAddOnSubscription,
-);
-
-router.post(
-  "/:tenantAddOnId/cancel",
-  validateRequest({
-    params: tenantAddOnIdParamSchema,
-    body: cancelTenantAddOnSchema,
-  }),
-  cancelTenantAddOn,
-);
+router.post("/:id/pause", validateRequest({ params: addOnIdParamSchema }), pauseAddOnAutopay);
+router.post("/:id/resume", validateRequest({ params: addOnIdParamSchema }), resumeAddOnAutopay);
 
 export default router;

@@ -4,9 +4,8 @@ import { authenticate } from "../../../middleware/authenticate.js";
 import { requireTenantBilling } from "../../../middleware/requireTenant.js";
 import { HttpError } from "../../../lib/utils/http.error.js";
 import {
-  publicPlanParamSchema,
+  planIdParamSchema,
   startTrialSchema,
-  schedulePlanChangeSchema,
   createPlanOrderSchema,
   verifyPlanOrderSchema,
   createPlanSubscriptionSchema,
@@ -16,18 +15,15 @@ import {
   listPublicPlans,
   getPublicPlanById,
   listTenantPlans,
+  getCurrentSubscriptionSummary,
   startTrial,
-  schedulePlanChange,
-  clearScheduledPlanChange,
   createPlanOrder,
   verifyPlanOrder,
   createPlanSubscription,
   verifyPlanSubscription,
 } from "./tenant.plans.controller.js";
 
-
 const router = Router();
-
 
 function validateRequest({ params, body }) {
   return (req, _res, next) => {
@@ -38,13 +34,12 @@ function validateRequest({ params, body }) {
           new HttpError(
             400,
             parsed.error.issues[0]?.message || "Invalid route parameters",
-            "VALIDATION_ERROR"
-          )
+            "VALIDATION_ERROR",
+          ),
         );
       }
-      Object.assign(req.params, parsed.data);
+      req.params = parsed.data;
     }
-
 
     if (body) {
       const parsed = body.safeParse(req.body ?? {});
@@ -53,96 +48,33 @@ function validateRequest({ params, body }) {
           new HttpError(
             400,
             parsed.error.issues[0]?.message || "Invalid request body",
-            "VALIDATION_ERROR"
-          )
+            "VALIDATION_ERROR",
+          ),
         );
       }
       req.body = parsed.data;
     }
 
-
     return next();
   };
 }
 
-
-// Public catalog (no auth)
+// ── Public Routes (No auth required) ──
 router.get("/public", listPublicPlans);
-router.get(
-  "/public/:id",
-  validateRequest({ params: publicPlanParamSchema }),
-  getPublicPlanById
-);
+router.get("/public/:id", validateRequest({ params: planIdParamSchema }), getPublicPlanById);
 
+// ── Authenticated Tenant Routes ──
+router.use(authenticate, requireTenantBilling);
 
-// Authenticated owner routes: BILLING_ALLOWED.
-// An owner with no plan or an expired plan can reach these.
-// Agents never can (plain 403, [D16]).
-router.get("/", authenticate, requireTenantBilling, listTenantPlans);
+router.get("/", listTenantPlans);
+router.get("/current", getCurrentSubscriptionSummary);
 
+router.post("/start-trial", validateRequest({ body: startTrialSchema }), startTrial);
 
-router.post(
-  "/start-trial",
-  authenticate,
-  requireTenantBilling,
-  validateRequest({ body: startTrialSchema }),
-  startTrial
-);
+router.post("/create-order", validateRequest({ body: createPlanOrderSchema }), createPlanOrder);
+router.post("/verify-order", validateRequest({ body: verifyPlanOrderSchema }), verifyPlanOrder);
 
-
-router.post(
-  "/schedule-change",
-  authenticate,
-  requireTenantBilling,
-  validateRequest({ body: schedulePlanChangeSchema }),
-  schedulePlanChange
-);
-
-
-router.delete(
-  "/schedule-change",
-  authenticate,
-  requireTenantBilling,
-  clearScheduledPlanChange
-);
-
-
-// One-time order checkout (plan + optional bundled add-ons)
-router.post(
-  "/create-order",
-  authenticate,
-  requireTenantBilling,
-  validateRequest({ body: createPlanOrderSchema }),
-  createPlanOrder
-);
-
-
-router.post(
-  "/verify-order",
-  authenticate,
-  requireTenantBilling,
-  validateRequest({ body: verifyPlanOrderSchema }),
-  verifyPlanOrder
-);
-
-
-// Recurring autopay subscription checkout
-router.post(
-  "/create-subscription",
-  authenticate,
-  requireTenantBilling,
-  validateRequest({ body: createPlanSubscriptionSchema }),
-  createPlanSubscription
-);
-
-
-router.post(
-  "/verify-subscription",
-  authenticate,
-  requireTenantBilling,
-  validateRequest({ body: verifyPlanSubscriptionSchema }),
-  verifyPlanSubscription
-);
-
+router.post("/create-subscription", validateRequest({ body: createPlanSubscriptionSchema }), createPlanSubscription);
+router.post("/verify-subscription", validateRequest({ body: verifyPlanSubscriptionSchema }), verifyPlanSubscription);
 
 export default router;

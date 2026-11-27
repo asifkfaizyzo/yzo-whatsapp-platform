@@ -5,21 +5,21 @@ import { requireTenantBilling } from "../../../middleware/requireTenant.js";
 import { HttpError } from "../../../lib/utils/http.error.js";
 import {
   cancelSubscriptionSchema,
-  listBillingInvoicesQuerySchema,
-  listBillingPaymentsQuerySchema,
-  invoiceDownloadParamSchema,
-  paymentInvoiceParamSchema,
+  invoiceIdParamSchema,
+  paymentIdParamSchema,
+  listInvoicesQuerySchema,
+  listPaymentsQuerySchema,
 } from "./tenant.billing.schema.js";
 import {
   getBillingOverview,
-  cancelSubscription,
-  reactivateSubscription,
-  pauseSubscription,
-  resumeSubscription,
+  getBillingDetails,
   listTenantInvoices,
   listTenantPayments,
-  downloadInvoiceById,
-  downloadInvoiceByPaymentId,
+  downloadTenantInvoicePdf,
+  downloadTenantInvoicePdfByPaymentId,
+  cancelSubscription,
+  pauseSubscription,
+  resumeSubscription,
 } from "./tenant.billing.controller.js";
 
 const router = Router();
@@ -37,7 +37,7 @@ function validateRequest({ params, query, body }) {
           ),
         );
       }
-      Object.assign(req.params, parsed.data);
+      req.params = parsed.data;
     }
 
     if (query) {
@@ -74,51 +74,46 @@ function validateRequest({ params, query, body }) {
 
 router.use(authenticate, requireTenantBilling);
 
-// ── Overview & Details ──────────────────────────────────────────
 router.get("/overview", getBillingOverview);
-router.get("/details", getBillingOverview);
+router.get("/details", getBillingDetails);
 
-// ── Subscription Lifecycle Actions ──────────────────────────────
+router.get(
+  "/invoices",
+  validateRequest({ query: listInvoicesQuerySchema }),
+  listTenantInvoices,
+);
+
+router.get(
+  "/payments",
+  validateRequest({ query: listPaymentsQuerySchema }),
+  listTenantPayments,
+);
+
+router.get(
+  "/invoices/:invoiceId/download",
+  validateRequest({ params: invoiceIdParamSchema }),
+  downloadTenantInvoicePdf,
+);
+
+router.get(
+  "/payments/:paymentId/invoice",
+  validateRequest({ params: paymentIdParamSchema }),
+  downloadTenantInvoicePdfByPaymentId,
+);
+
+// Autopay cycle-end cancellation (and legacy /cancel alias)
+router.post(
+  "/cancel-autopay",
+  validateRequest({ body: cancelSubscriptionSchema }),
+  cancelSubscription,
+);
 router.post(
   "/cancel",
   validateRequest({ body: cancelSubscriptionSchema }),
   cancelSubscription,
 );
 
-router.post(
-  "/cancel-autopay",
-  validateRequest({ body: cancelSubscriptionSchema }),
-  cancelSubscription,
-);
-
-router.post("/reactivate", reactivateSubscription);
 router.post("/pause", pauseSubscription);
 router.post("/resume", resumeSubscription);
-
-// ── Invoices & Payments History ─────────────────────────────────
-router.get(
-  "/invoices",
-  validateRequest({ query: listBillingInvoicesQuerySchema }),
-  listTenantInvoices,
-);
-
-router.get(
-  "/payments",
-  validateRequest({ query: listBillingPaymentsQuerySchema }),
-  listTenantPayments,
-);
-
-// ── Invoice PDF Downloads ───────────────────────────────────────
-router.get(
-  "/invoices/:invoiceId/download",
-  validateRequest({ params: invoiceDownloadParamSchema }),
-  downloadInvoiceById,
-);
-
-router.get(
-  "/payments/:paymentId/invoice",
-  validateRequest({ params: paymentInvoiceParamSchema }),
-  downloadInvoiceByPaymentId,
-);
 
 export default router;

@@ -1,126 +1,99 @@
 // backend/src/modules/tenant/addons/tenant.addons.controller.js (do not remove this comment)
 import {
+  listAvailableAddOnsService,
   listTenantAddOnsService,
-  createAddOnOrderService,
-  verifyAddOnOrderService,
-  createAddOnSubscriptionService,
-  verifyAddOnSubscriptionService,
-  cancelTenantAddOnService,
+  purchaseAddOnService,
+  verifyAddOnPaymentService,
+  cancelAddOnAutopayService,
+  pauseAddOnAutopayService,
+  resumeAddOnAutopayService,
 } from "./tenant.addons.service.js";
 import { success } from "../../../utils/response.js";
 
 function extractAuditMeta(req) {
   return {
     actorId: req.user?.id || req.tenant?.id || null,
-    actorName:
-      req.user?.name ||
-      req.tenant?.businessName ||
-      req.tenant?.email ||
-      null,
+    actorName: req.user?.name || req.tenant?.tenantName || req.tenant?.email || null,
     ipAddress: req.ip || req.headers["x-forwarded-for"] || null,
     userAgent: req.get("user-agent") || null,
   };
 }
 
-/**
- * GET /tenant/billing/addons
- */
-export async function listTenantAddOns(req, res, next) {
+export async function listAvailableAddOns(req, res, next) {
+  try {
+    const data = await listAvailableAddOnsService(req.tenant.id);
+    return success(res, data, "Available add-ons fetched successfully");
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function listMyAddOns(req, res, next) {
   try {
     const data = await listTenantAddOnsService(req.tenant.id);
-    return success(res, data, "Add-ons and credit pools fetched successfully");
+    return success(res, data, "Your add-ons fetched successfully");
   } catch (err) {
     return next(err);
   }
 }
 
-/**
- * POST /tenant/billing/addons/create-order
- */
-export async function createAddOnOrder(req, res, next) {
+export async function purchaseAddOn(req, res, next) {
   try {
-    const data = await createAddOnOrderService(req.tenant.id, req.body);
-    return success(res, data, "Add-on payment order created successfully", 201);
+    const data = await purchaseAddOnService(req.tenant.id, req.body);
+    return success(res, data, "Add-on checkout created successfully", 201);
   } catch (err) {
     return next(err);
   }
 }
 
-/**
- * POST /tenant/billing/addons/verify-order
- */
-export async function verifyAddOnOrder(req, res, next) {
+export async function verifyAddOnPayment(req, res, next) {
   try {
-    const data = await verifyAddOnOrderService(
+    const data = await verifyAddOnPaymentService(
       req.tenant.id,
       req.body,
-      extractAuditMeta(req)
+      extractAuditMeta(req),
     );
-    return success(
-      res,
-      data,
-      data.purchaseType === "TOPUP"
-        ? "Credit top-up verified and added to your balance"
-        : "Add-on verified and activated successfully"
-    );
+    return success(res, data, "Add-on payment verified");
   } catch (err) {
     return next(err);
   }
 }
 
-/**
- * POST /tenant/billing/addons/create-subscription
- */
-export async function createAddOnSubscription(req, res, next) {
+export async function cancelAddOnAutopay(req, res, next) {
   try {
-    const data = await createAddOnSubscriptionService(req.tenant.id, req.body);
-    return success(
-      res,
-      data,
-      "Recurring add-on subscription created successfully",
-      201
-    );
-  } catch (err) {
-    return next(err);
-  }
-}
-
-/**
- * POST /tenant/billing/addons/verify-subscription
- */
-export async function verifyAddOnSubscription(req, res, next) {
-  try {
-    const data = await verifyAddOnSubscriptionService(
+    const data = await cancelAddOnAutopayService(
       req.tenant.id,
+      req.params.id,
       req.body,
-      extractAuditMeta(req)
+      extractAuditMeta(req),
     );
-    return success(
-      res,
-      data,
-      "Recurring add-on verified and autopay activated successfully"
-    );
+    return success(res, data, data.message);
   } catch (err) {
     return next(err);
   }
 }
 
-/**
- * POST /tenant/billing/addons/:tenantAddOnId/cancel
- */
-export async function cancelTenantAddOn(req, res, next) {
+export async function pauseAddOnAutopay(req, res, next) {
   try {
-    const data = await cancelTenantAddOnService(
+    const data = await pauseAddOnAutopayService(
       req.tenant.id,
-      req.params.tenantAddOnId,
-      req.body,
-      extractAuditMeta(req)
+      req.params.id,
+      extractAuditMeta(req),
     );
-    return success(
-      res,
-      data,
-      "Add-on cancelled. Your extra capacity remains active until the end of the current billing period."
+    return success(res, data, data.message);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function resumeAddOnAutopay(req, res, next) {
+  try {
+    const data = await resumeAddOnAutopayService(
+      req.tenant.id,
+      req.params.id,
+      extractAuditMeta(req),
     );
+    return success(res, data, data.message);
   } catch (err) {
     return next(err);
   }
