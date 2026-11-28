@@ -194,6 +194,11 @@ function shapeSubscription(sub, now) {
     periodEnd: sub?.planPeriodEnd ?? null,
     noExpiry: s.subscriptionStatus === SUBSCRIPTION.ACTIVE && !sub?.planPeriodEnd,
     graceEndsAt: sub?.graceEndsAt ?? null,
+    // Whole days past the period end while in grace (the "days at stake" for a late payer).
+    graceDaysOverdue:
+      eff.inGrace && sub?.planPeriodEnd
+        ? Math.max(0, Math.ceil((now.getTime() - new Date(sub.planPeriodEnd).getTime()) / DAY_MS))
+        : 0,
     graceDaysOverride: sub?.gracePeriodDays ?? null,
     cancelRequestedAt: sub?.cancelRequestedAt ?? null,
     autopay: {
@@ -463,6 +468,34 @@ function assertAssignablePlan(plan, tenantId, cycle, currentPlanId = null) {
 }
 
 
+// "Deduct grace days": only when the tenant is in grace right now. Otherwise the typed date stands.
+async function graceDeduction(db, tenantId, end, now) {
+  if (!end) {
+    throw invalid("Deducting grace days needs an end date. Choose a date, or forgive the days.");
+  }
+  const sub = await db.tenantSubscription.findUnique({
+    where: { tenantId },
+    select: { subscriptionStatus: true, planPeriodEnd: true, graceEndsAt: true },
+  });
+  const oldEnd = sub?.planPeriodEnd ? new Date(sub.planPeriodEnd) : null;
+  const inGrace =
+    sub?.subscriptionStatus === SUBSCRIPTION.ACTIVE &&
+    oldEnd &&
+    oldEnd <= now &&
+    sub.graceEndsAt &&
+    new Date(sub.graceEndsAt) > now;
+  if (!inGrace) return { periodEnd: end, days: 0 };
+
+  const days = Math.ceil((now.getTime() - oldEnd.getTime()) / DAY_MS);
+  const adjusted = addDays(end, -days);
+  if (adjusted <= now) {
+    throw invalid(
+      `Deducting ${days} overdue day(s) would put the end date in the past. Choose a later end date, or forgive the days.`,
+    );
+  }
+  return { periodEnd: adjusted, days };
+}
+
 const cancelIntent = (intentId) =>
   prisma.subscriptionIntent
     .updateMany({ where: { id: intentId, status: "PENDING" }, data: { status: "CANCELLED" } })
@@ -471,7 +504,9 @@ const cancelIntent = (intentId) =>
 
 export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
   const now = new Date();
-  const periodEnd = input.noExpiry ? null : new Date(input.periodEnd);
+  const requestedEnd = input.noExpiry ? null : new Date(input.periodEnd);
+  let periodEnd = requestedEnd; // "Deduct grace days" may shorten it below
+  let graceDaysDeducted = 0;
   if (periodEnd && periodEnd <= now) throw invalid("The end date must be in the future");
   const cycle = input.billingCycle;
 
@@ -516,6 +551,12 @@ export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
     });
 
 
+    if (input.graceDebt === "DEDUCT") {
+      const d = await graceDeduction(prisma, tenantId, periodEnd, now);
+      periodEnd = d.periodEnd;
+      graceDaysDeducted = d.days;
+    }
+
     const ref = input.payment.reference.trim();
     const normalizedRef = ref.replace(/\s+/g, " ").toUpperCase();
     // Tenant-scoped idempotency key (cheque / UTR numbers can repeat across tenants).
@@ -553,7 +594,10 @@ export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
         recordedBy: String(actor.id),
         assignment: { periodEnd, graceDaysOverride: input.graceDays },
         meta: {
+          actorType: "SUPER_ADMIN",
+          actorId: String(actor.id),
           actorName: actor.name || actor.email || "Admin",
+          actorEmail: actor.email ?? null,
           ipAddress: meta.ipAddress ?? null,
           userAgent: meta.userAgent ?? null,
         },
@@ -613,6 +657,12 @@ export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
         select: { subscriptionStatus: true, currentPlan: true, graceDebtDays: true },
       });
 
+
+      if (input.graceDebt === "DEDUCT") {
+        const d = await graceDeduction(tx, tenantId, periodEnd, now);
+        periodEnd = d.periodEnd;
+        graceDaysDeducted = d.days;
+      }
 
       // Stop the live plan mandate first, otherwise it would keep charging the old plan.
       const stopped = await cancelPlanMandateForAssignment(tx, tenantId);
@@ -683,6 +733,8 @@ export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
       graceDays: input.graceDays === undefined ? "unchanged" : input.graceDays,
       previousStatus: prev?.subscriptionStatus ?? SUBSCRIPTION.NONE,
       previousPlan: prev?.currentPlan ?? null,
+      graceDebt: input.graceDebt ?? "FORGIVE",
+      graceDaysDeducted,
       replacedSubscriptionBlock: replacedBlock,
       mandatesQueuedForCancel: mandatesQueued,
       forgivenGraceDebtDays: forgivenDebtDays,
@@ -705,6 +757,7 @@ export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
       ? { id: payment.id, totalAmount: payment.totalAmount, status: payment.status }
       : null,
     invoice: invoice ? { id: invoice.id, invoiceNumber: invoice.invoiceNumber } : null,
+    graceDaysDeducted,
     replacedSubscriptionBlock: replacedBlock,
     mandatesQueuedForCancel: mandatesQueued,
     forgivenGraceDebtDays: forgivenDebtDays,

@@ -25,6 +25,7 @@ import {
   addCycleDuration,
   addDays,
   computeActivationPeriod,
+  isPriceIncrease,
   extractAddOnUnits,
   getPlanPriceForCycle,
 } from "../billingPeriod.js";
@@ -725,6 +726,8 @@ export async function fulfillPayment({
     let creditResult = null;
     let wasRenewal = false;
     let planCycle = null;
+    let graceDaysDeducted = 0;
+    let graceDaysForgiven = 0;
 
     // Payment row first (CREATED -> CAPTURED through the writer).
     if (purchaseType === "PLAN") {
@@ -773,11 +776,19 @@ export async function fulfillPayment({
     });
 
     if (purchaseType === "PLAN") {
+      // §3.4: inside grace, a price increase forgives the overdue days; otherwise they are deducted.
+      let isUpgrade = false;
+      if (!assignment && sub?.planId && sub.planPeriodEnd && new Date(sub.planPeriodEnd) <= now) {
+        const oldPlan = await tx.subscriptionPlan.findUnique({ where: { id: sub.planId } });
+        isUpgrade = isPriceIncrease(oldPlan, sub.billingCycle, planRecord, planCycle);
+      }
       const period = assignment
         ? { periodStart: now, periodEnd: assignment.periodEnd }
-        : computeActivationPeriod(sub, planCycle, now);
+        : computeActivationPeriod(sub, planCycle, now, { isUpgrade });
       periodStart = period.periodStart;
       periodEnd = period.periodEnd;
+      graceDaysDeducted = period.graceDaysDeducted ?? 0;
+      graceDaysForgiven = period.graceDaysForgiven ?? 0;
 
       // Admin assignment: the live plan mandate must stop before the new plan starts,
       // otherwise it would keep charging the old plan.
@@ -910,6 +921,8 @@ export async function fulfillPayment({
       productName,
       quantity: product.quantity,
       wasRenewal,
+      graceDaysDeducted,
+      graceDaysForgiven,
       flag,
       cancelQueued,
     };
@@ -932,6 +945,7 @@ export async function fulfillPayment({
     actorType: meta.actorType || "SYSTEM",
     actorId: meta.actorId || tenantId,
     actorName: meta.actorName || "Payment Processor",
+    actorEmail: meta.actorEmail || null,
     ipAddress: meta.ipAddress || null,
     userAgent: meta.userAgent || null,
   };
@@ -1051,6 +1065,8 @@ export async function fulfillPayment({
         quantity,
         amount: invoice.amount,
         renewal: result.wasRenewal,
+        graceDaysDeducted: result.graceDaysDeducted ?? 0,
+        graceDaysForgiven: result.graceDaysForgiven ?? 0,
         adminAssigned: Boolean(assignment),
         flag: result.flag,
         razorpayPaymentId,

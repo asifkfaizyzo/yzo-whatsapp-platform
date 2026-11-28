@@ -162,25 +162,64 @@ export function assertPlanPurchasable(
 }
 
 /**
- * Computes periodStart and periodEnd for subscription activation.
- * Stacks from current periodEnd if the tenant is already ACTIVE and within paid-through date.
+ * True when buying `newPlan` on `newCycle` costs more (list price, paise, before GST)
+ * than the plan and cycle the tenant is on now. Raw numbers on purpose: a longer cycle
+ * (monthly -> annual) counts as an upgrade.
+ */
+export function isPriceIncrease(oldPlan, oldCycle, newPlan, newCycle) {
+  if (!oldPlan || !newPlan) return false;
+  return getPlanPriceForCycle(newPlan, newCycle) > getPlanPriceForCycle(oldPlan, oldCycle);
+}
+
+
+/**
+ * Computes periodStart and periodEnd for subscription activation (design §3.4).
+ *  - Paid on time (before the period end): the new period starts at the old period end.
+ *  - Paid inside grace:
+ *      isUpgrade false -> starts at the old period end, so the overdue days are deducted.
+ *      isUpgrade true  -> starts now, so the overdue days are forgiven.
+ *      (If deducting would leave no time, it starts now.)
+ *  - Anything else (trial, expired, blocked, no subscription): starts now.
+ * Also returns graceDaysDeducted / graceDaysForgiven for reporting.
  */
 export function computeActivationPeriod(
   currentSubscription,
   billingCycle,
   now = new Date(),
+  { isUpgrade = false } = {},
 ) {
-  const isPaidAndActive =
-    currentSubscription?.subscriptionStatus === "ACTIVE" &&
-    currentSubscription?.planPeriodEnd &&
-    new Date(currentSubscription.planPeriodEnd).getTime() > now.getTime();
+  const sub = currentSubscription;
+  const end = sub?.planPeriodEnd ? new Date(sub.planPeriodEnd) : null;
+  const active = sub?.subscriptionStatus === "ACTIVE" && end;
+  const onTime = Boolean(active) && end.getTime() > now.getTime();
+  const inGrace =
+    Boolean(active) &&
+    !onTime &&
+    Boolean(sub.graceEndsAt) &&
+    new Date(sub.graceEndsAt).getTime() > now.getTime();
 
-  const periodStart = isPaidAndActive
-    ? new Date(currentSubscription.planPeriodEnd)
-    : now;
+
+  let periodStart = now;
+  let graceDaysDeducted = 0;
+  let graceDaysForgiven = 0;
+
+
+  if (onTime) {
+    periodStart = end;
+  } else if (inGrace) {
+    const overdueDays = Math.ceil((now.getTime() - end.getTime()) / DAY_MS);
+    const anchoredEnd = addCycleDuration(end, billingCycle);
+    if (!isUpgrade && anchoredEnd.getTime() > now.getTime()) {
+      periodStart = end;
+      graceDaysDeducted = overdueDays;
+    } else {
+      graceDaysForgiven = overdueDays;
+    }
+  }
+
+
   const periodEnd = addCycleDuration(periodStart, billingCycle);
-
-  return { periodStart, periodEnd };
+  return { periodStart, periodEnd, graceDaysDeducted, graceDaysForgiven };
 }
 
 export function extractAddOnUnits(addOn) {

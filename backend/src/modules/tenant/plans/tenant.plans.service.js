@@ -276,6 +276,7 @@ export function formatCurrentSubscriptionSummary(subscription, now = new Date())
       graceEndsAt: null,
       autopayStatus: AUTOPAY.NOT_APPLICABLE,
       hasMandate: false,
+      graceDaysOverdue: 0,
     };
   }
 
@@ -304,6 +305,13 @@ export function formatCurrentSubscriptionSummary(subscription, now = new Date())
     periodStart: subscription.planPeriodStart,
     periodEnd: subscription.planPeriodEnd,
     graceEndsAt: subscription.graceEndsAt,
+    graceDaysOverdue:
+      eff.inGrace && subscription.planPeriodEnd
+        ? Math.max(
+            0,
+            Math.ceil((now.getTime() - new Date(subscription.planPeriodEnd).getTime()) / 86_400_000),
+          )
+        : 0,
     autopayStatus: subscription.autopayStatus,
     autopayMethod: subscription.autopayMethod,
     hasMandate,

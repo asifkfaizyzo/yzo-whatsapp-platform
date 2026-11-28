@@ -72,11 +72,17 @@ export const assignPlanSchema = z
     payment: paymentSchema.optional(),
     // undefined keeps the tenant's current override, null clears it, 0 = no grace.
     graceDays: z.number().int().min(0).max(365).nullable().optional(),
+    // Only matters when the tenant is in grace right now. FORGIVE = the typed end date is final.
+    // DEDUCT = the overdue days are subtracted from the typed end date.
+    graceDebt: z.enum(["FORGIVE", "DEDUCT"]).default("FORGIVE"),
     reason: optionalReason,
   })
   .superRefine((v, ctx) => {
     const add = (path, message) => ctx.addIssue({ code: "custom", path: [path], message });
     if (v.noExpiry && v.periodEnd) add("periodEnd", "Choose an end date or no expiry, not both");
+    if (v.graceDebt === "DEDUCT" && v.noExpiry) {
+      add("graceDebt", "Deducting grace days needs an end date. Choose a date, or forgive the days.");
+    }
     if (!v.noExpiry && !v.periodEnd) add("periodEnd", "Enter an end date, or choose no expiry");
     if (v.paymentReceived) {
       if (!v.payment) add("payment", "Payment details are required when payment is received");
