@@ -336,27 +336,28 @@ Once you've answered, say "Proceed with implementation" for B1. I'll start with 
 
 ---
 ---
+# Progress Log (end of B9, B10 intake)
 
-# Progress Log (end of B8, B9 intake)
+Last updated: **B1–B9 and the tenant deletion fix are closed and verified.** B9 Drop 2 (enterprise leads) printed `ALL PASSED` after one fix: `enterpriseLead.admin.routes.js` on disk was still the old file importing the removed `deleteLead`, and was replaced. Next up is **B10**, the backend acceptance pass. I'm waiting for the user to paste §15 (all 20 scenarios) and §2.6 (add-ons) as text. The design document is no longer in the session, and I won't write acceptance tests from guesses.
 
-Last updated: B1–B8 and the tenant deletion fix are closed and verified. B8 Drop 4 Part 2 printed `ALL PASSED`. Next up: B9 (tenant-side add-ons and enterprise leads). The file listing and grep for B9 are in. I'm waiting for the user to say go, then I'll ask for the B9 files by exact path.
+The "Implementation Plan" section above this log is unchanged.
 
 ## 1. Phase status
 
-| Phase        | Name                                                                | Status                                                                                           |
-| ------------ | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| B1           | Schema baseline                                                     | Done                                                                                             |
-| B2           | State core library (`backend/src/lib/access/`)                      | Done                                                                                             |
-| B3           | Auth and access enforcement, vocabulary sweep                       | Done                                                                                             |
-| B4           | Admin Tenants API                                                   | Done                                                                                             |
-| B5           | Money: webhook, fulfillment, trial, purchase, add-ons (tenant side) | Done                                                                                             |
-| B6           | Admin subscriptions, plans and add-ons API, schema cleanup          | Done and verified                                                                                |
-| B7           | Sessions and force logout                                           | Done and verified (Drops 1–6)                                                                    |
-| Deletion fix | `tenantDeletion.js` rewrite plus admin delete callers               | Done and verified                                                                                |
-| B8           | Crons and background gate                                           | **Done and verified** (Drops 1, 2, 3A, 3B, 4 in Parts 1 and 2). Boot-log check not yet reported. |
-| B9           | Add-ons (tenant side) and enterprise leads                          | **Intake.** Nothing written yet.                                                                 |
-| B10          | Backend acceptance pass (§15 scenarios 1–20)                        | Not started                                                                                      |
-| F1 to F10    | Frontend                                                            | Planning starts after B10 is approved                                                            |
+| Phase        | Name                                                                | Status                                                     |
+| ------------ | ------------------------------------------------------------------- | ---------------------------------------------------------- |
+| B1           | Schema baseline                                                     | Done                                                       |
+| B2           | State core library (`backend/src/lib/access/`)                      | Done                                                       |
+| B3           | Auth and access enforcement, vocabulary sweep                       | Done                                                       |
+| B4           | Admin Tenants API                                                   | Done                                                       |
+| B5           | Money: webhook, fulfillment, trial, purchase, add-ons (tenant side) | Done                                                       |
+| B6           | Admin subscriptions, plans and add-ons API, schema cleanup          | Done and verified                                          |
+| B7           | Sessions and force logout                                           | Done and verified (Drops 1–6)                              |
+| Deletion fix | `tenantDeletion.js` rewrite plus admin delete callers               | Done and verified                                          |
+| B8           | Crons and background gate                                           | Done and verified (Drops 1, 2, 3A, 3B, 4 in Parts 1 and 2) |
+| B9           | Add-ons (tenant side) and enterprise leads                          | **Done and verified** (Drop 1 add-ons, Drop 2 leads)       |
+| B10          | Backend acceptance pass (§15 scenarios 1–20)                        | **Intake.** Needs §15 and §2.6 text from the user          |
+| F1 to F10    | Frontend                                                            | Planning starts after B10 is approved                      |
 
 ## 2. What exists now
 
@@ -371,6 +372,7 @@ Last updated: B1–B8 and the tenant deletion fix are closed and verified. B8 Dr
 - `RefreshToken` is the session row (section 7). Enums `SessionPlatform` and `SessionRevokeReason`.
 - `User.username` is required. Tombstone columns: `deletedEmail`, `deletedUsername`, `deletedGoogleId`, `deletedFacebookId`. `Tenant.contentErasedAt` marks Phase 2 erase completion.
 - Schema is split under `backend/prisma/schema/*.prisma`.
+- B9 added `withdrawn` to `EnterpriseLeadStatus` (migration `20261128102305_b9_lead_withdrawn`, applied, Prisma Client v6.19.3 generated).
 
 **B2. State core (`backend/src/lib/access/`)**
 
@@ -378,7 +380,7 @@ Last updated: B1–B8 and the tenant deletion fix are closed and verified. B8 Dr
 - `effectiveSubscription(sub, now)` returns `{ state, inGrace, paidThrough }`.
 - `transitions.js` has a table per axis. Writers refuse to run outside a transaction. Lock helpers: `lockTenant`, `lockSubscription`, `lockPayment`, `lockAddOn`. `runInTx` has `maxWait 5000` and `timeout 15000`.
 - `cascade.js` is the cross-axis allow-list. `unblockAccount` is in `writers/account.writer.js`.
-- Also `mandateCancel.queue.js`, `settings.js` (`getAccessSettings`, `invalidateAccessSettings`), `canonicalEmail.js`, `access.audit.js` (`auditEvent`, `auditSystem`, written outside the caller's transaction), `AuthError(message, statusCode, code, details)`, and **`tenantMode.js`** (B8).
+- Also `mandateCancel.queue.js`, `settings.js` (`getAccessSettings`, `invalidateAccessSettings`), `canonicalEmail.js`, `access.audit.js` (`auditEvent`, `auditSystem`, written outside the caller's transaction), `AuthError(message, statusCode, code, details)`, and `tenantMode.js` (B8).
 
 **B3. Enforcement**
 
@@ -398,7 +400,6 @@ Last updated: B1–B8 and the tenant deletion fix are closed and verified. B8 Dr
 - `lib/fulfillment/fulfillment.service.js`: `topUpProblem`, `createSubscriptionIntent`, `fulfillPayment` (one idempotent transaction, with an `assignment` parameter). Result `kind` is FULFILLED, RECORDED, HANDLED or TRIAL.
 - Tenant plans, billing and add-ons services and the Razorpay webhook controller are rewritten.
 - Webhook dedup is through `WebhookEvent` (`RAZORPAY_PLATFORM`). Mandate state is written only by webhooks. Refunds read `amount_refunded` via `payments.fetch`.
-- Add-ons are mounted at `/tenant/billing/addons`.
 
 **B6. Admin subscriptions, plans and add-ons (verified)**
 
@@ -407,6 +408,7 @@ Last updated: B1–B8 and the tenant deletion fix are closed and verified. B8 Dr
   - Assign has a PAID path (intent plus `fulfillPayment` with `source: "OFFLINE"`) and a FREE path (`activatePlanAccess` with `ADMIN_ASSIGNED`, no Payment row). It forgives grace debt.
   - Audits: `PLAN_ASSIGNED`, `SUBSCRIPTION_EXTENDED`, `SUBSCRIPTION_GRACE_UPDATED`, `SUBSCRIPTION_BLOCKED`, `SUBSCRIPTION_UNBLOCKED`, `SUBSCRIPTION_LIMITS_UPDATED`, `PLAN_CHANGE_APPLIED` (migrate).
   - List and detail exclude DELETED tenants [D27]. Filter param `subscription=` (NONE, TRIALING, ACTIVE, GRACE, BLOCKED, EXPIRED). Item shape `{ tenant, subscription, hasCustomLimits, updatedAt }`.
+  - `assignPlanSchema` (`z.strictObject`): `planId`, `billingCycle` (default MONTHLY), `periodEnd`, `noExpiry`, `paymentReceived`, `payment { reference, amountPaise? }`, `graceDays`, `reason`.
 - **Migrate plan:** preview is `dryRun: true`; confirm echoes `expectedAmountPaise` or returns 409 `PRICE_CHANGED`. Eligible only when stored status is ACTIVE, not in grace, and `planSource` is PURCHASE or ADMIN_ASSIGNED (else 409 `SUBSCRIPTION_NOT_MIGRATABLE`). It cancels the old mandate, keeps the paid period, and sends `statusUpdate` with a `note`.
 - **Plans** (`/sradmin/plans`):
   - Routes: `GET /registry`, `PATCH /reorder`, `GET /`, `POST /`, `GET /:id`, `PUT /:id`, `PATCH /:id/toggle-status`, `POST /:id/archive`, `DELETE /:id`.
@@ -427,10 +429,9 @@ Last updated: B1–B8 and the tenant deletion fix are closed and verified. B8 Dr
 - **Schema cleanup** (migration `20261127093418_b6_drop_pending_plan`, applied): dropped `pendingPlanId`, `pendingPlan`, `pendingBillingCycle`, the pending index, `pendingSubscriptions`, and six audit enum values (`SUBSCRIPTION_PAUSED`, `_REACTIVATED`, `_EXPIRED`, `_FREE_UNTIL_UPDATED`, `PLAN_CHANGE_SCHEDULED`, `PLAN_CHANGE_CANCELLED`). Kept `PLAN_CHANGE_APPLIED` and `SUBSCRIPTION_TRIAL_EXTENDED`.
 
 **B7. Sessions and force logout (verified).** Summary in section 7.
-
 **Tenant deletion fix (verified).** Summary in section 7b.
-
 **B8. Crons and background gate (verified).** Summary in section 7c.
+**B9. Tenant add-ons and enterprise leads (verified).** Summary in section 7d.
 
 ## 3. Changes versus the original plan
 
@@ -441,10 +442,15 @@ Last updated: B1–B8 and the tenant deletion fix are closed and verified. B8 Dr
 - Pause and resume emails are sent only from the confirming webhook.
 - Plan lifecycle was reworked (section 5). The bulk-block helper is dropped. `trialRequiresCard` is removed from the admin API [D33].
 - Plan and add-on API money is integer paise everywhere.
-- B7 was six drops. B8 was five (Drops 1, 2, 3A, 3B, and Drop 4 in two parts). A "tenant deletion fix" drop was inserted before B8 because B8's purge jobs use the same pipeline.
+- B7 was six drops. B8 was five. B9 was two (Drop 1 add-ons, Drop 2 leads). A "tenant deletion fix" drop was inserted before B8 because B8's purge jobs use the same pipeline.
 - Force logout is one person at a time. There is no "log out everyone" option.
 - **Verifies are paste-in terminal blocks, not new script files.** The existing `backend/scripts/verify-b8-drop*.js` files stay.
-- The `expired-subscriptions` job is rewritten and wired in `server.js`. The old "import commented out" caveat is gone.
+- The `expired-subscriptions` job is rewritten and wired in `server.js`.
+- **B9 differences from the plan text:**
+  - The plan said to replace an `isBaseSubscriptionOperational` copy. That function did not exist. The real copy was `hasBasePlan` plus `BASE_PLAN_STATES`, now replaced by `addOnPurchaseRefusal` over `evaluateAccess`.
+  - The lead module moved from `express-validator` to Zod.
+  - The lead "WITHDRAWN" state needed a schema migration (`withdrawn`).
+  - Lead transitions are logged in the lead's own `history`. No audit enum value was added.
 
 ## 4. Decisions log
 
@@ -470,8 +476,8 @@ Last updated: B1–B8 and the tenant deletion fix are closed and verified. B8 Dr
 - [D15] The legacy setup gate keeps its old behaviour.
 - [D16] Agents never get BILLING_ALLOWED or SETUP routes (plain 403).
 - [D17] Support tickets stay FULL_APP.
-- [D18] The add-on router uses BILLING_ALLOWED until B9.
-- [D19] `enterpriseLead.routes.js` keeps `requireOnboarding` until B9.
+- [D18] The add-on router used BILLING_ALLOWED until B9. It is now per-route (see B9 Drop 1).
+- [D19] **Closed as "keep":** `enterpriseLead.routes.js` keeps `requireOnboarding`. It is already the SETUP class. `requireSetupAccess` has a legacy exception that lets COMPLETED tenants through, which would let an active tenant file a lead.
 - [D20] The unused `requireUser` import in `message.routes.js` is left alone.
 - [D21] Delete is two-phase. Phase 2 can be finished via `contentErasedAt`.
 - [D22] The owner types the agent temp password. It is valid for `tempPasswordValidityDays` and no copy is stored.
@@ -555,7 +561,7 @@ Last updated: B1–B8 and the tenant deletion fix are closed and verified. B8 Dr
   6. Stale-signup scope: `createdVia SELF`, onboarding ONBOARDING, subscription NONE or missing, no payment or invoice. Admin-created tenants are never auto-purged.
   7. The stale clock is `staleOnboardingDays` (7) after the latest of `createdAt`, `updatedAt`, `lastLoginAt` and the newest session `lastUsedAt`. The day-5 warning is keyed `STALE_SIGNUP_WARN:<last-activity date>`. A stale signup is purged only after its warning was sent.
   8. The subscription and account are re-read right before delete. The deletion email goes right after delete even if erase steps are pending.
-  9. Erase retry: soft-deleted tenants with `contentErasedAt` null get `eraseTenantWorkspaceData` re-run and `contentErasedAt` stamped. Tenants deleted less than 10 minutes ago are left alone.
+  9. Erase retry: soft-deleted tenants with `contentErasedAt` null get `eraseTenantWorkspaceData` re-run and stamped. Tenants deleted less than 10 minutes ago are left alone.
 - _Drop 3A:_
   1. Webhook events are kept 90 days for `RAZORPAY` and 7 days for other providers. A row is deleted only if both `createdAt` and `processedAt` are older than the cutoff.
   2. Cleanup runs in batches of 1000, up to 200 batches per group.
@@ -568,16 +574,40 @@ Last updated: B1–B8 and the tenant deletion fix are closed and verified. B8 Dr
   5. Call events are processed only for FULL tenants. Template approval status is always saved. Socket and email only for FULL.
   6. A message from a blocked contact is dropped quietly.
   7. Woo signed endpoints return one 401 `"Invalid webhook request"`. A signed request from a non-operational tenant returns 200 `{ accepted:false, reason:"not_available" }`. A missing tenantId or raw body stays 400.
-  8. Outbound send gate `assertTenantCanSend` is on `sendMessageService`, `sendMediaMessageService` and `sendTemplateMessageService`. Only `canUseApp` tenants may send. It throws an Error with `code` and `statusCode 403`.
+  8. Outbound send gate `assertTenantCanSend` is on `sendMessageService`, `sendMediaMessageService` (unlinks the uploaded file on refusal) and `sendTemplateMessageService`. Only `canUseApp` tenants may send. It throws an Error with `code` and `statusCode 403`.
 - _Drop 4:_
   1. The email worker gets no gate, so block, expiry and deletion notices still reach blocked and deleted tenants.
-  2. Broadcasts: a non-FULL tenant's recipient is closed FAILED (`errorMessage: "Account not available"`), then `checkCampaignCompletion` closes the campaign. There is no new status and no retry loop.
-  3. Call media: downloads run for FULL and STORE_ONLY (the link expires). Blocked, deleted and no-plan tenants are skipped. Sockets are emitted only for FULL.
+  2. Broadcasts: a non-FULL tenant's recipient is closed FAILED (`errorMessage: "Account not available"`), then `checkCampaignCompletion` closes the campaign.
+  3. Call media: downloads run for FULL and STORE_ONLY. Blocked, deleted and no-plan tenants are skipped. Sockets only for FULL.
   4. FULL-only gates: Zoho sync worker, Zoho watch renewal, Zoho stale tasks, Shopify reorder and win-back scans, Woo low-stock and daily-summary alerts, and `routeJob` (when `job.data.tenantId` exists).
   5. One shared helper, `lib/access/tenantMode.js`, returns `"FULL"`, `"STORE_ONLY"` or `false`.
-  6. The `server.js` interval loops need no edit because the gate is inside the services they call.
+  6. The `server.js` interval loops need no edit.
   7. Audit cleanup deletes non-billing rows older than `nonBillingAuditRetentionMonths` (fallback 12). Billing rows and `SYSTEM_CLEANUP` rows are kept forever. It uses the SYSTEM actor.
   8. Reconcile runs every 15 minutes (it never ran before).
+
+**B9 Drop 1 decisions (add-ons, tenant side)**
+
+- **Purchase gate, all add-ons including top-ups:** allowed only when the account is operational (`canUseApp` or `canUseBilling`) and the effective subscription state is exactly ACTIVE.
+  - BLOCKED subscription: 403 `SUBSCRIPTION_BLOCKED`.
+  - TRIALING, GRACE, EXPIRED, NONE: 400 `BASE_PLAN_REQUIRED`, with distinct messages.
+  - Blocked or deleted account: the `evaluateAccess` code (`ACCOUNT_BLOCKED`; deleted gives 403 `INVALID_CREDENTIALS`).
+  - To allow trialing, add one `case SUBSCRIPTION.TRIALING: return null;` line in `addOnPurchaseRefusal`.
+- **Route classes on `/tenant/billing/addons`:**
+  - BILLING_ALLOWED (`requireTenantBilling`): `GET /available`, `GET /mine`, `POST /verify`, `POST /:id/cancel-autopay`, `POST /:id/pause`.
+  - FULL_APP (`requireTenant`): `POST /purchase`, `POST /:id/resume`.
+- Pause and resume are refused on a non-ACTIVE add-on (409 `ADDON_NOT_ACTIVE`) and while `cancelRequestedAt` is set (409 `AUTOPAY_CANCELLING`).
+- `/available` items include `unavailableMessage` and `requiresBasePlan: true`. `/mine` shows `effectiveStatus` EXPIRED once `expiresAt` passes, even if the stored status is still ACTIVE.
+- **Verify flow:** signature (no DB write on a bad signature) → own intent → `fetchRazorpayPayment` (502 `PAYMENT_PROVIDER_ERROR`) → order-id match (`PAYMENT_ORDER_MISMATCH`) → `assertPaymentCaptured` (pending returns `pendingResult()`) → `fulfillPayment` with `readRazorpayAmount` → `summarizeFulfillment`. Returns `success, pending, kind, activated, alreadyHandled, paymentId, invoiceNumber, flag`. The old `blocked` field is removed.
+- Gateway errors in add-ons return generic messages (`ORDER_CREATE_FAILED`, `SUBSCRIPTION_CREATE_FAILED`, `GATEWAY_ERROR`).
+
+**B9 Drop 2 decisions (enterprise leads; stated by the assistant, not objected to)**
+
+- Lead keeps its lowercase vocabulary: `pending → contacted → negotiating → converted`, plus `rejected` and `withdrawn`.
+- Admin moves forward one step at a time, or to `rejected` from any open state. `converted` only via activation. `converted`, `rejected` and `withdrawn` are final.
+- One open lead per tenant (a second submit returns 409 `LEAD_ALREADY_OPEN`).
+- Withdraw replaces delete. The tenant's "choose a different plan" (`POST /reset`) sets the open lead to `withdrawn`. Admin `DELETE /:id` is removed. History records every transition.
+- Activation goes through `assignPlanService`, with a body equal to the admin assign-plan body. The lead becomes `converted` only after assign succeeds, and only from `contacted` or `negotiating`.
+- No whole-tenant leaks anywhere in lead responses.
 
 **Other agreed behaviour**
 
@@ -600,7 +630,7 @@ Last updated: B1–B8 and the tenant deletion fix are closed and verified. B8 Dr
 3. Admins individually decide per subscriber: stay on the old plan or migrate. Migration shows the new price and billing details and requires confirmation. No automatic migration.
 4. The old plan keeps its Razorpay plan IDs. New versions get their own.
 5. Archive only when no TRIALING or ACTIVE subscriptions remain.
-6. `archiveCustomPlansForTenant` runs atomically in the B4 delete transaction and in the data-deletion path (done through `deleteTenantService`, which the B8 jobs call; the SYSTEM-actor path is not yet exercised with a CUSTOM-plan fixture, see B10).
+6. `archiveCustomPlansForTenant` runs atomically in the B4 delete transaction and in the data-deletion path (through `deleteTenantService`, which the B8 jobs call). The SYSTEM-actor path is not yet exercised with a CUSTOM-plan fixture (B10).
 7. No bulk-block.
 8. Keep safeguards: Razorpay price and checkout protections, no-expiry handling, real-delete restrictions, tenant validation, minimum ₹1 non-zero price, strict list-query validation, no `trialRequiresCard` in output or audited fields.
 9. Deprecation, migration and archival are separate operations.
@@ -611,29 +641,32 @@ Last updated: B1–B8 and the tenant deletion fix are closed and verified. B8 Dr
 
 - **Razorpay:**
   - Verify signatures: order = `HMAC_SHA256(order_id|payment_id)`. Subscription = `HMAC_SHA256(payment_id|subscription_id)`.
-  - Webhooks need `req.rawBody`. `app.js` captures it when the URL contains "webhook".
+  - Webhooks need `req.rawBody`. `app.js` captures it when the URL contains "webhook" or "auth-events".
   - A cycle-end cancel is refused for a mandate that never became active. Only an active mandate can be paused.
   - A Razorpay plan is immutable, and a mandate cannot move to a different plan. Razorpay cannot charge below ₹1.
+  - `refund.created` and `refund.processed` both fire per refund with separate event ids. `payments.fetch` returns the authoritative `amount_refunded`.
 - `autopayStatus` is written only by webhooks (`via: "WEBHOOK"`). `via: "SYSTEM"` may only set PENDING or NOT_APPLICABLE. `setPlanAutopay` and `setAddOnAutopay` are `(tx, id, to, { via, strict, extra })`.
 - `applyPaymentStatus` is the only legal writer of `Payment.status`. A bad signature must never mark a CREATED payment FAILED.
 - `SubscriptionIntent` has no `razorpayOrderId`. The link is `Payment.intentId` plus `Payment.razorpayOrderId`.
 - `PaymentFlag` values: `CHARGE_AFTER_BLOCK`, `NO_INTENT`, `PLAN_ARCHIVED`, `AMOUNT_MISMATCH`.
 - Model names: `PlanAddOn`, `TenantAddOn` (table `tenant_add_ons`), `SubscriptionPlan`, `TenantCreditPool`.
-- `HttpError(statusCode, message, details)`: the third argument is `details`, returned as `errors`, not a code. `AuthError` is not an `HttpError`. Controllers map both via `statusCode`. Plans and add-ons services use a local `refuse(status, code, message, details)` that sets `err.code`.
-- Purchase-gate errors (`assertPlanPurchasable`, `createSubscriptionIntent`) put the code under `errors`, not `code`. Left as is (B10 and F-phase).
+- `HttpError(statusCode, message, details)`: the third argument is `details`, returned as `errors`, not a code. `AuthError` is not an `HttpError`. Controllers map both via `statusCode`. Plans, add-ons and leads services use a local `refuse(status, code, message, details)` that sets `err.code`.
+- Purchase-gate errors (`assertPlanPurchasable`, `createSubscriptionIntent`, and now the add-on gate) put the code under `errors`, not `code`. Left as is (B10 and F-phase decision).
 - `createAuditLog` swallows errors, so a rejected audit row does not fail the action.
-- **Audit actor type:** real admin controllers pass `type: "SUPER_ADMIN"` (a valid `SenderType`). `logAdminAction` and `sradmin.settings.service.js` use `actorType: "SUPER_ADMIN"`. The JWT type `"SUPERADMIN"` is never an audit value. (Resolved: nothing was being dropped.)
-- `SuperAdmin` has no role column. "SuperAdmin-only" means any authenticated SuperAdmin via `requireSRAdmin`.
+- **Audit actor type:** real admin controllers pass `type: "SUPER_ADMIN"` (a valid `SenderType`). The JWT type `"SUPERADMIN"` is never an audit value.
+- `SuperAdmin` has no role column. "SuperAdmin-only" means any authenticated SuperAdmin via `requireSRAdmin`. **`req.srAdmin` is confirmed set** by `requireSRAdmin.js` or `authenticate.js` (B9 verify), so the B6 subscriptions controller's `actorOf` works.
 - `billingPeriod.js` holds the single definition of `extractAddOnUnits` (line 186). It is used by `fulfillment.service.js`, `sradmin.subscriptions.service.js` and `tenant.addons.service.js`.
 - Sessions: `ioredis` with `maxRetriesPerRequest: null` queues commands forever while Redis is down, so the session cache guards on `redisConnection.status === "ready"` and a 150 ms timeout. Prisma's default for an optional relation with no `onDelete` is `SET NULL`.
 - Actor columns are plain strings with no FK (`Tenant.blockedBy`, `deletedBy`, `SubscriptionPlan.archivedBy`, `TenantSubscription.subscriptionBlockedBy`), so `SYSTEM_ACTOR.id` is safe through the delete pipeline.
-- `getTenantMode(tenantId, { fresh, now })` uses a 5 s cache and does not swallow DB errors. Callers either let the job fail and retry, or catch and `continue`.
+- `getTenantMode(tenantId, { fresh, now })` uses a 5 s cache and does not swallow DB errors.
+- **Email config note (found in the B9 verify):** deleting `ADMIN_ALERT_EMAIL` and `SES_FROM_EMAIL` inside a script does not hold, because the config loads `.env` later. Lead notification emails therefore went to the real configured admin address (`info@sudoreply.com`), and the lead confirmation went to the verify's own test address. Future verifies must use `.invalid` addresses only.
 - **Known accepted edge-case risks:**
   - A BLOCKED-in-period subscriber does not stop archiving.
   - No row lock on plans or add-ons, so a checkout during an edit hits `AMOUNT_MISMATCH` (recorded, flagged, never silently activated).
   - An old-mandate charge landing between migration or assign and the Razorpay cancel could extend the new plan at the old amount (B10).
   - Dev data only: subscriptions on the old 3× or 12× fallback prices, and add-on rows saved in rupees.
   - An agent opening an unassigned conversation no longer joins its live room.
+  - A tenant withdraw landing just before an admin's lead-activation claim can still be followed by the assign (rare, accepted).
 - Old seed files must not be run on the new schema.
 
 ## 7. B7 (closed): sessions and force logout
@@ -661,14 +694,13 @@ Last updated: B1–B8 and the tenant deletion fix are closed and verified. B8 Dr
   - `POST /:id/force-logout` `{ agentId?, reason? }` ends one person. No `agentId` ends the owner only. It is idempotent.
   - Block ends every session (`ACCOUNT_BLOCKED`). Delete uses `ACCOUNT_DELETED`. Regenerating the temp password uses `PASSWORD_CHANGED` (409 `PASSWORD_ALREADY_SET` if permanent). Admin agent deactivate uses `USER_DEACTIVATED`.
 - **Drop 6, sockets and enforcement:**
-  - `authenticate.js`: `sid` is mandatory. No `sid` → 401 `INVALID_CREDENTIALS`. `checkSession` failure → 503 `SESSION_CHECK_FAILED`. Dead session → `SESSION_REPLACED`, `ACCOUNT_BLOCKED`, `USER_DEACTIVATED`, else `INVALID_CREDENTIALS`.
+  - `authenticate.js`: `sid` is mandatory. No `sid` → 401 `INVALID_CREDENTIALS`. `checkSession` failure → 503 `SESSION_CHECK_FAILED`. Dead session → `SESSION_REPLACED`, `ACCOUNT_BLOCKED`, `USER_DEACTIVATED`, else `INVALID_CREDENTIALS`. Sets `req.actorId`, `req.actorType`, `req.actorEmail`, `req.sessionId`.
   - `lib/socket.js`: handshake session check (rejects with `e.data = { code }`), `session_ended` before `disconnectSockets`, a sweep every `SOCKET_SWEEP_MS` (default 60 s), ownership checks on all four join events.
   - Client `socket.js` in admin-web and tenant-web stop reconnecting on `SESSION_REPLACED`, `ACCOUNT_BLOCKED`, `USER_DEACTIVATED`, `SESSION_ENDED`. `SESSION_CHECK_FAILED` retries every 5 s up to 5 times.
   - Deleted: `modules/auth/refreshToken.service.js`, `utils/tokens.js`.
 
 **Cutover:** tokens issued before deploy have no `sid` and are rejected, so every user logs in once.
-
-**Contract:** cookie and body token names are unchanged. Login shapes: tenant `{ tenant, accessToken, requiresUsername: false, requiresOnboarding, passwordChangeRequired }`; agent `{ user, accessToken, requiresUsername, passwordChangeRequired, access }`; SuperAdmin `{ srAdmin, accessToken }`; legacy `-user` `{ user, accessToken, refreshToken, passwordChangeRequired, requiresUsername: false }`.
+**Contract:** cookie and body token names are unchanged (`tenant_refreshToken`, `user_refreshToken`, `admin_refreshToken`). Login shapes: tenant `{ tenant, accessToken, requiresUsername: false, requiresOnboarding, passwordChangeRequired }`; agent `{ user, accessToken, requiresUsername, passwordChangeRequired, access }`; SuperAdmin `{ srAdmin, accessToken }`; legacy `-user` `{ user, accessToken, refreshToken, passwordChangeRequired, requiresUsername: false }`.
 
 ## 7b. Tenant deletion fix (closed)
 
@@ -679,7 +711,7 @@ Last updated: B1–B8 and the tenant deletion fix are closed and verified. B8 Dr
 - Calling data is found only through `TenantWhatsApp.whatsappPhoneId`. Rows are never deleted for `"unknown"` or for a phone id held by another tenant.
 - The `TenantWhatsApp` row is deleted only if the calling step succeeded. Otherwise it is kept with token, pin and verify token nulled.
 - Shopify steps use real relations: connection, back-in-stock subscriptions, images, variants, products.
-- Leads erase only `EnterpriseLead`. `Enquiry` is not touched. Payments and invoices are never deleted.
+- Leads erase only `EnterpriseLead` (`db.enterpriseLead.deleteMany({ where: { tenantId } })`, line 225). `Enquiry` is not touched. Payments and invoices are never deleted.
 - Exports: `eraseTenantWorkspaceData(tenantId, { db })` → `{ failedSteps }`, `purgeTenantWorkspaceData` → `{ purged, failed }`, `deleteTenantsCompletely` → `{ deleted, failed }`, `removeTenantMediaDirectories`. A failed step keeps the tenant, and `contentErasedAt` is stamped only when nothing failed.
 
 **Admin delete (`sradmin.tenant.write.service.js`)**
@@ -741,61 +773,100 @@ Last updated: B1–B8 and the tenant deletion fix are closed and verified. B8 Dr
 
 - Gates in `broadcast.worker.js`, `call-media.worker.js`, `zoho-sync.worker.js`, `shopify-reorder.job.js`, `shopify-win-back.job.js`, `zoho-watch-renewal.job.js`, `woocommerce.alert.service.js`.
 - Both settings services call `invalidateAccessSettings()`.
-- `reconcile.service.js` fixed: `reconciledCount` counts payments actually fulfilled, oldest-first cursor paging with a 14-day scan window (`olderThanWindow` is reported for manual review), unpaid for more than a day marked FAILED, stale PENDING intents expired. It returns `{ scanned, reconciledPayments, failedPayments, errors, olderThanWindow, expiredIntents }`.
+- `reconcile.service.js` fixed: `reconciledCount` counts payments actually fulfilled, oldest-first cursor paging with a 14-day scan window (`olderThanWindow` is reported for manual review), unpaid for more than a day marked FAILED, stale PENDING intents expired. Returns `{ scanned, reconciledPayments, failedPayments, errors, olderThanWindow, expiredIntents }`.
 - New `reconcile.job.js` (`runReconcile`, `startReconcileJob`), and `server.js` wiring for `startReconcileJob()`.
-- The Part 2 verify passed: all 14 modules load, the Zoho sync and call-media workers skip an unknown tenant, the reconcile result has the right shape, and a policy edit is visible immediately through `getAccessSettings()`.
+
+`server.js` start calls: `startCleanupWorker(); startExpiredSubscriptionsJob(); startExpiryRemindersJob(); startDataDeletionJob(); startRazorpayCancelRetryJob(); startAuditCleanupJob(); startSessionCleanupJob(); startReconcileJob(); startWebhookEventsCleanupJob(); startZohoStaleTaskJob(); startZohoWatchRenewalJob(); initQuickReplyIndexes();`
+
+## 7d. B9 (closed): tenant add-ons and enterprise leads
+
+### Drop 1: tenant add-ons (verified)
+
+- **Files:** `backend/src/modules/tenant/addons/tenant.addons.{controller,routes,schema,service}.js`, plus new exports in `tenant.plans.service.js`: `describeError`, `abandonIntent(intentId, err)`, `fetchRazorpayPayment`, `assertPaymentCaptured`, `readRazorpayAmount`, `pendingResult`, `summarizeFulfillment`.
+- **`tenant.addons.service.js` exports:** `addOnPurchaseRefusal(tenant, now)` → `null | { status, code, message }`, `listAvailableAddOnsService`, `listTenantAddOnsService`, `purchaseAddOnService`, `verifyAddOnPaymentService`, `cancelAddOnAutopayService`, `pauseAddOnAutopayService`, `resumeAddOnAutopayService`.
+- **Schemas:** `purchaseAddOnSchema { addOnId, quantity 1..100 default 1, autoPay default false }`, `verifyAddOnPaymentSchema` (exactly one of order id or subscription id), `cancelAddOnAutopaySchema { reason? ≤500 }`.
+- Rules are in section 4 (B9 Drop 1 decisions). The add-on verify now uses the same pending/captured/fulfill shape as the plans verify.
+- **Add-on models:**
+  - `PlanAddOn`: `id`, `name`, `key @unique`, `description?`, `type AddOnType (RECURRING | ONE_TIME_TOPUP)`, `billingCycle`, `price Int` (paise), `isActive`, `sortOrder`, `entitlementKey`, `entitlementValue Json`, `razorpayPlanId?`.
+  - `TenantAddOn`: `status AddOnStatus`, `source AddOnSource`, `autopayStatus`, `quantity`, `startsAt`, `expiresAt?`, `cancelRequestedAt?`, `grantedBy?`, `revokedAt?`, `revokedBy?`, `razorpaySubscriptionId? @unique`.
+
+### Drop 2: enterprise leads (verified, `ALL PASSED`)
+
+- **Folder `backend/src/modules/enterprise-leads/` (5 files):** `enterpriseLead.schema.js` and `.service.js` (new), `.controller.js`, `.routes.js`, `.admin.routes.js` (whole-file replacements).
+- **Routes.**
+  - Tenant (mounted at `/sradmin/register/enterprise-lead` and `/tenant/register/enterprise-lead`): `GET /` (the tenant's latest lead or null), `POST /`, `POST /reset`. All run `authenticate, requireOnboarding`.
+  - Admin (mounted `/sradmin/admin/enterprise-leads`, behind `authenticate, requireSRAdmin`): `GET /`, `GET /:id`, `PATCH /:id/status`, `PATCH /:id/notes`, `POST /:id/activate`. `DELETE /:id` is removed.
+- **Schema file (Zod):**
+  - Exports `COMPANY_SIZES`, `TIMELINES`, `CONTACT_METHODS`, `LEAD_STATUSES`, `submitLeadSchema`, `leadIdParamSchema`, `listLeadsQuerySchema` (strict, limit 1..100, params `status`, `company_size`, `timeline`, `search`), `updateStatusSchema` (`{ status, note? }`), `updateNotesSchema` (`{ internal_notes ≤5000 }`).
+  - `submitLeadSchema` trims and lowercases the email, turns blank optionals into undefined, and takes `estimatedUsers` as an int 1..1,000,000.
+- **Service exports:** `OPEN_STATUSES`, `ACTIVATABLE_STATUSES`, `nextStatuses`, `leadTransition(from, to)`, `submitLeadService`, `getMyLeadService`, `withdrawLeadService`, `listLeadsService`, `getLeadService`, `updateLeadStatusService`, `updateLeadNotesService`, `activateLeadService`.
+- **Error codes:** `LEAD_NOT_FOUND`, `TENANT_NOT_FOUND`, `ONBOARDING_COMPLETE`, `ONBOARDING_STEP_REQUIRED`, `LEAD_ALREADY_OPEN`, `LEAD_BEING_ACTIVATED`, `ILLEGAL_LEAD_TRANSITION`, `LEAD_CHANGED`, `LEAD_ALREADY_CONVERTED`, `LEAD_NOT_ACTIVATABLE`, `LEAD_RECORD_NOT_UPDATED` (all 409 except not-found).
+- **Rules.**
+  - Submit runs under `lockTenant`. It needs onboarding ONBOARDING and `onboardingStep >= 5`, and refuses COMPLETED.
+  - Submit no longer writes `onboardingStep: 6`. History starts with a System entry.
+  - Emails go out after commit. The admin notification goes to `ADMIN_ALERT_EMAIL || SES_FROM_EMAIL` and is skipped if neither is set.
+  - Withdraw uses compare-and-swap. It returns `{ withdrawn, lead, tenant }`, where `tenant` is `{ id, onboardingStatus, onboardingStep }`. It is a no-op when nothing is open, and refused during a live activation claim.
+  - Admin status changes use compare-and-swap.
+  - **Activation claim:** reuses `activatedAt` and `activatedByAdminId` as a claim with a 5-minute TTL (stale claims are ignored). The claim is released if assign throws. On success the lead is set `converted` with history "Enterprise account activated.". If that update fails, the response is 409 `LEAD_RECORD_NOT_UPDATED` ("Do not activate again"). The activation email is sent in the background. Returns `{ lead, assignment }`.
+  - Serialization is field by field. The admin lead carries `allowed: { statuses, canActivate }` and a small tenant summary (`id, tenantName, firstName, lastName, email, createdAt, onboardingStatus, accountStatus, subscriptionStatus, currentPlan, planPeriodEnd`). `history` appears only in the detail view. The tenant's own view hides internal notes and history. List order is `status asc, createdAt desc, id asc`.
+  - Controller: same `handle/ok/parse/actorOf` pattern as the subscriptions controller. `activateTenant` parses with `assignPlanSchema` from the subscriptions schema. Submit returns 201 `{ success, message, status: "pending", data }`. List returns `{ success, message, data: [...], pagination }`.
+- **Verify coverage (passed):** exports, 15 transition cases, exact route lists and middleware order, `req.srAdmin`, schemas, and real throwaway rows. The rows covered submit, the one-open rule, two simultaneous submits (exactly one wins), withdraw with history kept, resubmit after reject, illegal transitions, activation refusals, a failed activation releasing its claim, live and stale claims, notes, 404s, list filters, tenant summary whitelist, and the step/onboarding refusals.
+- **Not proven by the verify (carried to B10):**
+  - A real `assignPlanService` success from a lead (needs a real plan and SuperAdmin; test paid and no-expiry).
+  - Whether `assignPlanService` already emails the tenant, in which case the tenant would get both that email and the enterprise activation email.
 
 ## 8. Work carried into later phases
 
-### B9 (next): tenant-side add-ons and enterprise leads
+### B10 (next): backend acceptance pass
 
-**Intake findings (the user ran the listing and greps)**
+**What I need from the user before anything is written**
 
-- **Files:**
-  - `src/modules/tenant/addons/`: `tenant.addons.controller.js`, `.routes.js`, `.schema.js`, `.service.js`.
-  - `src/modules/enterprise-leads/`: `enterpriseLead.admin.routes.js`, `enterpriseLead.controller.js`, `enterpriseLead.routes.js`.
-- **Old lowercase tenant-status writers in B9 scope:** only `enterpriseLead.controller.js`, at line 145 (`subscriptionStatus: "inactive"`) and lines 434 and 438 (`subscriptionStatus: "active"`). The lead's own status is also lowercase `"pending"` (lines 77, 80, 119, 138). That is the lead's own vocabulary, not a tenant status, and becomes the lead state model.
-- **The grep found nothing in `tenant.addons.service.js`.** Its old readers (such as the `isBaseSubscriptionOperational` copy) use another form, so the file must be read to find them.
-- **Other grep hits are not tenant status** and are not B9 work. They are lowercase integration-connection statuses on Shopify, Woo and Google Sheets rows (`status: "active"` in `shopify-reorder.job.js`, `shopify-win-back.job.js`, `googleSheets.service.js`, the Shopify and Woo services and controllers, `shopify.webhook.controller.js`, `testGoogleSheets.js`).
-- **`extractAddOnUnits` has one definition** (`billingPeriod.js:186`) and three importers. So the "duplicate" is not a second function with that name. The duplicate is probably a differently named local helper in `tenant.addons.service.js`, to confirm when the file is read.
-- **Route mount:** the add-on router is mounted at `/tenant/billing/addons` and uses BILLING_ALLOWED until B9 [D18]. `enterpriseLead.routes.js` keeps `requireOnboarding` until B9 [D19].
+1. **§15, all 20 acceptance scenarios, as text.**
+2. **§2.6 (add-ons), as text.** B9's "done when" refers to it, and it is not in the session.
 
-**B9 scope (unchanged)**
+**Approach:** paste-in terminal blocks only, using real throwaway rows (tenants, plans, payments, subscriptions). No Razorpay calls and no dev server. Payments and webhooks are simulated locally. The user won't run the dev server until the frontend is done, and live testing waits until then. Each verify uses `.invalid` email addresses only.
 
-- Add-on status model and purchase gate (account and subscription ACTIVE). Cancel = AutoPay CANCELLED, add-on runs to its end date. Base EXPIRED → cycle-end cancel of add-on mandates (the Drop 1 expiry job already does this).
-- Replace the `isBaseSubscriptionOperational` copy with `evaluateAccess`. Per-route access classes on the add-on mount (AD9). Merge the duplicated `extractAddOnUnits` helper.
-- Align the add-ons verify (null amount when the Razorpay fetch fails) with the plans verify.
-- Enterprise leads become a request record with controlled transitions. WITHDRAWN replaces deleting. Activation goes through the B6 assign-plan service. `getLead` stops returning the whole tenant row (X25).
-- `EnterpriseLead` requires the enums `EnterpriseCompanySize`, `EnterpriseTimeline` and `EnterprisePreferredContact`.
-- **Done when:** the §2.6 rules hold.
+**Planned drops (all 20 scenarios are already assigned to phases)**
 
-**Likely files for the first B9 request (to be confirmed with the user, by exact path):** the four add-on files, the three enterprise-lead files, the `app.js` mount lines for both, and the enterprise-lead section of the Prisma schema. `billingPeriod.js` and `sradmin.subscriptions.service.js` are already known.
+| Drop | Scenarios                | Area                                               |
+| ---- | ------------------------ | -------------------------------------------------- |
+| 1    | 1, 2, 10, 11, 14, 15, 20 | Signup, onboarding, admin tenants, deletion, crons |
+| 2    | 3, 4, 5, 6, 7, 19        | Money: payments, webhooks, refunds, AutoPay        |
+| 3    | 8, 9, 12, 13, 17, 18     | Admin subscriptions, plans, add-ons                |
+| 4    | 16                       | Sessions, block and force logout, HTTP and sockets |
 
-### B10 checks
+- Phase owners: B4 owns 10, 11, 14, 15. B5 owns 3, 4, 5, 6, 7, 19. B6 owns 8, 9, 12, 13, 17, 18. B7 owns 16. B8 owns 1, 2, 10 (still not purged), 20.
+- The carried-forward checks below are folded into the drop they belong to.
+- For each drop I ask only for the files needed to write that drop's verify (exact paths, checked against the tree, nothing already live). I don't ask for the next drop's files until the current one passes or the user says "go".
 
-- Scenarios 1–20. B6's "done when": 8, 9, 12, 13, 17, 18. B7's: 16. B8's: 1, 2, 10 (still not purged), 20.
-- **Billing and plan checks:**
+**Carried-forward B10 checks**
+
+- **Billing and plans:**
   - An old-mandate charge landing after assign or migrate but before the Razorpay cancel.
   - Every renewal charge calls `fulfillPayment` with an already-ENABLED mandate (confirm `autopayStatus` is untouched).
-  - Exercise every fulfillment and webhook Prisma lookup at runtime.
-  - Is `"payment_received"` an enum or a free string?
+  - Exercise every fulfillment and webhook Prisma lookup at runtime. Is `"payment_received"` an enum or a free string?
   - A deprecated-plan holder (ACTIVE or grace only) can renew by AutoPay and one-time. A new buyer cannot. A renewing holder with an expired promo offer still passes.
   - An AutoPay renewal on an INACTIVE plan no longer raises the false `PLAN_ARCHIVED` flag.
-  - Purchase-gate error codes land under `errors`. Decide whether to fix.
+  - Purchase-gate error codes land under `errors` (plans and add-ons). Decide whether to fix.
   - Hard-delete of a PENDING tenant leaves no orphan CUSTOM plan.
   - Migrate-plan: preview vs confirm (`PRICE_CHANGED`), mandate cancel, paid period unchanged.
   - Add-on edit lock and deprecate. Plan archive and edit-lock scenarios 17 and 18.
   - Grace debt (§3.4): always 0 today. The user chooses between implementing the deduction in fulfillment or dropping §3.4.
+- **Add-ons (B9 Drop 1):**
+  - Real purchase, verify and cancel against real rows (never exercised).
+  - `/mine` `effectiveStatus` flips to EXPIRED at `expiresAt`, but the expiry job gives ENABLED-mandate add-ons a 24 h buffer. Check what the entitlement resolver does inside that buffer.
+  - Add-on expiry with real rows (verified only against an empty table).
+  - Razorpay cancel kick after expiry, and cancel retry with a real `RazorpayCancelTask` (only smoke-tested).
+- **Enterprise leads (B9 Drop 2):**
+  - Real activation through `assignPlanService` with a real plan (paid and no-expiry).
+  - The possible duplicate tenant email on activation.
+  - Tenant withdraw and resubmit through the real HTTP routes.
 - **Sessions and deletion:**
   - Scenario 16 under concurrent logins. Block and force logout killing HTTP and sockets.
   - Tenant deletion erasing calling, Shopify and leads data end to end.
   - SYSTEM-actor `archiveCustomPlansForTenant` in the purge path (needs a CUSTOM plan fixture) and audit rows from SYSTEM-actor deletes.
-- **Add-ons and cancel retry:**
-  - Add-on expiry with real rows (verified only against an empty table).
-  - Razorpay cancel kick after expiry (needs a live mandate row).
-  - Cancel retry with a real `RazorpayCancelTask` (only smoke-tested).
-- **Drop 1 note:** the reminders verify's `notDue` fixture received a trial-expiring email. Probably correct; check when the script is next touched.
-- **Drop 3B items:**
+- **B8 Drop 1:** the reminders verify's `notDue` fixture received a trial-expiring email. Probably correct; check when the script is next touched.
+- **B8 Drop 3B:**
   - Store-only end to end with a real expired tenant (message saved, no socket, no notification).
   - A real failing job (key released, retry saves the message).
   - Blocked-contact drop and the `already_saved` guard.
@@ -804,44 +875,62 @@ Last updated: B1–B8 and the tenant deletion fix are closed and verified. B8 Dr
   - Batched Meta webhook: only the first message or status of a batch is processed.
   - Woo order webhook signature check (needs `webhook.routes.js`).
   - A failed image or audio download loses the media.
-- **Drop 4 items:**
-  - Not exercised with real rows: the broadcast gate (real campaign and recipient), the `routeJob` gate, the Woo and Shopify scan gates, a real `fulfillPayment` through reconcile.
-  - The `shopify-order` job at `order.webhook.controller.js:1630` carries no `tenantId`, so the `routeJob` gate can't cover it.
-  - The background gate ignores `mustChangePassword`, so an admin-created tenant who hasn't changed the temp password still gets background work. The webhook worker's gate (3B) may treat them differently.
-  - A blocked tenant's broadcast campaign closes as FAILED and still creates a completion notification (harmless, visible after unblock).
-  - No API edits `nonBillingAuditRetentionMonths` (stays at 12 until one exists).
-  - Reconcile has never run in production before; confirm it behaves with real payments.
-  - The old `cleanupOldAuditLogsService` in `audit.service.js` is unused (fixed 90 days, deletes billing rows). Safe to delete later.
+- **B8 Drop 4:**
+  - Not exercised with real rows: the broadcast gate, the `routeJob` gate, the Woo and Shopify scan gates, a real `fulfillPayment` through reconcile.
+  - The `shopify-order` job at `order.webhook.controller.js:1630` carries no `tenantId`, so `routeJob` can't cover it.
+  - The background gate ignores `mustChangePassword`.
+  - A blocked tenant's broadcast campaign closes FAILED and still creates a completion notification.
+  - No API edits `nonBillingAuditRetentionMonths` (stays 12).
+  - Reconcile has never run in production, so confirm it with real payments.
+  - The old `cleanupOldAuditLogsService` in `audit.service.js` is unused (safe to delete later).
 
-### Frontend
+### Frontend (F1–F10, after B10)
 
 - All plan, add-on and revenue prices are paise (divide by 100).
 - Admin web calls `/admin/...` with PATCH, but the backend mounts `/sradmin/...` with POST/PUT (fix in F1).
 - tenant-web: about 14 files read the old vocabulary.
 - Admin-created tenants land on "Verify email" (step 2). Add a forced change-password page and an agent locked screen.
 - Tenant checkout needs a "processing, confirming with the bank" state that refetches on `pending: true`. Cancel, pause and resume return `pending: true` and are webhook-confirmed. The verify response has three outcomes: pending, held for review, activated. No card trial in the UI.
-- Plans: label "Deprecated" from `statusLabel` (registry returns `enums.statusLabels`). Archive UI is two steps (deprecate, then archive); archiving a non-deprecated plan returns 409 `PLAN_NOT_DEPRECATED`. Use the plan `locks` object.
-- Add-ons: `locks` object, `activeSubscribers` (= `liveHolders`), `totalPurchases`, price in paise (minimum 100).
+- **Add-ons (tenant side):**
+  - Verify returns the same shape as plan verify (`pending`, `activated`, `alreadyHandled`, `flag`, `paymentId`, `invoiceNumber`). The old `blocked` field is gone.
+  - `/available` items carry `unavailableReason` (code), `unavailableMessage` and `requiresBasePlan`.
+  - Purchase is refused for trialing, grace, expired or no-plan tenants (`BASE_PLAN_REQUIRED`) and for a blocked subscription (`SUBSCRIPTION_BLOCKED`).
+  - Pause and resume may return `ADDON_NOT_ACTIVE` or `AUTOPAY_CANCELLING`.
+  - Purchase and resume need FULL_APP. Everything else on the add-on mount is BILLING_ALLOWED.
+  - `/mine` items carry `effectiveStatus`.
+- **Plans:** label "Deprecated" from `statusLabel` (registry returns `enums.statusLabels`). Archive UI is two steps (deprecate, then archive); archiving a non-deprecated plan returns 409 `PLAN_NOT_DEPRECATED`. Use the plan `locks` object.
+- **Admin add-ons:** `locks` object, `activeSubscribers` (= `liveHolders`), `totalPurchases`, price in paise (minimum 100), `isActive` is the deprecate switch.
 - Tenant plan items carry `renewalOnly` (true only for the tenant's own deprecated plan). Show a renewal-only label and hide it from new-purchase flows.
 - Migrate UI: a `dryRun: true` preview, then a confirm that echoes `expectedAmountPaise`.
 - Admin subscription list: item shape `{ tenant, subscription, hasCustomLimits, updatedAt }`, filter param `subscription=`.
-- Tenant-side `assertPlanPurchasable` errors return their code under `errors`, not `code`.
+- Tenant-side purchase-gate errors (plans and add-ons) return their code under `errors`, not `code`.
+- **Enterprise leads (F8 and the admin leads page):**
+  - States are `pending`, `contacted`, `negotiating`, `converted`, `rejected`, `withdrawn`.
+  - The tenant submit no longer writes `onboardingStep 6`. The page reads `GET .../enterprise-lead` and shows pending when `status` is open.
+  - `POST /reset` returns `{ success, message, data: { withdrawn, lead, tenant } }` (the old full `tenant` key is gone). "Choose a different plan" withdraws the open lead.
+  - Submit validation errors come as `errors: [{ field, message }]`. A second submit returns 409 `LEAD_ALREADY_OPEN`.
+  - Admin has no delete. Each lead carries `allowed.statuses` and `allowed.canActivate`. The tenant summary is small.
+  - The Activate form takes the assign-plan body.
+  - List `data` is an array with a sibling `pagination`. `history` only appears in the detail view.
 - F4: Sessions tab and per-row Force logout (`GET /sradmin/tenants/:id/sessions`, `POST /sradmin/tenants/:id/force-logout`).
 - F7: an axios interceptor for `SESSION_REPLACED`, `ACCOUNT_BLOCKED`, `ACCOUNT_NOT_OPERATIONAL`, `PASSWORD_CHANGE_REQUIRED`. It must also handle 503 `SESSION_CHECK_FAILED` (transient, do not log out) and `USER_DEACTIVATED`, plus the tenant-web in-app "you were signed out" screen (tenant-web `socket.js` only stops the socket).
 - The admin delete response may include `erasePending: true` and `failedSteps`; show it. Hard delete can fail with 500 `ERASE_FAILED` and `errors` listing step names.
 - Send-gate refusals from `assertTenantCanSend` throw an Error with `code` (default `ACCOUNT_NOT_OPERATIONAL`) and `statusCode: 403`. Check how HTTP controllers map plain Errors when the frontend reaches messaging.
-- The admin settings UI has no field for `nonBillingAuditRetentionMonths` (no API edits it).
+- The admin settings UI has no field for `nonBillingAuditRetentionMonths`.
+- **Outline (unchanged):** admin web F1 foundation, F2 tenants list, F3 tenant actions, F4 detail drawer, F5 subscription modals, F6 plans page. Tenant web F7 vocabulary and guards, F8 onboarding and plan selection, F9 billing page, F10 frontend acceptance pass (scenarios 1–20 and a regression pass).
 
 ## 9. Cutover checklist (not for now)
 
-- Write the prod backfill migration. Do not run the dev-generated migration on prod. Include the B6 drops (3 columns, 1 index, 6 enum values), preceded by an audit-row check for the dropped actions.
+- Write the prod backfill migration. Do not run the dev-generated migration on prod.
+  - Include the B6 drops (3 columns, 1 index, 6 enum values), preceded by an audit-row check for the dropped actions.
+  - **Also add `withdrawn` to `EnterpriseLeadStatus`** (B9 Drop 2).
 - Back-fill NULL `username` on legacy tenants and agents.
 - Handle live `rzp_live_` mandates. Rotate the default passwords.
 - Confirm prod runs `NODE_ENV=production` (the OTP `0000` bypass depends on it).
 - Old `-user` reset links issued before deploy stop working.
 - Drop the orphaned `passwordReset` table.
 - Docker, port and nginx hardening. Deploy order: build backend, then `migrate deploy`.
-- Set `RAZORPAY_WEBHOOK_SECRET` and optionally `ADMIN_ALERT_EMAIL`.
+- Set `RAZORPAY_WEBHOOK_SECRET` and optionally `ADMIN_ALERT_EMAIL` (lead notifications go to `ADMIN_ALERT_EMAIL || SES_FROM_EMAIL`).
 - After B7 Drop 6, all pre-deploy tokens (no `sid`) are rejected, so every user logs in once.
 - Reconcile starts running on first boot after deploy (it never ran before). Watch its first runs against real payments.
 
@@ -858,8 +947,9 @@ Last updated: B1–B8 and the tenant deletion fix are closed and verified. B8 Dr
 - Stored replacement-plan link and `deprecatedAt`/`deprecatedBy` columns.
 - A deprecated-plan renewal cutoff date (M1: none). A GST-inclusive total in the migrate preview.
 - Letting lapsed, trialing or blocked tenants renew a deprecated plan (confirmed not allowed).
-- A tenant in-app notice alongside block/unblock emails (offered, not requested).
-- The `HttpError` code-as-details mis-shaping in the tenant purchase gate.
+- Allowing add-on purchase while TRIALING (one `case` line in `addOnPurchaseRefusal`; currently refused).
+- A tenant in-app notice (`createNotification`) alongside block/unblock emails (offered, not requested).
+- The `HttpError` code-as-details mis-shaping in the tenant purchase gates (plans and add-ons).
 - SuperAdmin joining tenant conversations over sockets (denied by default).
 - Console mojibake `??` remains in other files' logs. Only `lib/socket.js` was cleaned.
 - The legacy `-user` logout still depends on the refresh token being sent. The `-user` stack is slated for removal once the mobile app is updated.
@@ -869,29 +959,31 @@ Last updated: B1–B8 and the tenant deletion fix are closed and verified. B8 Dr
 - Stale doc comments at `tenantDeletion.js:245` and `:278` left alone.
 - Delete the unused `cleanupOldAuditLogsService`. Add an API to edit `nonBillingAuditRetentionMonths`.
 - The reports service's first-line path comment says `superadmin/` but the file lives in `reports/`. Left as is.
+- `onboardingStepSchema` allows `step` up to 7 while the service enforces 4..5. Left as is.
+- Batched Meta webhook, Woo order webhook signature check, failed-media-download retry (from B8 3B).
 
 ## 11. Open items (non-blocking)
 
-- **B8 boot check not yet reported.** On the next dev-server start, confirm `[SessionCleanup] scheduled` and `[Reconcile] scheduled` appear and there is no import error.
 - Tenant-web two-browser socket check (log in as the same user in two browsers; the first should log "Session ended: SESSION_REPLACED" and stop retrying).
 - The `join_conversation` allow-path has not been checked by hand. `call.socket.js` tenant-ownership checks are unverified.
 - Does the agent reset screen use a link token or a typed code? (`password.service.js` was deleted on the assumption of a link token.)
+- The B8 boot-log check (`[SessionCleanup] scheduled`, `[Reconcile] scheduled`, no import error) is deferred. The user won't start the dev server until the frontend is finished, so do not raise it.
 - Dev DB runbook: stop the dev server, then `cd .\backend; npx prisma migrate dev; npx prisma generate`.
-- The user said live testing happens only after the frontend is also finished.
+- Three stray emails from the B9 verify (one lead confirmation to `a@acme.com`, three admin notifications to `info@sudoreply.com`) can be ignored or deleted.
 
 ## 12. Working rules
 
 - Ask for files by exact path. Never assume. Do not re-request files already pasted in the live session. Do not rewrite whole files from summaries; ask for the real file. List exactly what is outstanding.
+- Read the real file before trusting notes. The B9 notes named a function that didn't exist.
 - Split work into drops and request files per drop only. Each drop touches whole files so a file is edited once. Do not ask for the next drop's files until the current drop's verify has passed or the user says go.
 - Deliver module by module. Do not generate code until the user says "go" or "proceed".
 - The first line of every new or modified file is the exact relative path comment. Never alter existing ones.
 - Files whose pasted text has corrupted emoji (`?` or `�`) get find/replace edits, not whole-file replacement. Small clean files may be replaced whole.
 - Zod for validation (not Joi). ESM only.
-- Windows PowerShell: no `Out-File`. Use `Get-ChildItem -Recurse | Select-String` (never `Select-String -Recurse`; it is case-insensitive by default).
-- **Verifies are paste-in terminal blocks** (`@'...'@ | node --input-type=module`, run from `backend/`), not new script files. They must exercise real Prisma fields and create their own throwaway rows (the dev DB has no tenant and no SuperAdmin). Stop the dev server before `prisma generate` and before running a verify that loads workers.
+- Windows PowerShell: no `Out-File`. Use `Get-ChildItem -Recurse | Select-String` (never `Select-String -Recurse`; it is case-insensitive by default, so use `-CaseSensitive` when it matters).
+- **Verifies are paste-in terminal blocks** (`@'...'@ | node --input-type=module`, run from `backend/`), not new script files. They must exercise real Prisma fields and create their own throwaway rows (the dev DB has no tenant and no SuperAdmin). Use `.invalid` email addresses only. Stop the dev server before `prisma generate` and before running a verify that loads workers.
 - Email templates use blue `#2563EB` and no emojis.
 - Give find-and-replace blocks against the user's actual pasted text, state what is done and what remains, and keep checklists short. Explain problems in plain words, not just by code name.
 - Keep verifies lean, offer to move on, but be honest about gaps and log them for B10.
 - Minimal-change preference: avoid unnecessary endpoints, abstractions, columns, enum renames and audit enum values.
-
----
+- When a verify fails, check first whether the file on disk is the one that was delivered. The B9 Drop 2 failure was a stale file, not a code bug.

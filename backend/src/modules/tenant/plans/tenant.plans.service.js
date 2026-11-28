@@ -33,7 +33,7 @@ const NON_ACTIVATING_FLAGS = new Set(["CHARGE_AFTER_BLOCK", "NO_INTENT", "AMOUNT
 
 /* ───────────────────────── helpers ───────────────────────── */
 
-function describeError(err) {
+export function describeError(err) {
   return err?.error?.description || err?.message || String(err);
 }
 
@@ -116,7 +116,7 @@ async function loadPurchaseContext(tenantId, planId, billingCycle, now) {
  * Cancels a checkout intent that never reached the customer, so it is not
  * left PENDING forever. Never throws.
  */
-async function abandonIntent(intentId, err) {
+export async function abandonIntent(intentId, err) {
   try {
     await prisma.subscriptionIntent.updateMany({
       where: { id: intentId, status: "PENDING" },
@@ -131,7 +131,7 @@ async function abandonIntent(intentId, err) {
   logger.warn("Plan checkout abandoned", { intentId, error: describeError(err) });
 }
 
-async function fetchRazorpayPayment(paymentId) {
+export async function fetchRazorpayPayment(paymentId) {
   try {
     return await razorpay.payments.fetch(paymentId);
   } catch (err) {
@@ -151,7 +151,7 @@ async function fetchRazorpayPayment(paymentId) {
  * Returns true when the payment is captured, false when it is still settling
  * (the webhook will finish it), and throws when it can never succeed.
  */
-function assertPaymentCaptured(rzpPayment) {
+export function assertPaymentCaptured(rzpPayment) {
   const status = rzpPayment?.status;
 
   if (status === "captured") return true;
@@ -168,7 +168,7 @@ function assertPaymentCaptured(rzpPayment) {
   );
 }
 
-function readRazorpayAmount(rzpPayment) {
+export function readRazorpayAmount(rzpPayment) {
   const amount = Number(rzpPayment?.amount);
   if (!Number.isInteger(amount) || amount <= 0) {
     throw new HttpError(
@@ -180,7 +180,7 @@ function readRazorpayAmount(rzpPayment) {
   return amount;
 }
 
-function pendingResult() {
+export function pendingResult() {
   return {
     success: true,
     pending: true,
@@ -193,7 +193,7 @@ function pendingResult() {
   };
 }
 
-async function summarizeFulfillment(fulfilled) {
+export async function summarizeFulfillment(fulfilled) {
   const payment = fulfilled.payment || null;
   const flag = fulfilled.flag ?? payment?.flag ?? null;
 

@@ -392,6 +392,7 @@ enum EnterpriseLeadStatus {
   negotiating
   converted
   rejected
+  withdrawn
 }
 
 // ── Audit ──

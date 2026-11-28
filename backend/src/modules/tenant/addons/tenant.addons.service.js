@@ -4,7 +4,8 @@ import razorpay from "../../../config/razorpay.js";
 import logger from "../../../config/logger.js";
 import { HttpError } from "../../../lib/utils/http.error.js";
 import {
-  effectiveSubscription,
+  evaluateAccess,
+  ADDON_STATUS,
   AUTOPAY,
   SUBSCRIPTION,
   SUBSCRIPTION_GRACE,
@@ -21,18 +22,73 @@ import {
 } from "../../../lib/fulfillment/fulfillment.service.js";
 import { kickCancelWorker } from "../../../lib/razorpayCancel.service.js";
 import { logTenantAudit } from "../../audit/tenant.audit.js";
+import {
+  abandonIntent,
+  assertPaymentCaptured,
+  describeError,
+  fetchRazorpayPayment,
+  pendingResult,
+  readRazorpayAmount,
+  summarizeFulfillment,
+} from "../plans/tenant.plans.service.js";
+
 
 const RECURRING_CYCLES = ["MONTHLY", "QUARTERLY", "ANNUAL"];
-const BASE_PLAN_STATES = [SUBSCRIPTION.TRIALING, SUBSCRIPTION.ACTIVE, SUBSCRIPTION_GRACE];
 const LIVE_MANDATE = [AUTOPAY.ENABLED, AUTOPAY.PENDING, AUTOPAY.PAUSED];
 const MIN_CHARGE_PAISE = 100;
 const DAY_MS = 86_400_000;
 
+
 const isTopUp = (addOn) => addOn.type === "ONE_TIME_TOPUP";
 
-function hasBasePlan(subscription, now) {
-  return BASE_PLAN_STATES.includes(effectiveSubscription(subscription, now).state);
+
+/**
+ * The single purchase gate for every add-on purchase.
+ * Returns null when the tenant may buy, otherwise { status, code, message }.
+ * Account state comes from evaluateAccess; the subscription must be effectively ACTIVE
+ * (not trialing, not in grace, not blocked, not expired).
+ */
+export function addOnPurchaseRefusal(tenant, now = new Date()) {
+  const access = evaluateAccess(tenant, tenant.subscription || null, now);
+
+  if (!access.canUseApp && !access.canUseBilling) {
+    return {
+      status: 403,
+      code: access.code || "ACCOUNT_NOT_OPERATIONAL",
+      message: access.message || "Your account cannot make purchases right now",
+    };
+  }
+
+  switch (access.subscriptionState) {
+    case SUBSCRIPTION.ACTIVE:
+      return null;
+    case SUBSCRIPTION.BLOCKED:
+      return {
+        status: 403,
+        code: "SUBSCRIPTION_BLOCKED",
+        message: "Your subscription is blocked. Please contact support.",
+      };
+    case SUBSCRIPTION.TRIALING:
+      return {
+        status: 400,
+        code: "BASE_PLAN_REQUIRED",
+        message: "Add-ons can be bought once you move from the free trial to a paid plan.",
+      };
+    case SUBSCRIPTION_GRACE:
+      return {
+        status: 400,
+        code: "BASE_PLAN_REQUIRED",
+        message: "Please renew your plan before buying add-ons.",
+      };
+    default:
+      return {
+        status: 400,
+        code: "BASE_PLAN_REQUIRED",
+        message: "Please buy or renew a plan before buying add-ons.",
+      };
+  }
 }
+
 
 function taxView(tax) {
   return {
@@ -48,21 +104,16 @@ function taxView(tax) {
   };
 }
 
-function gatewayMessage(err) {
-  return err?.error?.description || err?.message || "Unknown gateway error";
-}
 
-async function loadActiveTenant(tenantId) {
+async function loadTenant(tenantId) {
   const tenant = await prisma.tenant.findUnique({
     where: { id: tenantId },
     include: { subscription: true },
   });
   if (!tenant) throw new HttpError(404, "Tenant not found", "TENANT_NOT_FOUND");
-  if (tenant.accountStatus !== "ACTIVE") {
-    throw new HttpError(403, "Account is not active", "ACCOUNT_INACTIVE");
-  }
   return tenant;
 }
+
 
 async function auditSafe(tenantId, meta, payload) {
   try {
@@ -81,19 +132,6 @@ async function auditSafe(tenantId, meta, payload) {
   }
 }
 
-async function abandonIntent(intentId) {
-  try {
-    await prisma.subscriptionIntent.update({
-      where: { id: intentId },
-      data: { status: "CANCELLED" },
-    });
-  } catch (err) {
-    logger.warn("Could not cancel abandoned add-on intent", {
-      intentId,
-      error: err?.message,
-    });
-  }
-}
 
 /**
  * GET /tenant/billing/addons/available
@@ -114,7 +152,7 @@ export async function listAvailableAddOnsService(tenantId) {
 
   if (!tenant) throw new HttpError(404, "Tenant not found", "TENANT_NOT_FOUND");
 
-  const baseOk = hasBasePlan(tenant.subscription, now);
+  const refusal = addOnPurchaseRefusal(tenant, now);
 
   return addOns.map((addOn) => {
     const topUp = isTopUp(addOn);
@@ -123,8 +161,14 @@ export async function listAvailableAddOnsService(tenantId) {
       unitPrice <= 0 || (!topUp && !RECURRING_CYCLES.includes(addOn.billingCycle));
 
     let unavailableReason = null;
-    if (misconfigured) unavailableReason = "ADDON_NOT_PURCHASABLE";
-    else if (!topUp && !baseOk) unavailableReason = "BASE_PLAN_REQUIRED";
+    let unavailableMessage = null;
+    if (misconfigured) {
+      unavailableReason = "ADDON_NOT_PURCHASABLE";
+      unavailableMessage = "This add-on cannot be purchased right now.";
+    } else if (refusal) {
+      unavailableReason = refusal.code;
+      unavailableMessage = refusal.message;
+    }
 
     return {
       id: addOn.id,
@@ -135,14 +179,16 @@ export async function listAvailableAddOnsService(tenantId) {
       billingCycle: topUp ? "ONE_TIME" : addOn.billingCycle,
       entitlementKey: addOn.entitlementKey,
       unitsPerPurchase: extractAddOnUnits(addOn),
-      requiresBasePlan: !topUp,
+      requiresBasePlan: true,
       supportsAutopay: !topUp,
       isPurchasable: unavailableReason === null,
       unavailableReason,
+      unavailableMessage,
       pricing: taxView(computeTaxPaise(unitPrice, gstConfig)),
     };
   });
 }
+
 
 /**
  * GET /tenant/billing/addons/mine
@@ -157,7 +203,8 @@ export async function listTenantAddOnsService(tenantId) {
 
   return rows.map((row) => {
     const expired = row.expiresAt ? new Date(row.expiresAt).getTime() <= now.getTime() : false;
-    const effectiveStatus = row.status === "ACTIVE" && expired ? "EXPIRED" : row.status;
+    const effectiveStatus =
+      row.status === ADDON_STATUS.ACTIVE && expired ? ADDON_STATUS.EXPIRED : row.status;
     const daysRemaining =
       row.expiresAt && !expired
         ? Math.ceil((new Date(row.expiresAt).getTime() - now.getTime()) / DAY_MS)
@@ -188,13 +235,17 @@ export async function listTenantAddOnsService(tenantId) {
   });
 }
 
+
 /**
  * POST /tenant/billing/addons/purchase
  * Intent first. Price, add-on and quantity are all decided here on the server.
  */
 export async function purchaseAddOnService(tenantId, { addOnId, quantity = 1, autoPay = false }) {
   const now = new Date();
-  const tenant = await loadActiveTenant(tenantId);
+  const tenant = await loadTenant(tenantId);
+
+  const refusal = addOnPurchaseRefusal(tenant, now);
+  if (refusal) throw new HttpError(refusal.status, refusal.message, refusal.code);
 
   const addOn = await prisma.planAddOn.findUnique({ where: { id: addOnId } });
   if (!addOn || !addOn.isActive) {
@@ -215,15 +266,12 @@ export async function purchaseAddOnService(tenantId, { addOnId, quantity = 1, au
     if (!RECURRING_CYCLES.includes(addOn.billingCycle)) {
       throw new HttpError(400, "This add-on is not configured for recurring billing", "ADDON_MISCONFIGURED");
     }
-    if (!hasBasePlan(tenant.subscription, now)) {
-      throw new HttpError(400, "Recurring add-ons require an active base plan", "BASE_PLAN_REQUIRED");
-    }
 
     const liveMandate = await prisma.tenantAddOn.findFirst({
       where: {
         tenantId,
         addOnId: addOn.id,
-        status: "ACTIVE",
+        status: ADDON_STATUS.ACTIVE,
         autopayStatus: { in: LIVE_MANDATE },
       },
       select: { id: true },
@@ -262,7 +310,7 @@ export async function purchaseAddOnService(tenantId, { addOnId, quantity = 1, au
   };
   const addOnSummary = { id: addOn.id, name: addOn.name, type: addOn.type };
 
-  // ── AutoPay: Razorpay subscription ──
+  // AutoPay: Razorpay subscription
   if (useMandate) {
     const rzpPlanId = await getOrCreateRazorpayPlanForAddOn(addOn);
 
@@ -315,14 +363,18 @@ export async function purchaseAddOnService(tenantId, { addOnId, quantity = 1, au
         prefill,
       };
     } catch (err) {
-      await abandonIntent(intent.id);
+      await abandonIntent(intent.id, err);
       if (err instanceof HttpError) throw err;
-      logger.error("Add-on subscription creation failed", { tenantId, error: gatewayMessage(err) });
-      throw new HttpError(502, `Could not start AutoPay: ${gatewayMessage(err)}`, "GATEWAY_ERROR");
+      logger.error("Add-on subscription creation failed", { tenantId, error: describeError(err) });
+      throw new HttpError(
+        502,
+        "Could not start the autopay setup. Please try again.",
+        "SUBSCRIPTION_CREATE_FAILED",
+      );
     }
   }
 
-  // ── One-time: Razorpay order ──
+  // One-time: Razorpay order
   const { intent } = await createSubscriptionIntent({
     tenantId,
     purchaseType: topUp ? "TOPUP" : "ADDON",
@@ -380,16 +432,22 @@ export async function purchaseAddOnService(tenantId, { addOnId, quantity = 1, au
       prefill,
     };
   } catch (err) {
-    await abandonIntent(intent.id);
+    await abandonIntent(intent.id, err);
     if (err instanceof HttpError) throw err;
-    logger.error("Add-on order creation failed", { tenantId, error: gatewayMessage(err) });
-    throw new HttpError(502, `Could not create payment order: ${gatewayMessage(err)}`, "GATEWAY_ERROR");
+    logger.error("Add-on order creation failed", { tenantId, error: describeError(err) });
+    throw new HttpError(
+      502,
+      "Could not start the payment. Please try again.",
+      "ORDER_CREATE_FAILED",
+    );
   }
 }
 
+
 /**
  * POST /tenant/billing/addons/verify
- * Signature check, then the shared idempotent fulfillment. Nothing from the browser decides the product.
+ * Same flow as the plans verify: signature, our own record, the real payment from Razorpay
+ * (amount always from Razorpay), then the shared idempotent fulfillment.
  */
 export async function verifyAddOnPaymentService(
   tenantId,
@@ -402,7 +460,9 @@ export async function verifyAddOnPaymentService(
     ? `${razorpay_payment_id}|${razorpay_subscription_id}`
     : `${razorpay_order_id}|${razorpay_payment_id}`;
 
+  // Deliberately no database write on a bad signature (see the plans verify).
   if (!verifyRazorpayHmac(signedData, razorpay_signature)) {
+    logger.warn("Add-on verify: invalid signature", { tenantId });
     throw new HttpError(400, "Payment verification failed: invalid signature.", "INVALID_SIGNATURE");
   }
 
@@ -431,17 +491,18 @@ export async function verifyAddOnPaymentService(
     throw new HttpError(400, "This payment belongs to a plan checkout", "WRONG_PURCHASE_TYPE");
   }
 
-  let paymentMethod = isSubscription ? "autopay" : null;
-  let amountPaise = null;
-  try {
-    const rzpPayment = await razorpay.payments.fetch(razorpay_payment_id);
-    paymentMethod = rzpPayment?.method || paymentMethod;
-    amountPaise = rzpPayment?.amount ? Number(rzpPayment.amount) : null;
-  } catch (err) {
-    logger.warn("Could not fetch add-on payment from Razorpay during verify", {
-      error: gatewayMessage(err),
-    });
+  const rzpPayment = await fetchRazorpayPayment(razorpay_payment_id);
+
+  if (!isSubscription && rzpPayment?.order_id !== razorpay_order_id) {
+    throw new HttpError(
+      400,
+      "This payment does not belong to the given order.",
+      "PAYMENT_ORDER_MISMATCH",
+    );
   }
+
+  // Still settling: the Razorpay webhook will complete it.
+  if (!assertPaymentCaptured(rzpPayment)) return pendingResult();
 
   const fulfilled = await fulfillPayment({
     tenantId,
@@ -449,21 +510,16 @@ export async function verifyAddOnPaymentService(
     razorpayPaymentId: razorpay_payment_id,
     razorpayOrderId: isSubscription ? null : razorpay_order_id,
     razorpaySubscriptionId: isSubscription ? razorpay_subscription_id : null,
-    paymentMethod,
-    amountPaise,
-    currency: "INR",
+    paymentMethod: rzpPayment.method || (isSubscription ? "autopay" : null),
+    amountPaise: readRazorpayAmount(rzpPayment),
+    currency: rzpPayment.currency || "INR",
     source: isSubscription ? "AUTOPAY" : "ONLINE",
     meta,
   });
 
-  return {
-    success: true,
-    alreadyHandled: Boolean(fulfilled.alreadyHandled),
-    blocked: Boolean(fulfilled.blocked),
-    paymentId: fulfilled.payment?.id || null,
-    invoiceNumber: fulfilled.invoice?.invoiceNumber || null,
-  };
+  return summarizeFulfillment(fulfilled);
 }
+
 
 async function loadOwnedAddOn(tenantId, tenantAddOnId) {
   const item = await prisma.tenantAddOn.findFirst({
@@ -473,6 +529,18 @@ async function loadOwnedAddOn(tenantId, tenantAddOnId) {
   if (!item) throw new HttpError(404, "Add-on not found", "ADDON_NOT_FOUND");
   return item;
 }
+
+
+/** Pause and resume only make sense on a running add-on whose AutoPay is not being cancelled. */
+function assertAutopayChangeable(item) {
+  if (item.status !== ADDON_STATUS.ACTIVE) {
+    throw new HttpError(409, "This add-on is no longer active", "ADDON_NOT_ACTIVE");
+  }
+  if (item.cancelRequestedAt) {
+    throw new HttpError(409, "AutoPay cancellation is already in progress", "AUTOPAY_CANCELLING");
+  }
+}
+
 
 /**
  * POST /tenant/billing/addons/:id/cancel-autopay
@@ -532,6 +600,7 @@ export async function cancelAddOnAutopayService(tenantId, tenantAddOnId, { reaso
   };
 }
 
+
 /**
  * POST /tenant/billing/addons/:id/pause
  * Asks Razorpay to pause. autopayStatus is written only by the Razorpay webhook.
@@ -542,6 +611,7 @@ export async function pauseAddOnAutopayService(tenantId, tenantAddOnId, meta = {
   if (!item.razorpaySubscriptionId) {
     throw new HttpError(400, "This add-on has no AutoPay mandate", "NO_MANDATE");
   }
+  assertAutopayChangeable(item);
   if (item.autopayStatus === AUTOPAY.PAUSED) {
     throw new HttpError(400, "AutoPay is already paused", "ALREADY_PAUSED");
   }
@@ -552,8 +622,8 @@ export async function pauseAddOnAutopayService(tenantId, tenantAddOnId, meta = {
   try {
     await razorpay.subscriptions.pause(item.razorpaySubscriptionId, { pause_at: "now" });
   } catch (err) {
-    logger.error("Razorpay add-on pause failed", { error: gatewayMessage(err) });
-    throw new HttpError(502, `Failed to pause AutoPay at gateway: ${gatewayMessage(err)}`, "GATEWAY_ERROR");
+    logger.error("Razorpay add-on pause failed", { tenantId, error: describeError(err) });
+    throw new HttpError(502, "Could not pause AutoPay right now. Please try again.", "GATEWAY_ERROR");
   }
 
   await auditSafe(tenantId, meta, {
@@ -571,6 +641,7 @@ export async function pauseAddOnAutopayService(tenantId, tenantAddOnId, meta = {
   };
 }
 
+
 /**
  * POST /tenant/billing/addons/:id/resume
  */
@@ -580,6 +651,7 @@ export async function resumeAddOnAutopayService(tenantId, tenantAddOnId, meta = 
   if (!item.razorpaySubscriptionId) {
     throw new HttpError(400, "This add-on has no AutoPay mandate", "NO_MANDATE");
   }
+  assertAutopayChangeable(item);
   if (item.autopayStatus !== AUTOPAY.PAUSED) {
     throw new HttpError(400, "AutoPay is not currently paused", "NOT_PAUSED");
   }
@@ -587,8 +659,8 @@ export async function resumeAddOnAutopayService(tenantId, tenantAddOnId, meta = 
   try {
     await razorpay.subscriptions.resume(item.razorpaySubscriptionId, { resume_at: "now" });
   } catch (err) {
-    logger.error("Razorpay add-on resume failed", { error: gatewayMessage(err) });
-    throw new HttpError(502, `Failed to resume AutoPay at gateway: ${gatewayMessage(err)}`, "GATEWAY_ERROR");
+    logger.error("Razorpay add-on resume failed", { tenantId, error: describeError(err) });
+    throw new HttpError(502, "Could not resume AutoPay right now. Please try again.", "GATEWAY_ERROR");
   }
 
   await auditSafe(tenantId, meta, {
