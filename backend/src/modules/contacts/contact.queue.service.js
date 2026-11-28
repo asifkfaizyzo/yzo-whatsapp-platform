@@ -128,13 +128,15 @@ const assignQueuedConversation = async (conversation) => {
       await import("../automation/flowEngine.service.js");
     const queueAssignedText = `? Great news! Our agent *${agent.name}* is now available and will assist you shortly. ??`;
 
-    await flowEngine.sendWhatsAppMessage(
-      tenantId,
-      contact.phone,
-      queueAssignedText,
-    );
-
-    await flowEngine.saveBotMessage(conversation.id, queueAssignedText);
+    const { getTenantMode } = await import("../../lib/access/tenantMode.js");
+    if ((await getTenantMode(tenantId)) === "FULL") {
+      await flowEngine.sendWhatsAppMessage(
+        tenantId,
+        contact.phone,
+        queueAssignedText,
+      );
+      await flowEngine.saveBotMessage(conversation.id, queueAssignedText);
+    }
 
     console.log(`  ?? Notified customer about agent assignment`);
   } catch (err) {

@@ -1,399 +1,269 @@
 // backend/src/cron/jobs/expired-subscriptions.job.js (do not remove this comment)
 import cron from "node-cron";
 import prisma from "../../config/prisma.js";
-import { getMonthlyEquivalentPrice } from "../../lib/billingPeriod.js";
+import { ACCOUNT, SUBSCRIPTION, ADDON_STATUS, AUTOPAY, PLAN_SOURCE } from "../../lib/access/access.constants.js";
+import { getAccessSettings } from "../../lib/access/settings.js";
+import { cascadeBaseExpired } from "../../lib/access/cascade.js";
+import { setAddOnStatus } from "../../lib/access/writers/addon.writer.js";
 import {
-  sendSubscriptionExpiredEmail,
-  sendDataDeletionWarningEmail,
-  sendGracePeriodStartedEmail,
-  sendAccountBlockedEmail,
-  sendScheduledPlanChangeCancelledEmail,
-} from "../../modules/email/index.js";
+  DAY_MS, addDays, runInTx, lockTenant, lockSubscription, lockAddOn,
+} from "../../lib/access/writers/writer.shared.js";
+import { kickCancelWorker } from "../../lib/razorpayCancel.service.js";
+import { sendSubscriptionExpiredEmail } from "../../modules/email/index.js";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+const PAGE_SIZE = 100;
+const ADDON_RENEWAL_BUFFER_MS = DAY_MS; // wait for a delayed renewal webhook
+const EVER_PAID_STATUSES = ["CAPTURED", "PARTIALLY_REFUNDED", "REFUNDED"];
 
-/**
- * Checks whether a scheduled target plan is still active and purchasable by this tenant (Decision 63).
- */
-const isPlanValidForScheduledSwitch = (plan, tenantId) => {
-  if (!plan || plan.status !== "ACTIVE") return false;
-  if (plan.planType === "CUSTOM") {
-    return plan.customTenantId === tenantId;
+let running = false;
+
+// Walks a table in id order so rows that stay unchanged are never re-fetched.
+async function eachPage({ model, idField, where, select }, fn) {
+  let cursor = null;
+  for (;;) {
+    const rows = await prisma[model].findMany({
+      where: cursor ? { AND: [where, { [idField]: { gt: cursor } }] } : where,
+      select: { ...select, [idField]: true },
+      orderBy: { [idField]: "asc" },
+      take: PAGE_SIZE,
+    });
+    if (rows.length === 0) return;
+    cursor = rows[rows.length - 1][idField];
+    for (const row of rows) await fn(row);
   }
-  if (plan.visibility === "ADMIN_ONLY") return false;
+}
+
+// Trial that never paid -> trial retention. Everything else -> paid retention.
+async function retentionDaysFor(db, tenantId, planSource, settings) {
+  if (planSource !== PLAN_SOURCE.TRIAL) return settings.paidRetentionDays;
+  const paid = await db.payment.count({
+    where: { tenantId, status: { in: EVER_PAID_STATUSES } },
+  });
+  return paid > 0 ? settings.paidRetentionDays : settings.trialRetentionDays;
+}
+
+const liveTenantOnly = (tenant) =>
+  Boolean(tenant) && !tenant.deletedAt && tenant.accountStatus === ACCOUNT.ACTIVE;
+
+// ── Step 1: persist EXPIRED for TRIALING / ACTIVE subscriptions past their dates ──
+async function expireOne(tenantId, now, settings) {
+  const result = await runInTx(async (tx) => {
+    await lockTenant(tx, tenantId);
+    const tenant = await tx.tenant.findUnique({
+      where: { id: tenantId },
+      select: { accountStatus: true, deletedAt: true, email: true, tenantName: true },
+    });
+    if (!liveTenantOnly(tenant)) return { skipped: true };
+
+    // Re-evaluates the dates under the subscription lock; not-yet-due is a no-op.
+    const expired = await cascadeBaseExpired(tx, tenantId, now);
+    if (!expired.changed) return { skipped: true };
+
+    const retentionDays = await retentionDaysFor(tx, tenantId, expired.subscription.planSource, settings);
+    const current = await tx.tenantSubscription.findUnique({
+      where: { tenantId },
+      select: { dataDeletionDate: true },
+    });
+    let deletionDate = current?.dataDeletionDate ?? null;
+    if (!deletionDate) {
+      deletionDate = addDays(now, retentionDays);
+      await tx.tenantSubscription.update({ where: { tenantId }, data: { dataDeletionDate: deletionDate } });
+    }
+
+    return {
+      expired: true,
+      tenant,
+      subscription: expired.subscription,
+      retentionDays,
+      kick: Boolean(expired.postCommit?.kickCancelWorker),
+    };
+  });
+
+  if (!result.expired) return false;
+
+  if (result.kick) {
+    try { kickCancelWorker(); } catch (err) {
+      console.error(`[CRON] kickCancelWorker failed: ${err.message}`);
+    }
+  }
+  if (result.tenant.email) {
+    try {
+      await sendSubscriptionExpiredEmail(result.tenant.email, {
+        tenantName: result.tenant.tenantName,
+        planName: result.subscription.currentPlan || "Subscription",
+        expiredDate: result.subscription.planPeriodEnd,
+        retentionDays: result.retentionDays,
+      });
+    } catch (err) {
+      console.error(`[CRON] Expired email failed for tenant ${tenantId}: ${err.message}`);
+    }
+  }
   return true;
-};
+}
+
+async function persistExpiredSubscriptions(now, settings, summary) {
+  await eachPage(
+    {
+      model: "tenantSubscription",
+      idField: "tenantId",
+      where: {
+        subscriptionStatus: { in: [SUBSCRIPTION.TRIALING, SUBSCRIPTION.ACTIVE] },
+        planPeriodEnd: { lte: now },
+        tenant: { accountStatus: ACCOUNT.ACTIVE, deletedAt: null },
+      },
+      select: {},
+    },
+    async ({ tenantId }) => {
+      try {
+        if (await expireOne(tenantId, now, settings)) summary.expired++;
+      } catch (err) {
+        summary.failed++;
+        console.error(`[CRON] Could not expire subscription for tenant ${tenantId}: ${err.message}`);
+      }
+    },
+  );
+}
+
+// ── Step 2: add-ons past their end date ──
+async function expireAddOns(now, summary) {
+  const bufferCut = new Date(now.getTime() - ADDON_RENEWAL_BUFFER_MS);
+
+  const isDue = (a) => {
+    if (a.status !== ADDON_STATUS.ACTIVE || !a.expiresAt || a.expiresAt > now) return false;
+    // A live mandate renews by webhook; give it a day before treating it as lapsed.
+    if (a.autopayStatus === AUTOPAY.ENABLED && a.expiresAt > bufferCut) return false;
+    return true;
+  };
+
+  await eachPage(
+    {
+      model: "tenantAddOn",
+      idField: "id",
+      where: { status: ADDON_STATUS.ACTIVE, expiresAt: { not: null, lte: now } },
+      select: { tenantId: true, status: true, expiresAt: true, autopayStatus: true },
+    },
+    async (row) => {
+      if (!isDue(row)) return;
+      try {
+        const applied = await runInTx(async (tx) => {
+          await lockTenant(tx, row.tenantId);
+          await lockAddOn(tx, row.id);
+          const fresh = await tx.tenantAddOn.findUnique({
+            where: { id: row.id },
+            select: { status: true, expiresAt: true, autopayStatus: true },
+          });
+          if (!fresh || !isDue(fresh)) return false; // renewed while we were looking
+          const r = await setAddOnStatus(tx, row.id, ADDON_STATUS.EXPIRED, { strict: false }, now);
+          return r.applied;
+        });
+        if (applied) summary.addOnsExpired++;
+      } catch (err) {
+        summary.failed++;
+        console.error(`[CRON] Could not expire add-on ${row.id}: ${err.message}`);
+      }
+    },
+  );
+}
+
+// ── Step 3: EXPIRED rows with no purge date (unblocked after expiring, or legacy) ──
+async function stampMissingRetentionDates(now, settings, summary) {
+  await eachPage(
+    {
+      model: "tenantSubscription",
+      idField: "tenantId",
+      where: {
+        subscriptionStatus: SUBSCRIPTION.EXPIRED,
+        dataDeletionDate: null,
+        tenant: { accountStatus: ACCOUNT.ACTIVE, deletedAt: null },
+      },
+      select: {},
+    },
+    async ({ tenantId }) => {
+      try {
+        const stamped = await runInTx(async (tx) => {
+          await lockTenant(tx, tenantId);
+          const tenant = await tx.tenant.findUnique({
+            where: { id: tenantId },
+            select: { accountStatus: true, deletedAt: true },
+          });
+          if (!liveTenantOnly(tenant)) return false;
+          await lockSubscription(tx, tenantId);
+          const sub = await tx.tenantSubscription.findUnique({
+            where: { tenantId },
+            select: { subscriptionStatus: true, dataDeletionDate: true, planSource: true },
+          });
+          if (!sub || sub.subscriptionStatus !== SUBSCRIPTION.EXPIRED || sub.dataDeletionDate) return false;
+          const days = await retentionDaysFor(tx, tenantId, sub.planSource, settings);
+          await tx.tenantSubscription.update({
+            where: { tenantId },
+            data: { dataDeletionDate: addDays(now, days) },
+          });
+          return true;
+        });
+        if (stamped) summary.retentionDatesSet++;
+      } catch (err) {
+        summary.failed++;
+        console.error(`[CRON] Could not set retention date for tenant ${tenantId}: ${err.message}`);
+      }
+    },
+  );
+}
 
 /**
- * Checks whether a subscription has active complimentary access via freeUntilDate.
+ * Daily aging job (00:05 UTC). Never throws; returns a summary.
+ *  1. Persist EXPIRED by date (and queue add-on cycle-end cancels).
+ *  2. Expire add-ons past their end date.
+ *  3. Stamp a purge date on EXPIRED rows that have none.
+ * Blocked and deleted accounts are skipped; the first run after an unblock picks them up.
  */
-const hasActiveFreeUntil = (sub, now) =>
-  Boolean(sub.freeUntilDate && new Date(sub.freeUntilDate) > now);
+export const checkExpiredSubscriptions = async ({ now = new Date() } = {}) => {
+  const summary = { expired: 0, addOnsExpired: 0, retentionDatesSet: 0, failed: 0 };
+  console.log("[CRON] Subscription aging started.");
 
-/**
- * Daily Subscription Lifecycle Job (runs at 00:05 AM):
- * 1. Marks abandoned PENDING payments (>48h) as FAILED.
- * 2. Expires recurring TenantAddOns whose expiresAt <= now.
- * 3. Evaluates scheduled plan changes (pendingPlanId) at planPeriodEnd (Decision 63).
- * 4. Transitions unpaid active subscriptions reaching planPeriodEnd into grace period (payment_failed).
- * 5. Transitions expired trials, cancelled plans, and exhausted grace periods into expired status,
- *    calculates graceDebtDays, sets dataDeletionDate (7d trial vs 90d paid from PlatformSettings),
- *    and marks recurring add-ons as cancel_at_period_end / expired.
- * 6. Sends data deletion warning emails (7d and 2d before dataDeletionDate).
- */
-export const checkExpiredSubscriptions = async () => {
-  console.log("[CRON] Starting V2 expired subscriptions lifecycle check...");
-  const now = new Date();
-
+  let settings;
   try {
-    const settings = await prisma.platformSettings.findFirst();
-    const defaultGraceDays = settings?.defaultGraceDays ?? 7;
-    const trialRetentionDays = settings?.trialRetentionDays ?? 7;
-    const paidRetentionDays = settings?.paidRetentionDays ?? 90;
-
-    // ── Step 0: Clean up stale PENDING payments (> 48 hours old) ──
-    const fortyEightHoursAgo = new Date(now.getTime() - 48 * 60 * 60 * 1000);
-    const stalePayments = await prisma.payment.updateMany({
-      where: {
-        status: "PENDING",
-        createdAt: { lte: fortyEightHoursAgo },
-      },
-      data: { status: "FAILED" },
-    });
-    if (stalePayments.count > 0) {
-      console.log(
-        `[CRON] Marked ${stalePayments.count} stale PENDING payments (>48h) as FAILED.`,
-      );
-    }
-
-    // ── Step 0.5: Expire recurring TenantAddOn rows past their expiresAt ──
-    const expiredAddOns = await prisma.tenantAddOn.updateMany({
-      where: {
-        status: { in: ["active", "cancel_at_period_end"] },
-        expiresAt: { not: null, lte: now },
-      },
-      data: { status: "expired" },
-    });
-    if (expiredAddOns.count > 0) {
-      console.log(
-        `[CRON] Marked ${expiredAddOns.count} TenantAddOn record(s) as expired.`,
-      );
-    }
-
-    // ── Step 1: Scheduled Plan Changes (pendingPlanId at planPeriodEnd <= now) — Decision 63 ──
-    const scheduledSubs = await prisma.tenantSubscription.findMany({
-      where: {
-        pendingPlanId: { not: null },
-        planPeriodEnd: { lte: now },
-        subscriptionStatus: { in: ["active", "trialing"] },
-      },
-      include: {
-        tenant: true,
-        plan: true,
-        pendingPlan: true,
-      },
-    });
-
-    for (const sub of scheduledSubs) {
-      const targetPlan = sub.pendingPlan;
-      const currentPlanName = sub.plan?.name || sub.currentPlan || "Current Plan";
-
-      if (!isPlanValidForScheduledSwitch(targetPlan, sub.tenantId)) {
-        // Target plan was archived/discontinued -> cancel scheduled change, keep current plan
-        await prisma.tenantSubscription.update({
-          where: { tenantId: sub.tenantId },
-          data: {
-            pendingPlanId: null,
-            pendingBillingCycle: null,
-          },
-        });
-
-        console.log(
-          `[CRON] Cancelled scheduled plan change for tenant ${sub.tenantId} (target plan "${targetPlan?.name || sub.pendingPlanId}" is no longer active).`,
-        );
-
-        if (sub.tenant?.email) {
-          sendScheduledPlanChangeCancelledEmail({
-            toEmail: sub.tenant.email,
-            tenantName: sub.tenant.tenantName,
-            currentPlanName,
-            cancelledPlanName: targetPlan?.name || "Scheduled Plan",
-            reason:
-              "The scheduled plan was discontinued or is no longer available for self-serve renewal. Your subscription remains on your current plan.",
-          }).catch((err) =>
-            console.error(
-              `[CRON] Failed to send scheduledPlanChangeCancelledEmail to ${sub.tenant.email}:`,
-              err.message,
-            ),
-          );
-        }
-      } else {
-        // Apply the scheduled target plan & cycle onto the subscription before renewal/grace evaluation
-        const nextCycle = sub.pendingBillingCycle || sub.billingCycle || "MONTHLY";
-        await prisma.tenantSubscription.update({
-          where: { tenantId: sub.tenantId },
-          data: {
-            planId: targetPlan.id,
-            currentPlan: targetPlan.name,
-            billingCycle: nextCycle,
-            pendingPlanId: null,
-            pendingBillingCycle: null,
-          },
-        });
-        console.log(
-          `[CRON] Applied scheduled plan switch for tenant ${sub.tenantId} -> ${targetPlan.name} (${nextCycle}).`,
-        );
-      }
-    }
-
-    // ── Step 2: Paid Active Subscriptions Reaching planPeriodEnd -> Enter Grace Period (payment_failed) ──
-    const activeDueSubs = await prisma.tenantSubscription.findMany({
-      where: {
-        subscriptionStatus: "active",
-        planPeriodEnd: { lte: now },
-        cancelRequestedAt: null,
-      },
-      include: {
-        tenant: true,
-        plan: true,
-      },
-    });
-
-    let enteredGraceCount = 0;
-
-    for (const sub of activeDueSubs) {
-      if (hasActiveFreeUntil(sub, now)) continue;
-
-      const graceDays = sub.gracePeriodDays ?? defaultGraceDays;
-      if (graceDays <= 0) continue; // Will be expired immediately in Step 3
-
-      const gracePeriodEnd = new Date(now.getTime() + graceDays * DAY_MS);
-      const monthlyEquivPrice = sub.plan
-        ? getMonthlyEquivalentPrice(sub.plan, sub.billingCycle)
-        : sub.graceDebtPlanPrice ?? null;
-
-      await prisma.tenantSubscription.update({
-        where: { tenantId: sub.tenantId },
-        data: {
-          subscriptionStatus: "payment_failed",
-          gracePeriodEnd,
-          graceDebtPlanPrice: monthlyEquivPrice,
-        },
-      });
-
-      enteredGraceCount++;
-
-      if (sub.tenant?.email) {
-        sendGracePeriodStartedEmail({
-          toEmail: sub.tenant.email,
-          tenantName: sub.tenant.tenantName,
-          planName: sub.plan?.name || sub.currentPlan || "Subscription",
-          graceDays,
-          gracePeriodEnd,
-        }).catch((err) =>
-          console.error(
-            `[CRON] Failed to send gracePeriodStartedEmail to ${sub.tenant.email}:`,
-            err.message,
-          ),
-        );
-      }
-    }
-
-    if (enteredGraceCount > 0) {
-      console.log(
-        `[CRON] Transitioned ${enteredGraceCount} subscription(s) into grace period (payment_failed).`,
-      );
-    }
-
-    // ── Step 3: Subscriptions Ready to Expire (trialing / cancelled / cancel-at-period-end / exhausted grace) ──
-    const expirableCandidates = await prisma.tenantSubscription.findMany({
-      where: {
-        OR: [
-          {
-            subscriptionStatus: { in: ["trialing", "cancelled"] },
-            planPeriodEnd: { lte: now },
-          },
-          {
-            subscriptionStatus: "active",
-            planPeriodEnd: { lte: now },
-          },
-          {
-            subscriptionStatus: "payment_failed",
-            OR: [
-              { gracePeriodEnd: { lte: now } },
-              { gracePeriodEnd: null, planPeriodEnd: { lte: now } },
-            ],
-          },
-        ],
-      },
-      include: {
-        tenant: true,
-        plan: true,
-      },
-    });
-
-    let expiredCount = 0;
-
-    for (const sub of expirableCandidates) {
-      if (hasActiveFreeUntil(sub, now)) continue;
-
-      // Double-check active subscriptions: only expire here if cancelRequestedAt is set or graceDays <= 0
-      const graceDays = sub.gracePeriodDays ?? defaultGraceDays;
-      if (
-        sub.subscriptionStatus === "active" &&
-        !sub.cancelRequestedAt &&
-        graceDays > 0
-      ) {
-        continue;
-      }
-
-      const wasInGrace = sub.subscriptionStatus === "payment_failed";
-
-      // Check if tenant has ever paid to decide 90-day vs 7-day data retention
-      const paidPaymentCount = await prisma.payment.count({
-        where: { tenantId: sub.tenantId, status: "SUCCESS" },
-      });
-      const everPaid = paidPaymentCount > 0;
-      const retentionDays = everPaid ? paidRetentionDays : trialRetentionDays;
-      const deletionDate =
-        sub.dataDeletionDate || new Date(now.getTime() + retentionDays * DAY_MS);
-
-      // Calculate accumulated grace debt days if expiring out of grace period
-      let updatedGraceDebtDays = sub.graceDebtDays || 0;
-      if (wasInGrace && sub.planPeriodEnd) {
-        const graceEndRef = sub.gracePeriodEnd
-          ? Math.min(now.getTime(), new Date(sub.gracePeriodEnd).getTime())
-          : now.getTime();
-        const graceElapsedMs =
-          graceEndRef - new Date(sub.planPeriodEnd).getTime();
-        const daysInGrace = Math.max(1, Math.ceil(graceElapsedMs / DAY_MS));
-        updatedGraceDebtDays += daysInGrace;
-      }
-
-      const snapshotPrice =
-        sub.graceDebtPlanPrice ??
-        (sub.plan
-          ? getMonthlyEquivalentPrice(sub.plan, sub.billingCycle)
-          : null);
-
-      await prisma.$transaction(async (tx) => {
-        await tx.tenantSubscription.update({
-          where: { tenantId: sub.tenantId },
-          data: {
-            subscriptionStatus: "expired",
-            gracePeriodEnd: null,
-            graceDebtDays: updatedGraceDebtDays,
-            graceDebtPlanPrice: snapshotPrice,
-            pendingPlanId: null,
-            pendingBillingCycle: null,
-            dataDeletionDate: deletionDate,
-          },
-        });
-
-        // Recurring add-ons stop renewing when base subscription expires
-        await tx.tenantAddOn.updateMany({
-          where: {
-            tenantId: sub.tenantId,
-            status: "active",
-          },
-          data: {
-            status: "cancel_at_period_end",
-          },
-        });
-      });
-
-      expiredCount++;
-
-      const planLabel = sub.plan?.name || sub.currentPlan || "Subscription";
-      if (sub.tenant?.email) {
-        if (wasInGrace) {
-          sendAccountBlockedEmail({
-            toEmail: sub.tenant.email,
-            tenantName: sub.tenant.tenantName,
-            planName: planLabel,
-            graceDebtDays: updatedGraceDebtDays,
-            dataDeletionDate: deletionDate,
-          }).catch((err) =>
-            console.error(
-              `[CRON] Failed to send accountBlockedEmail to ${sub.tenant.email}:`,
-              err.message,
-            ),
-          );
-        } else {
-          sendSubscriptionExpiredEmail({
-            toEmail: sub.tenant.email,
-            tenantName: sub.tenant.tenantName,
-            planName: planLabel,
-            deletionDate,
-            retentionDays,
-          }).catch((err) =>
-            console.error(
-              `[CRON] Failed to send subscriptionExpiredEmail to ${sub.tenant.email}:`,
-              err.message,
-            ),
-          );
-        }
-      }
-    }
-
-    console.log(
-      `[CRON] Marked ${expiredCount} subscription(s) as expired.`,
-    );
-
-    // ── Step 4: Data Deletion Warnings (7 days & 2 days before dataDeletionDate) ──
-    const expiredWithDeletion = await prisma.tenantSubscription.findMany({
-      where: {
-        subscriptionStatus: "expired",
-        dataDeletionDate: { gt: now },
-      },
-      include: { tenant: true },
-    });
-
-    for (const sub of expiredWithDeletion) {
-      if (!sub.tenant?.email || !sub.dataDeletionDate) continue;
-
-      const diffMs = new Date(sub.dataDeletionDate).getTime() - now.getTime();
-      const daysUntilDeletion = Math.ceil(diffMs / DAY_MS);
-
-      if (daysUntilDeletion !== 7 && daysUntilDeletion !== 2) continue;
-
-      const reminderType = `DELETE_WARN_${daysUntilDeletion}D`;
-      const recentWindow = new Date(now.getTime() - 20 * 60 * 60 * 1000);
-
-      const alreadySent = await prisma.subscriptionReminder.findFirst({
-        where: {
-          tenantId: sub.tenantId,
-          reminderType,
-          sentAt: { gte: recentWindow },
-        },
-      });
-      if (alreadySent) continue;
-
-      await prisma.subscriptionReminder.create({
-        data: {
-          tenantId: sub.tenantId,
-          reminderType,
-        },
-      });
-
-      sendDataDeletionWarningEmail({
-        toEmail: sub.tenant.email,
-        tenantName: sub.tenant.tenantName,
-        deletionDate: sub.dataDeletionDate,
-        daysLeft: daysUntilDeletion,
-      }).catch((err) =>
-        console.error(
-          `[CRON] Failed to send dataDeletionWarningEmail to ${sub.tenant.email}:`,
-          err.message,
-        ),
-      );
-    }
-  } catch (error) {
-    console.error("[CRON] Error checking expired subscriptions:", error);
+    settings = await getAccessSettings({ fresh: true });
+  } catch (err) {
+    console.error(`[CRON] Subscription aging aborted, settings unavailable: ${err.message}`);
+    summary.failed++;
+    return summary;
   }
+
+  const steps = [
+    ["expire subscriptions", () => persistExpiredSubscriptions(now, settings, summary)],
+    ["expire add-ons", () => expireAddOns(now, summary)],
+    ["stamp retention dates", () => stampMissingRetentionDates(now, settings, summary)],
+  ];
+  for (const [label, run] of steps) {
+    try {
+      await run();
+    } catch (err) {
+      summary.failed++;
+      console.error(`[CRON] Step "${label}" failed: ${err.message}`);
+    }
+  }
+
+  console.log(
+    `[CRON] Subscription aging done: ${summary.expired} expired, ${summary.addOnsExpired} add-ons expired, ` +
+      `${summary.retentionDatesSet} retention dates set, ${summary.failed} failed.`,
+  );
+  return summary;
 };
 
-// Schedule to run every day at 00:05 AM server time
-cron.schedule("5 0 * * *", checkExpiredSubscriptions);
+export function startExpiredSubscriptionsJob() {
+  return cron.schedule(
+    "5 0 * * *",
+    async () => {
+      if (running) return;
+      running = true;
+      try {
+        await checkExpiredSubscriptions();
+      } finally {
+        running = false;
+      }
+    },
+    { timezone: "UTC" },
+  );
+}
 
 export default checkExpiredSubscriptions;

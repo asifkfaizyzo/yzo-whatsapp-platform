@@ -21,9 +21,12 @@ import { startOrderWebhookWorker } from "./cron/workers/order-webhook.worker.js"
 import { startBroadcastWorker } from "./cron/workers/broadcast.worker.js";
 import { startCallMediaWorker } from "./cron/workers/call-media.worker.js";
 import { startCleanupWorker } from "./cron/jobs/abandoned-accounts.job.js";
-// import "./cron/jobs/expired-subscriptions.job.js"; // disabled until the B8 rewrite
-import "./cron/jobs/expiry-reminders.job.js";
-import "./cron/jobs/data-deletion.job.js";
+import { startExpiredSubscriptionsJob } from "./cron/jobs/expired-subscriptions.job.js";
+import { startSessionCleanupJob } from "./cron/jobs/session-cleanup.job.js";
+import { startExpiryRemindersJob } from "./cron/jobs/expiry-reminders.job.js";
+import { startDataDeletionJob } from "./cron/jobs/data-deletion.job.js";
+import { startReconcileJob } from "./cron/jobs/reconcile.job.js";
+import { startRazorpayCancelRetryJob } from "./cron/jobs/razorpay-cancel-retry.job.js";
 import { startAuditCleanupJob } from "./cron/jobs/audit-cleanup.job.js";
 import { startWebhookEventsCleanupJob } from "./cron/jobs/webhook-cleanup.job.js";
 import { initQuickReplyIndexes } from "./scripts/initQuickReplyIndexes.js";
@@ -57,7 +60,13 @@ const callMediaWorker = startCallMediaWorker();
 const zohoSyncWorker = startZohoSyncWorker();
 const emailWorker = startEmailWorker();
 startCleanupWorker();
+startExpiredSubscriptionsJob();
+startExpiryRemindersJob();
+startDataDeletionJob();
+startRazorpayCancelRetryJob();
+startReconcileJob();
 startAuditCleanupJob();
+startSessionCleanupJob();
 startWebhookEventsCleanupJob();
 startZohoStaleTaskJob();
 startZohoWatchRenewalJob(); // ? Handled and running alongside workers

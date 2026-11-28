@@ -91,7 +91,7 @@ export const handleWooCommerceWebhook = async (req, res) => {
         .status(200)
         .json({
           success: true,
-          message: "Webhook accepted but ignored: Unresolved Tenant",
+          message: "Event received",
         });
     }
 
@@ -132,7 +132,7 @@ export const handleWooCommerceWebhook = async (req, res) => {
     );
     return res
       .status(200)
-      .json({ success: true, message: "Event accepted and queued" });
+      .json({ success: true, message: "Event received" });
   } catch (error) {
     console.error("?? [WooCommerceWebhook] Controller Fatal Error:", error);
     // Returning 500 forces WooCommerce to attempt retry deliveries on failures

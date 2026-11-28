@@ -4,9 +4,18 @@ import { QUEUE_NAME_ORDER_WEBHOOK } from "../queues/order-webhook.queue.js";
 import { redisConnection } from "../../config/redis.js";
 import { processOrderWebhookJob } from "../../modules/webhook/order.webhook.controller.js";
 import { dlqQueue } from "../queues/dlq.queue.js";
+import { getTenantMode } from "../../lib/access/tenantMode.js";
 
 // -- Cart Recovery Job Router --
 const routeJob = async (job) => {
+  // Drop 4: background gate. Only fully operational tenants run these jobs.
+const gateTenantId = job.data?.tenantId;
+if (gateTenantId) {
+  const mode = await getTenantMode(gateTenantId);
+  if (mode !== "FULL") {
+    return { skipped: true, reason: "tenant_not_operational" };
+  }
+}
   if (job.name === "woocommerce-cart-event") {
     const { handleWooCommerceCartEvent } =
       await import("../../modules/woocommerce/woocommerce.cartRecovery.service.js");

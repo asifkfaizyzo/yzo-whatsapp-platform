@@ -1,5 +1,6 @@
 // backend/src/modules/superadmin/settings/sradmin.settings.service.js (do not remove this comment)
 import prisma from "../../../config/prisma.js";
+import { invalidateAccessSettings } from "../../../lib/access/settings.js";
 import { createAuditLog } from "../../audit/audit.service.js";
 
 // -- Get GST Settings --
@@ -86,6 +87,7 @@ export const updateGSTSettingsService = async (data, actor, meta = {}) => {
       updatedBy: actor?.id || null,
     },
   });
+  invalidateAccessSettings();
 
   if (actor?.id) {
     await createAuditLog({

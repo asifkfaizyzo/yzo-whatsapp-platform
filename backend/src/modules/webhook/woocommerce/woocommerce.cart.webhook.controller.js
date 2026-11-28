@@ -7,6 +7,11 @@ import {
   verifyWooAuthEventSignature,
 } from "./woocommerce.auth.webhook.security.js";
 import { normalizeWooPhone } from "../../woocommerce/woocommerce.authMessage.service.js";
+import {
+  WOO_DUMMY_SECRET,
+  isTenantOperationalForWoo,
+  rejectWooRequest,
+} from "./woocommerce.webhook.shared.js";
 
 export const handleWooCommerceCartEvent = async (req, res) => {
   try {
@@ -29,37 +34,34 @@ export const handleWooCommerceCartEvent = async (req, res) => {
         cartRecoveryEnabled: true,
       },
     });
-    if (
-      !connection?.webhookSecret ||
-      !["CONNECTED", "ACTIVE"].includes(String(connection.status).toUpperCase())
-    ) {
-      return res
-        .status(401)
-        .json({
-          success: false,
-          message: "WooCommerce connection is not configured for cart recovery",
-        });
+
+    // Always run the signature check, even for an unknown tenant, then give one answer.
+    const signatureOk = verifyWooAuthEventSignature({
+      secret: connection?.webhookSecret || WOO_DUMMY_SECRET,
+      timestamp,
+      signature,
+      rawBody,
+    });
+    const connected = ["CONNECTED", "ACTIVE"].includes(
+      String(connection?.status || "").toUpperCase(),
+    );
+    if (!connection?.webhookSecret || !connected || !signatureOk) {
+      return rejectWooRequest(res);
     }
-    if (
-      !verifyWooAuthEventSignature({
-        secret: connection.webhookSecret,
-        timestamp,
-        signature,
-        rawBody,
-      })
-    ) {
-      return res
-        .status(401)
-        .json({ success: false, message: "Invalid cart-event signature" });
-    }
-    if (connection.cartRecoveryEnabled === false) {
+
+    // Signed by this tenant's store, but the tenant may not be active any more.
+    if (!(await isTenantOperationalForWoo(tenantId))) {
       return res
         .status(200)
-        .json({
-          success: true,
-          accepted: false,
-          reason: "cart_recovery_disabled",
-        });
+        .json({ success: true, accepted: false, reason: "not_available" });
+    }
+
+    if (connection.cartRecoveryEnabled === false) {
+      return res.status(200).json({
+        success: true,
+        accepted: false,
+        reason: "cart_recovery_disabled",
+      });
     }
 
     const event = req.body;
@@ -71,12 +73,10 @@ export const handleWooCommerceCartEvent = async (req, res) => {
         normalizeWooStoreHost(connection.storeUrl) ||
       !normalizeWooPhone(event.customer?.phone)
     ) {
-      return res
-        .status(400)
-        .json({
-          success: false,
-          message: "Invalid cart event or store identity mismatch",
-        });
+      return res.status(400).json({
+        success: false,
+        message: "Invalid cart event or store identity mismatch",
+      });
     }
     if (
       event.topic === "cart.updated" &&
@@ -89,12 +89,10 @@ export const handleWooCommerceCartEvent = async (req, res) => {
         event.cart.lineItems.length < 1 ||
         event.cart.lineItems.length > 100)
     ) {
-      return res
-        .status(400)
-        .json({
-          success: false,
-          message: "Invalid cart contents or recovery URL",
-        });
+      return res.status(400).json({
+        success: false,
+        message: "Invalid cart contents or recovery URL",
+      });
     }
 
     const occurredAt = new Date(event.occurredAt);
@@ -102,12 +100,10 @@ export const handleWooCommerceCartEvent = async (req, res) => {
       Number.isNaN(occurredAt.getTime()) ||
       Math.abs(Date.now() - occurredAt.getTime()) > 5 * 60 * 1000
     ) {
-      return res
-        .status(400)
-        .json({
-          success: false,
-          message: "A recent valid cart-event timestamp is required",
-        });
+      return res.status(400).json({
+        success: false,
+        message: "A recent valid cart-event timestamp is required",
+      });
     }
     if (
       String(event.cartId).length > 100 ||
@@ -179,11 +175,9 @@ export const handleWooCommerceCartEvent = async (req, res) => {
       "[WooCommerce Cart Recovery] Event handling failed:",
       error.message,
     );
-    return res
-      .status(500)
-      .json({
-        success: false,
-        message: "WooCommerce cart event could not be queued",
-      });
+    return res.status(500).json({
+      success: false,
+      message: "WooCommerce cart event could not be queued",
+    });
   }
 };

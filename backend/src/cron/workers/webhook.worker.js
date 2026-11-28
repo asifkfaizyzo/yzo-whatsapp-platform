@@ -9,7 +9,11 @@ import {
 } from "../../modules/messages/message.service.js";
 import { createNotification } from "../../modules/notifications/notification.service.js";
 import { emitToTenant, emitToUser } from "../../lib/socket.js";
-import { isNewWebhookEvent } from "../../lib/idempotency.js";
+import { AsyncLocalStorage } from "node:async_hooks";
+import {
+  isNewWebhookEvent as claimWebhookEvent,
+  releaseWebhookEvent,
+} from "../../lib/idempotency.js";
 import { dlqQueue } from "../queues/dlq.queue.js";
 import { generateSignedUrl } from "../../lib/utils/signed.url.js";
 import { decrypt } from "../../lib/crypto.js";
@@ -145,13 +149,15 @@ const triggerZohoAutoSyncForNewContact = async (tenantId, contact) => {
 // -------------------------------------------------------------
 // SUBSCRIPTION OPERATIONAL HELPER (evaluateAccess, tenant-level)
 // -------------------------------------------------------------
-import { evaluateAccess } from "../../lib/access/index.js";
+import { evaluateAccess, SUBSCRIPTION } from "../../lib/access/index.js";
 
 // WK1: one source of truth. canUseApp is false for BLOCKED/DELETED accounts, tenants
 // with no plan (NONE) and EXPIRED subscriptions. The row passed in is the merged
 // tenant + subscription object the callers already build. mustChangePassword is the
 // owner's personal flag, not a tenant state, so it is ignored here.
-const isTenantSubscriptionOperational = (tenant, now = new Date()) => {
+// Returns "FULL" (run everything), "STORE_ONLY" (subscription expired: save the
+// message and nothing else) or false (blocked, deleted, no plan: drop).
+export const isTenantSubscriptionOperational = (tenant, now = new Date()) => {
   if (!tenant || tenant.deletedAt) return false;
   try {
     const access = evaluateAccess(
@@ -159,7 +165,14 @@ const isTenantSubscriptionOperational = (tenant, now = new Date()) => {
       { ...tenant, subscriptionStatus: tenant.subscriptionStatus ?? "NONE" },
       now,
     );
-    return access.canUseApp === true;
+    if (access.canUseApp === true) return "FULL";
+    if (
+      access.state === "BILLING_ONLY" &&
+      access.subscriptionState === SUBSCRIPTION.EXPIRED
+    ) {
+      return "STORE_ONLY";
+    }
+    return false;
   } catch (err) {
     console.error("[WebhookWorker] evaluateAccess failed, treating as inactive:", err?.message);
     return false;
@@ -169,7 +182,39 @@ const isTenantSubscriptionOperational = (tenant, now = new Date()) => {
 // -------------------------------------------------------------
 // FACEBOOK MESSENGER & INSTAGRAM PROCESSOR
 // -------------------------------------------------------------
-export const processMetaPageOrInstagramJob = async (job, body) => {
+// Each job remembers the dedupe keys it claims. If the job throws, the keys that
+// were not finished are released so the retry is processed, not skipped.
+const claimStore = new AsyncLocalStorage();
+
+const isNewWebhookEvent = async (eventId) => {
+  const isNew = await claimWebhookEvent(eventId);
+  if (isNew) claimStore.getStore()?.add(eventId);
+  return isNew;
+};
+
+// Call once the message is safely saved: a later failure must not release the key,
+// or the retry would try to save the message again.
+const markClaimDone = (eventId) => {
+  claimStore.getStore()?.delete(eventId);
+};
+
+const runWithClaims = async (fn) => {
+  const open = new Set();
+  try {
+    return await claimStore.run(open, fn);
+  } catch (err) {
+    await Promise.all([...open].map((key) => releaseWebhookEvent(key)));
+    throw err;
+  }
+};
+
+export const processMetaPageOrInstagramJob = (job, body) =>
+  runWithClaims(() => runMetaPageOrInstagramJob(job, body));
+
+export const processWebhookJob = (job) =>
+  runWithClaims(() => runWebhookJob(job));
+
+const runMetaPageOrInstagramJob = async (job, body) => {
   const isInstagram = body.object === "instagram";
   const channel = isInstagram ? "INSTAGRAM" : "MESSENGER";
 
@@ -213,8 +258,20 @@ export const processMetaPageOrInstagramJob = async (job, body) => {
     }
 
     // Process messaging events (could be in messaging array or standby array)
+    const storeOnly = isActive === "STORE_ONLY";
     const messagingEvents = entry.messaging || entry.standby || [];
     for (const messagingEvent of messagingEvents) {
+      // Expired subscription: only new inbound messages are stored. Echoes, deletions
+      // and receipts are skipped.
+      if (
+        storeOnly &&
+        (messagingEvent.message?.is_echo ||
+          messagingEvent.message?.is_deleted ||
+          messagingEvent.delivery ||
+          messagingEvent.read)
+      ) {
+        continue;
+      }
       // 1. Echo Event Filtering (Ignore messages sent by Page/Agent)
       if (messagingEvent.message?.is_echo) {
         console.log(
@@ -464,6 +521,12 @@ export const processMetaPageOrInstagramJob = async (job, body) => {
         }
 
         // Upsert Contact with composite unique key
+        // A blocked contact can never be saved. Drop quietly: throwing would retry 3 times into the DLQ.
+        if (contact?.isBlocked) {
+          markClaimDone(`msg:${messageId}`);
+          console.log(`[Meta Webhook] Dropped message from blocked contact ${senderId}`);
+          continue;
+        }
         const isNewContact = !contact;
         contact = await prisma.contact.upsert({
           where: {
@@ -494,11 +557,12 @@ export const processMetaPageOrInstagramJob = async (job, body) => {
 
         // -- Preference-scoped Zoho auto-sync for new social contacts --
         if (isNewContact) {
-          await triggerZohoAutoSyncForNewContact(tenant.id, contact);
+          if (!storeOnly) await triggerZohoAutoSyncForNewContact(tenant.id, contact);
         }
 
         // 7. Save message via handleIncomingMessage
         const result = await handleIncomingMessage({
+      storeOnly,
           contactId: contact.id,
           tenantId: tenant.id,
           text,
@@ -512,6 +576,10 @@ export const processMetaPageOrInstagramJob = async (job, body) => {
           channel,
         });
 
+        markClaimDone(`msg:${messageId}`);
+        if (storeOnly) {
+          continue;
+        }
         // 8. Emit new_message to Socket.IO tenant room
         emitToTenant(tenant.id, "new_message", {
           conversationId: result.conversation.id,
@@ -628,13 +696,13 @@ const processWooCodButtonReply = async ({ tenantId, contact, buttonId }) => {
 // -------------------------------------------------------------
 // MAIN JOB PROCESSOR
 // -------------------------------------------------------------
-export const processWebhookJob = async (job) => {
+const runWebhookJob = async (job) => {
   const body = job.data;
   if (!body) return;
 
   // Handle Facebook Messenger and Instagram Direct Webhooks
   if (body.object === "page" || body.object === "instagram") {
-    return await processMetaPageOrInstagramJob(job, body);
+    return await runMetaPageOrInstagramJob(job, body);
   }
 
   if (body.object !== "whatsapp_business_account") return;
@@ -645,10 +713,7 @@ export const processWebhookJob = async (job) => {
   const message = value?.messages?.[0];
   const statusUpdate = value?.statuses?.[0];
 
-  // TEMP: test failure simulation
-  if (message && message.text?.body === "FAIL_TEST") {
-    throw new Error("Simulated failure for DLQ test");
-  }
+
 
   const phoneId = value?.metadata?.phone_number_id || value?.phone_number_id;
   const wabaId = entry?.id;
@@ -697,7 +762,11 @@ export const processWebhookJob = async (job) => {
     console.log(
       `?? [WebhookWorker] Processing Call Event (Field: ${change?.field}) for Tenant: ${tenant?.id || "none"}`,
     );
-    await handleCallEvents(value, tenant);
+    if (isTenantSubscriptionOperational(tenant) === "FULL") {
+      await handleCallEvents(value, tenant);
+    } else {
+      console.log("[WebhookWorker] Call event ignored: tenant is not fully active");
+    }
     if (!value?.messages) return; // if it only contains call data, return.
   }
 
@@ -773,6 +842,14 @@ export const processWebhookJob = async (job) => {
     }
 
     if (template && tenant) {
+      // Status is always saved. The socket and the email go only to active tenants.
+      const _tn = await prisma.tenant.findUnique({
+        where: { id: tenant.id },
+        include: { whatsapp: true, subscription: true },
+      });
+      const canNotify = _tn
+        ? isTenantSubscriptionOperational({ ..._tn, ..._tn.whatsapp, ..._tn.subscription }) === "FULL"
+        : false;
       let newStatus = "PENDING";
       if (event === "APPROVED") newStatus = "APPROVED";
       else if (event === "REJECTED") newStatus = "REJECTED";
@@ -794,7 +871,7 @@ export const processWebhookJob = async (job) => {
       );
 
       // Emit live socket event to tenant room
-      emitToTenant(tenant.id, "template_status_update", {
+      if (canNotify) emitToTenant(tenant.id, "template_status_update", {
         templateId: template.id,
         name: template.name,
         language: template.language,
@@ -805,7 +882,7 @@ export const processWebhookJob = async (job) => {
       });
 
       // Send email notification on approval (or rejection)
-      const recipientEmail = tenant.email;
+      const recipientEmail = canNotify ? tenant.email : null;
       if (
         recipientEmail &&
         (newStatus === "APPROVED" || newStatus === "REJECTED")
@@ -1057,6 +1134,12 @@ export const processWebhookJob = async (job) => {
       where: { phone: normalizedPhone, tenantId: tenant.id },
     });
 
+    if (contact?.isBlocked) {
+      markClaimDone(`msg:${messageId}`);
+      console.log(`[WebhookWorker] Dropped message from blocked contact ${normalizedPhone}`);
+      return;
+    }
+    const storeOnly = isActive === "STORE_ONLY";
     let isNewContact = false;
 
     if (!contact) {
@@ -1093,7 +1176,7 @@ export const processWebhookJob = async (job) => {
       messageType === "interactive" &&
       message.interactive?.type === "call_permission_reply"
     ) {
-      await handleCallPermissionReply(message, tenant, phoneId);
+      if (!storeOnly) await handleCallPermissionReply(message, tenant, phoneId);
       return;
     }
 
@@ -1345,6 +1428,7 @@ export const processWebhookJob = async (job) => {
 
     // -- Save message via service ---------------------------
     const result = await handleIncomingMessage({
+      storeOnly,
       contactId: contact.id,
       tenantId: tenant.id,
       text,
@@ -1364,6 +1448,13 @@ export const processWebhookJob = async (job) => {
 
     // -- Phase 4: Log message as Zoho Note --
     try {
+      markClaimDone(`msg:${messageId}`);
+      if (storeOnly) {
+        console.log(
+          `[WebhookWorker] Stored message ${messageId} for tenant ${tenant.id} (subscription expired, store only)`,
+        );
+        return;
+      }
       const { logMessageAsZohoNote } =
         await import("../../modules/zoho/crm/zoho.note.service.js");
       logMessageAsZohoNote(tenant.id, contact.id, {
@@ -1384,7 +1475,7 @@ export const processWebhookJob = async (job) => {
 
     // -- Preference-scoped Zoho auto-sync for new WhatsApp contacts --
     if (isNewContact) {
-      await triggerZohoAutoSyncForNewContact(tenant.id, contact);
+      if (!storeOnly) await triggerZohoAutoSyncForNewContact(tenant.id, contact);
     }
 
     // -- WooCommerce Review Rating Detection --

@@ -1,9 +1,12 @@
 // backend/src/lib/access/writers/account.writer.js (do not remove this comment)
 
-import { AXIS, ACCOUNT, ACCESS_CODES } from "../access.constants.js";
+
+import { AXIS, ACCOUNT, ACCESS_CODES, SUBSCRIPTION } from "../access.constants.js";
 import { AuthError } from "../access.errors.js";
 import { assertTransition } from "../transitions.js";
-import { assertInTx, lockTenant, notFound, requireReason } from "./writer.shared.js";
+import { getAccessSettings } from "../settings.js";
+import { DAY_MS, assertInTx, lockTenant, notFound, requireReason } from "./writer.shared.js";
+
 
 async function loadTenant(tx, tenantId) {
   assertInTx(tx);
@@ -15,6 +18,7 @@ async function loadTenant(tx, tenantId) {
   if (!t) throw notFound("Tenant");
   return t;
 }
+
 
 // ACTIVE -> BLOCKED. Reason required. Does NOT touch the subscription.
 export async function blockAccount(tx, tenantId, { reason, actorId = null }, now = new Date()) {
@@ -33,7 +37,10 @@ export async function blockAccount(tx, tenantId, { reason, actorId = null }, now
   return { before: t.accountStatus, reason: why };
 }
 
+
 // BLOCKED -> ACTIVE. Only the account comes back; cancelled mandates do not.
+// An already-EXPIRED workspace never gets purged sooner than postUnblockRetentionDays
+// after the unblock, even if its purge date passed while the account was blocked.
 export async function unblockAccount(tx, tenantId, { actorId = null } = {}, now = new Date()) {
   const t = await loadTenant(tx, tenantId);
   assertTransition(AXIS.ACCOUNT, t.accountStatus, ACCOUNT.ACTIVE);
@@ -47,8 +54,28 @@ export async function unblockAccount(tx, tenantId, { actorId = null } = {}, now 
       lastUnblockedAt: now,
     },
   });
-  return { before: t.accountStatus, unblockedBy: actorId };
+
+
+  let retentionExtendedTo = null;
+  const settings = await getAccessSettings({ db: tx });
+  const days = Number(settings.postUnblockRetentionDays);
+  if (days > 0) {
+    const target = new Date(now.getTime() + days * DAY_MS);
+    const res = await tx.tenantSubscription.updateMany({
+      where: {
+        tenantId,
+        subscriptionStatus: SUBSCRIPTION.EXPIRED,
+        dataDeletionDate: { not: null, lt: target },
+      },
+      data: { dataDeletionDate: target },
+    });
+    if (res.count > 0) retentionExtendedTo = target;
+  }
+
+
+  return { before: t.accountStatus, unblockedBy: actorId, retentionExtendedTo };
 }
+
 
 // ACTIVE | BLOCKED -> DELETED. State fields only; the delete pipeline (B4)
 // does tombstoning, data erase and integration cleanup in the same transaction.
@@ -66,6 +93,7 @@ export async function markAccountDeleted(tx, tenantId, { actorId = null } = {}, 
   });
   return { beforeAccount: t.accountStatus, beforeOnboarding: t.onboardingStatus };
 }
+
 
 // Guard for services that must refuse BLOCKED / DELETED accounts (assign plan, payments).
 export async function assertAccountActive(tx, tenantId) {

@@ -13,6 +13,7 @@ import { generateSignedUrl } from "../../lib/utils/signed.url.js";
 import { parseMetaError } from "../../lib/meta.errorCodes.js";
 import { checkAndIncrementDailyCap } from "../../lib/rateLimiter.js";
 import { createNotification } from "../../modules/notifications/notification.service.js";
+import { getTenantMode } from "../../lib/access/tenantMode.js";
 
 const MEDIA_HEADER_TYPES = ["IMAGE", "VIDEO", "DOCUMENT"];
 
@@ -326,6 +327,27 @@ export const processBroadcastRecipientJob = async (job) => {
     console.log(
       `?? Broadcast job [${job.id}] skipped because campaign ${broadcastId} is CANCELLED.`,
     );
+    return;
+  }
+
+  // Drop 4: background gate. Blocked, deleted or no-plan tenants send nothing.
+  // The recipient is closed as FAILED (once only) so the campaign can finish.
+  const sendMode = await getTenantMode(tenant.id);
+  if (sendMode !== "FULL") {
+    const closed = await prisma.broadcastRecipient.updateMany({
+      where: { broadcastId, contactId: contact.id, status: "PENDING" },
+      data: {
+        status: "FAILED",
+        failedAt: new Date(),
+        errorMessage: "Account not available",
+      },
+    });
+    if (closed.count > 0) {
+      await prisma.broadcast.update({
+        where: { id: broadcastId },
+        data: { failed: { increment: 1 } },
+      });
+    }
     return;
   }
 

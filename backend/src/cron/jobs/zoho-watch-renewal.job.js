@@ -4,6 +4,7 @@ import cron from "node-cron";
 import prisma from "../../config/prisma.js";
 import { subscribeToZohoNotifications } from "../../modules/zoho/zoho.service.js";
 import { hasZohoFeature } from "../../modules/zoho/zoho.plan.service.js";
+import { getTenantMode } from "../../lib/access/tenantMode.js";
 
 export const startZohoWatchRenewalJob = () => {
   // Run every 12 hours (at 00:30 and 12:30)
@@ -19,6 +20,16 @@ export const startZohoWatchRenewalJob = () => {
       });
 
       for (const tenant of connectedTenants) {
+        // Drop 4: only fully operational tenants renew their Zoho watch
+        let mode = false;
+        try {
+          mode = await getTenantMode(tenant.id);
+        } catch (gateErr) {
+          console.warn("[ZohoWatchJob] access check failed:", gateErr.message);
+          continue;
+        }
+        if (mode !== "FULL") continue;
+
         const canWatch = await hasZohoFeature(tenant.id, "webhooks");
         if (!canWatch) continue;
 

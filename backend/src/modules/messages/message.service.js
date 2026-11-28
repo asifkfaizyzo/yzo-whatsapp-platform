@@ -1,5 +1,6 @@
 // backend/src/modules/messages/message.service.js (do not remove this comment)
 import prisma from "../../config/prisma.js";
+import { evaluateAccess } from "../../lib/access/evaluateAccess.js";
 import { decrypt } from "../../lib/crypto.js";
 import { getOrCreateConversation } from "../conversations/conversation.service.js";
 import { evaluateReopen } from "../auto-reopen/autoReopen.service.js";
@@ -20,6 +21,41 @@ import pushService, {
 } from "../../modules/notifications/push.service.js";
 
 const CLOSED_STATUSES = ["RESOLVED", "CLOSED"];
+
+// The message is already saved when the notification runs. A notification
+// failure must not fail the whole webhook job, or the retry would re-enter
+// a message that already exists.
+const safeCreateNotification = async (data) => {
+  try {
+    return await createNotification(data);
+  } catch (err) {
+    console.error("Notification failed (message already saved):", err.message);
+    return null;
+  }
+};
+
+// Send gate for every outbound path (HTTP routes, flows, broadcasts, auto-replies).
+// Only a fully operational tenant may send. EXPIRED, NONE, BLOCKED and DELETED all refuse.
+const assertTenantCanSend = async (tenantId) => {
+  const row = await prisma.tenant.findUnique({
+    where: { id: tenantId },
+    include: { subscription: true },
+  });
+  const access =
+    row && !row.deletedAt
+      ? evaluateAccess(
+          { ...row, mustChangePassword: false },
+          row.subscription ?? null,
+          new Date(),
+        )
+      : null;
+  if (!access?.canUseApp) {
+    const err = new Error("Messaging is not available for this account right now.");
+    err.code = access?.code || "ACCOUNT_NOT_OPERATIONAL";
+    err.statusCode = 403;
+    throw err;
+  }
+};
 
 // -------------------------------------------------------------
 // PUSH NOTIFICATION TO ASSIGNED AGENT
@@ -103,6 +139,7 @@ export const handleIncomingMessage = async ({
   locAddress = null,
   wamid = null,
   channel = null,
+  storeOnly = false,
 }) => {
   // -- 1. Load contact & tenant boundary check ------------------
   const contact = await prisma.contact.findUnique({
@@ -124,6 +161,21 @@ export const handleIncomingMessage = async ({
     tenantId,
     contactChannel,
   );
+
+  // A retry after a partly failed run must not save the same message twice.
+  if (wamid) {
+    const alreadySaved = await prisma.message.findFirst({
+      where: { wamid, direction: "INBOUND", conversationId: conversation.id },
+    });
+    if (alreadySaved) {
+      return {
+        conversation,
+        message: alreadySaved,
+        action: "already_saved",
+        reason: null,
+      };
+    }
+  }
 
   let action = "message_saved";
   let reason = null;
@@ -227,7 +279,13 @@ export const handleIncomingMessage = async ({
   );
 
   // -- 5. Create notification ------------------------------------
-  await createNotification({
+  // Store-only (subscription expired): the message and conversation are saved above.
+  // No notification, socket, push, flow or auto-reply.
+  if (storeOnly) {
+    return { conversation: updatedConversation, message, action, reason };
+  }
+
+  await safeCreateNotification({
     tenantId,
     userId: null,
     type: "new_message",
@@ -625,7 +683,12 @@ export const sendMetaMediaMessage = async ({
 // -------------------------------------------------------------
 // SEND TEXT MESSAGE  (Tenant / Agent ? Contact)
 // -------------------------------------------------------------
-export const sendMessageService = async ({
+export const sendMessageService = async (args) => {
+  await assertTenantCanSend(args.tenantId);
+  return sendMessageServiceCore(args);
+};
+
+const sendMessageServiceCore = async ({
   contactId,
   tenantId,
   senderId,
@@ -804,7 +867,20 @@ export const sendMessageService = async ({
 // -------------------------------------------------------------
 // SEND MEDIA MESSAGE  (Tenant / Agent ? Contact)
 // -------------------------------------------------------------
-export const sendMediaMessageService = async ({
+export const sendMediaMessageService = async (args) => {
+  try {
+    await assertTenantCanSend(args.tenantId);
+  } catch (err) {
+    // same cleanup the other refusals in this function do
+    if (args.file?.path && fs.existsSync(args.file.path)) {
+      fs.unlinkSync(args.file.path);
+    }
+    throw err;
+  }
+  return sendMediaMessageServiceCore(args);
+};
+
+const sendMediaMessageServiceCore = async ({
   contactId,
   conversationId,
   tenantId,
@@ -1414,7 +1490,12 @@ export const sendQuickReplyMessageService = async ({
 // -------------------------------------------------------------
 // SEND TEMPLATE MESSAGE  (Tenant / Agent ? Contact via Meta)
 // -------------------------------------------------------------
-export const sendTemplateMessageService = async ({
+export const sendTemplateMessageService = async (args) => {
+  await assertTenantCanSend(args.tenantId);
+  return sendTemplateMessageServiceCore(args);
+};
+
+const sendTemplateMessageServiceCore = async ({
   contactId,
   tenantId,
   senderId,

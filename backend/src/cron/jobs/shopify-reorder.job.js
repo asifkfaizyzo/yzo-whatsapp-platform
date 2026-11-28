@@ -2,6 +2,7 @@
 
 import prisma from "../../config/prisma.js";
 import { orderWebhookQueue } from "../queues/order-webhook.queue.js";
+import { getTenantMode } from "../../lib/access/tenantMode.js";
 
 /**
  * Runs daily. Finds Shopify orders delivered N days ago and enqueues
@@ -32,6 +33,16 @@ export const runShopifyReorderReminders = async () => {
 
     for (const config of shopifyTenants) {
       const { tenantId, postPurchaseReorderDays } = config;
+
+      // Drop 4: only fully operational tenants get reminder scans
+      let mode = false;
+      try {
+        mode = await getTenantMode(tenantId);
+      } catch (gateErr) {
+        console.error("[ReorderReminder] access check failed:", gateErr.message);
+        continue;
+      }
+      if (mode !== "FULL") continue;
       const days = postPurchaseReorderDays || 30;
 
       // 2. Calculate the target date window (�1 day to catch edge cases)

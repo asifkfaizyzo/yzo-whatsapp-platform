@@ -9,6 +9,11 @@ import {
   normalizeWooStoreHost,
   verifyWooAuthEventSignature,
 } from "./woocommerce.auth.webhook.security.js";
+import {
+  WOO_DUMMY_SECRET,
+  isTenantOperationalForWoo,
+  rejectWooRequest,
+} from "./woocommerce.webhook.shared.js";
 
 export const handleWooCommerceAuthEvent = async (req, res) => {
   try {
@@ -27,29 +32,25 @@ export const handleWooCommerceAuthEvent = async (req, res) => {
       where: { tenantId },
       select: { storeUrl: true, webhookSecret: true, status: true },
     });
-    if (
-      !connection?.webhookSecret ||
-      connection.status.toUpperCase() !== "CONNECTED"
-    ) {
-      return res
-        .status(401)
-        .json({
-          success: false,
-          message: "WooCommerce connection is not configured for auth events",
-        });
+
+    // Always run the signature check, even for an unknown tenant, then give one answer.
+    const signatureOk = verifyWooAuthEventSignature({
+      secret: connection?.webhookSecret || WOO_DUMMY_SECRET,
+      timestamp,
+      signature,
+      rawBody,
+    });
+    const connected =
+      String(connection?.status || "").toUpperCase() === "CONNECTED";
+    if (!connection?.webhookSecret || !connected || !signatureOk) {
+      return rejectWooRequest(res);
     }
 
-    if (
-      !verifyWooAuthEventSignature({
-        secret: connection.webhookSecret,
-        timestamp,
-        signature,
-        rawBody,
-      })
-    ) {
+    // Signed by this tenant's store, but the tenant may not be active any more.
+    if (!(await isTenantOperationalForWoo(tenantId))) {
       return res
-        .status(401)
-        .json({ success: false, message: "Invalid auth-event signature" });
+        .status(200)
+        .json({ success: true, accepted: false, reason: "not_available" });
     }
 
     const event = req.body;
@@ -63,12 +64,10 @@ export const handleWooCommerceAuthEvent = async (req, res) => {
       normalizeWooStoreHost(event.storeUrl) !==
         normalizeWooStoreHost(connection.storeUrl)
     ) {
-      return res
-        .status(400)
-        .json({
-          success: false,
-          message: "Unsupported event or store identity mismatch",
-        });
+      return res.status(400).json({
+        success: false,
+        message: "Unsupported event or store identity mismatch",
+      });
     }
 
     const customerName = String(event.customer.name || "Customer").slice(
@@ -77,12 +76,10 @@ export const handleWooCommerceAuthEvent = async (req, res) => {
     );
     const occurredAt = new Date(event.occurredAt);
     if (Number.isNaN(occurredAt.getTime())) {
-      return res
-        .status(400)
-        .json({
-          success: false,
-          message: "A valid event timestamp is required",
-        });
+      return res.status(400).json({
+        success: false,
+        message: "A valid event timestamp is required",
+      });
     }
     event.occurredAt = occurredAt.toISOString();
     const isReset = event.topic === "customer.password_reset_requested";
@@ -95,35 +92,29 @@ export const handleWooCommerceAuthEvent = async (req, res) => {
           allowHttp,
         })
       ) {
-        return res
-          .status(400)
-          .json({
-            success: false,
-            message: "Reset URL must use the connected WooCommerce store host",
-          });
+        return res.status(400).json({
+          success: false,
+          message: "Reset URL must use the connected WooCommerce store host",
+        });
       }
       event.resetUrl = new URL(event.resetUrl).toString();
     }
 
     const normalizedPhone = normalizeWooPhone(event.customer.phone);
     if (!normalizedPhone && process.env.MOCK_WHATSAPP !== "true") {
-      return res
-        .status(422)
-        .json({
-          success: false,
-          message: "Customer phone number is missing or invalid",
-        });
+      return res.status(422).json({
+        success: false,
+        message: "Customer phone number is missing or invalid",
+      });
     }
     if (
       process.env.MOCK_WHATSAPP !== "true" &&
       event.customer.phoneVerified !== true
     ) {
-      return res
-        .status(422)
-        .json({
-          success: false,
-          message: "Customer phone must be verified before WhatsApp delivery",
-        });
+      return res.status(422).json({
+        success: false,
+        message: "Customer phone must be verified before WhatsApp delivery",
+      });
     }
 
     const delivery = await deliverWooAuthWhatsAppMessage({
@@ -140,11 +131,9 @@ export const handleWooCommerceAuthEvent = async (req, res) => {
     });
   } catch (error) {
     console.error("[WooCommerce Auth] Event handling failed:", error.message);
-    return res
-      .status(502)
-      .json({
-        success: false,
-        message: "WooCommerce auth event could not be delivered",
-      });
+    return res.status(502).json({
+      success: false,
+      message: "WooCommerce auth event could not be delivered",
+    });
   }
 };

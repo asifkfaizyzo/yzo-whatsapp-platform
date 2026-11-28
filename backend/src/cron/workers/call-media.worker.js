@@ -9,6 +9,7 @@ import { GRAPH_BASE_URL } from "../../config/meta.js";
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
+import { getTenantMode } from "../../lib/access/tenantMode.js";
 
 // Helper to get access token
 const getTenantToken = async (tenantId) => {
@@ -22,6 +23,12 @@ const getTenantToken = async (tenantId) => {
 };
 export const processCallMediaJob = async (job) => {
   const { type, payload, tenantId, wacid: jobWacid } = job.data;
+  // Drop 4: FULL and expired (store-only) tenants still download, because the
+  // call already happened and Meta's link expires. Blocked/deleted are skipped.
+  const mode = await getTenantMode(tenantId);
+  if (!mode) {
+    return { skipped: true, reason: "tenant_not_operational" };
+  }
   const token = await getTenantToken(tenantId);
 
   // Resolve wacid accurately
@@ -180,7 +187,7 @@ export const processCallMediaJob = async (job) => {
       console.log(
         `?? [Socket] Emitting call_recording_ready to tenant ${tenantId} for ${wacid}`,
       );
-      emitToTenant(tenantId, "call_recording_ready", {
+      if (mode === "FULL") emitToTenant(tenantId, "call_recording_ready", {
         wacid,
         mediaUrl: publicUrl,
         recording: recRecord,
@@ -236,7 +243,7 @@ export const processCallMediaJob = async (job) => {
       console.log(
         `?? [Socket] Emitting call_transcript_ready to tenant ${tenantId} for ${wacid}`,
       );
-      emitToTenant(tenantId, "call_transcript_ready", {
+      if (mode === "FULL") emitToTenant(tenantId, "call_transcript_ready", {
         wacid,
         fullText,
         mediaUrl: publicUrl,

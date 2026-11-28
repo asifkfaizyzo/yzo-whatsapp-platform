@@ -4,6 +4,7 @@ import prisma from "../../../config/prisma.js";
 import { zohoRequest } from "../zoho.client.js";
 import { hasZohoFeature } from "../zoho.plan.service.js";
 import { getTenantZohoPreferences } from "./zoho.contact.service.js";
+import { getTenantMode } from "../../../lib/access/tenantMode.js";
 
 /**
  * Create a follow-up Task in Zoho CRM for an unresolved conversation.
@@ -95,6 +96,16 @@ export async function scanAndCreateStaleTasks() {
     });
 
     for (const tenant of connectedTenants) {
+      // Drop 4: only fully operational tenants get stale-task scans
+      let mode = false;
+      try {
+        mode = await getTenantMode(tenant.id);
+      } catch (gateErr) {
+        console.error("[ZohoTask] access check failed:", gateErr.message);
+        continue;
+      }
+      if (mode !== "FULL") continue;
+
       // Respect preferences
       const prefs = await getTenantZohoPreferences(tenant.id);
       if (!prefs.createFollowUpTasks) continue;

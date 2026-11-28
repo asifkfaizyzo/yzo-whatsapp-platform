@@ -5,6 +5,7 @@ import { QUEUE_NAME_ZOHO_SYNC } from "../queues/zoho-sync.queue.js";
 import { redisConnection } from "../../config/redis.js";
 import { dlqQueue } from "../queues/dlq.queue.js";
 import { syncTenantContactsToZoho } from "../../modules/zoho/crm/zoho.contact.service.js";
+import { getTenantMode } from "../../lib/access/tenantMode.js";
 
 export const processZohoSyncJob = async (job) => {
   const { tenantId, syncType } = job.data;
@@ -16,6 +17,11 @@ export const processZohoSyncJob = async (job) => {
   console.log(
     `?? [ZohoSyncWorker] Processing Job ${job.id} for tenant ${tenantId} (${syncType || "FULL"})`,
   );
+
+  // Drop 4: only fully operational tenants sync to Zoho
+  if ((await getTenantMode(tenantId)) !== "FULL") {
+    return { skipped: true, reason: "tenant_not_operational" };
+  }
 
   return await syncTenantContactsToZoho(tenantId, { syncType });
 };

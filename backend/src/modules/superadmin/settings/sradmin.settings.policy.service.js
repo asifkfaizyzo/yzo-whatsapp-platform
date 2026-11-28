@@ -3,6 +3,7 @@ import prisma from "../../../config/prisma.js";
 import { HttpError } from "../../../lib/utils/http.error.js";
 import { logAdminAction, buildChangeSet } from "../../../lib/utils/admin.audit.js";
 import { getGSTSettingsService } from "./sradmin.settings.service.js";
+import { invalidateAccessSettings } from "../../../lib/access/settings.js";
 
 const POLICY_FIELDS = ["defaultGraceDays", "trialRetentionDays", "paidRetentionDays"];
 const POLICY_SELECT = {
@@ -47,6 +48,8 @@ export const updateSubscriptionPolicyService = async (data, actor, meta = {}) =>
     data: updateData,
     select: POLICY_SELECT,
   });
+
+  invalidateAccessSettings();
 
   const changes = buildChangeSet(before, updated, POLICY_FIELDS);
   if (Object.keys(changes).length > 0) {

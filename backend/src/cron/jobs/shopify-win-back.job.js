@@ -2,6 +2,7 @@
 
 import prisma from "../../config/prisma.js";
 import { orderWebhookQueue } from "../queues/order-webhook.queue.js";
+import { getTenantMode } from "../../lib/access/tenantMode.js";
 
 /**
  * Runs daily. Finds inactive Shopify customers and enqueues win-back messages.
@@ -30,6 +31,16 @@ export const runShopifyWinBackCampaign = async () => {
 
     for (const config of shopifyTenants) {
       const { tenantId, postPurchaseWinBackDays } = config;
+
+      // Drop 4: only fully operational tenants get win-back scans
+      let mode = false;
+      try {
+        mode = await getTenantMode(tenantId);
+      } catch (gateErr) {
+        console.error("[WinBack] access check failed:", gateErr.message);
+        continue;
+      }
+      if (mode !== "FULL") continue;
       const days = postPurchaseWinBackDays || 90;
 
       const cutoffDate = new Date();

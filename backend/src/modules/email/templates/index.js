@@ -29,6 +29,7 @@ export { default as invoiceReceipt } from "./invoiceReceipt.js";
 export { default as subscriptionExpired } from "./subscriptionExpired.js";
 export { default as reactivationConfirmed } from "./reactivationConfirmed.js";
 export { default as dataDeletionWarning } from "./dataDeletionWarning.js";
+export { default as staleSignupWarning } from "./staleSignupWarning.js";
 export { default as cancellationConfirmed } from "./cancellationConfirmed.js";
 export { default as expiryReminder } from "./expiryReminder.js";
 export { default as statusUpdate } from "./statusUpdate.js";

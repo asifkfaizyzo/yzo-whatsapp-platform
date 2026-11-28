@@ -29,6 +29,7 @@ import {
   subscriptionExpired,
   reactivationConfirmed,
   dataDeletionWarning,
+  staleSignupWarning,
   cancellationConfirmed,
   expiryReminder,
   statusUpdate,
@@ -241,6 +242,25 @@ export const sendReactivationConfirmedEmail = async (email, data) => {
  * Send data deletion warning.
  * Signature matches old: (email, data)
  */
+export const sendStaleSignupWarningEmail = async (email, data) => {
+  try {
+    const { subject, html } = staleSignupWarning(data);
+
+    await queueEmail({
+      to: email,
+      subject,
+      html,
+      category: "SYSTEM",
+      fromName: "SudoReply",
+      metadata: { template: "stale_signup_warning" },
+    });
+
+    console.log("Stale signup warning sent to:", email);
+  } catch (err) {
+    console.error("Error sending stale signup warning email:", err.message);
+  }
+};
+
 export const sendDataDeletionWarningEmail = async (email, data) => {
   try {
     const { subject, html } = dataDeletionWarning(data);

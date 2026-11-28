@@ -67,6 +67,10 @@ export async function processLowStockAlerts() {
       const phoneToAlert = conn.alertPhone || conn.tenant.phone;
       if (!phoneToAlert || !conn.wpUrl || !conn.consumerKey) continue;
 
+      // Drop 4: only fully operational tenants get alert scans
+      const { getTenantMode } = await import("../../lib/access/tenantMode.js");
+      if ((await getTenantMode(conn.tenant.id)) !== "FULL") continue;
+
       const storeUrl = conn.wpUrl.replace(/\/+$/, "");
       const authHeader = `Basic ${Buffer.from(`${conn.consumerKey}:${conn.consumerSecret}`).toString("base64")}`;
 
@@ -148,6 +152,10 @@ export async function processDailyBusinessSummary() {
     try {
       const phoneToAlert = conn.alertPhone || conn.tenant.phone;
       if (!phoneToAlert) continue;
+
+      // Drop 4: only fully operational tenants get daily summaries
+      const { getTenantMode } = await import("../../lib/access/tenantMode.js");
+      if ((await getTenantMode(conn.tenant.id)) !== "FULL") continue;
 
       // Adjust for Indian Standard Time (IST = UTC + 5.5) -> Approx mapping for target hour
       // For precision, we assume tenant is in IST. (21:00 IST = 15:30 UTC. We'll run matching on target hour roughly)
