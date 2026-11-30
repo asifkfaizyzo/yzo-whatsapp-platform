@@ -41,6 +41,7 @@ export default function Dashboard() {
   const [userRole, setUserRole] = useState(null);
   const [showConnect, setShowConnect] = useState(false);
   const [showFacebookConnect, setShowFacebookConnect] = useState(false);
+  const [connectTargetChannel, setConnectTargetChannel] = useState("ALL");
   const [metaStatus, setMetaStatus] = useState({
     facebook: { connected: false, pageName: "" },
     instagram: { connected: false, username: "" },
@@ -555,8 +556,9 @@ export default function Dashboard() {
         />
       )}
 
-      {showFacebookConnect && (
+        {showFacebookConnect && (
         <FacebookConnect
+          targetChannel={connectTargetChannel}
           onSuccess={() => {
             setShowFacebookConnect(false);
             fetchMetaStatus();
@@ -674,71 +676,146 @@ export default function Dashboard() {
                </div>
       )}
 
-      {/* Facebook & Instagram Banner */}
-      {metaStatus.facebook.connected ? (
-        <div className="relative overflow-hidden rounded-2xl border border-blue-200/80 bg-gradient-to-r from-blue-50 via-white to-blue-50/50 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
-          <div className="flex items-center gap-4 relative z-10">
-            <div className="p-3 rounded-2xl bg-[#1877F2] shadow-md shrink-0 text-white">
-              <CheckCircle2 size={24} />
-            </div>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="text-sm font-extrabold text-blue-950">
-                  Facebook & Instagram Connected
-                </h3>
-                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-blue-200 text-blue-900">
-                  ACTIVE
-                </span>
-                {metaStatus.instagram.connected && (
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-pink-200 text-pink-900">
-                    INSTAGRAM
-                  </span>
-                )}
+      {/* ── Separate Omnichannel Cards: Facebook Messenger & Instagram Direct ── */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+        {/* 📘 Card 1: Facebook Messenger */}
+        {metaStatus.facebook.connected ? (
+          <div className="relative overflow-hidden rounded-2xl border border-blue-200/80 bg-gradient-to-r from-blue-50/80 via-white to-blue-50/40 p-5 flex flex-col justify-between shadow-sm">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3.5">
+                <div className="p-3 rounded-2xl bg-[#0084FF] shadow-sm text-white shrink-0">
+                  <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
+                    <path d="M12 0C5.373 0 0 4.974 0 11.111c0 3.498 1.744 6.614 4.469 8.654V24l4.088-2.242c1.092.302 2.246.464 3.443.464 6.627 0 12-4.975 12-11.111C24 4.974 18.627 0 12 0zm1.191 14.963l-3.056-3.26-5.963 3.26 6.559-6.963 3.13 3.259 5.889-3.259-6.559 6.963z" />
+                  </svg>
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-sm font-bold text-slate-800">
+                      Facebook Messenger
+                    </h3>
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                      ACTIVE
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600 font-medium mt-0.5">
+                    Page: <strong className="text-slate-900">{metaStatus.facebook.pageName || "Connected"}</strong>
+                  </p>
+                </div>
               </div>
-              <p className="text-xs text-blue-800/80 font-medium mt-0.5 max-w-md leading-relaxed">
-                {metaStatus.facebook.pageName || "Facebook Page"}
-                {metaStatus.instagram.username
-                  ? ` · @${metaStatus.instagram.username}`
-                  : ""}{" "}
-                — Messenger and Instagram messages are active.
-              </p>
+            </div>
+            <div className="mt-4 pt-3 border-t border-blue-100 flex items-center justify-between">
+              <span className="text-[11px] text-slate-400 font-medium">Messenger chats synced</span>
+              <Link
+                to="/dashboard/settings?tab=facebook"
+                className="text-xs font-bold text-[#0084FF] hover:underline flex items-center gap-1"
+              >
+                <span>Manage Settings</span>
+                <ArrowRight size={13} />
+              </Link>
             </div>
           </div>
-          <Link
-            to="/dashboard/settings?tab=facebook"
-            className="relative z-10 shrink-0 flex items-center gap-2 px-5 py-2.5 text-xs font-bold rounded-xl bg-white border border-blue-300 text-blue-800 hover:bg-blue-50 transition-all duration-200 shadow-sm"
-          >
-            <span>Manage Settings</span>
-            <ArrowRight size={14} />
-          </Link>
-        </div>
-      ) : (
-        <div className="relative overflow-hidden rounded-2xl border border-blue-100 bg-gradient-to-r from-blue-50/60 via-white to-blue-50 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
-          <div className="flex items-center gap-4 relative z-10">
-            <div className="p-3 rounded-2xl bg-[#1877F2] shadow-md shrink-0">
-              <svg className="w-5 h-5 text-white" fill="currentColor" viewBox="0 0 24 24">
-                <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.469h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.469h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
-              </svg>
+        ) : (
+          <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white p-5 flex flex-col justify-between shadow-sm hover:border-blue-300 transition">
+            <div className="flex items-start gap-3.5">
+              <div className="p-3 rounded-2xl bg-blue-50 text-[#0084FF] border border-blue-100 shrink-0">
+                <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
+                  <path d="M12 0C5.373 0 0 4.974 0 11.111c0 3.498 1.744 6.614 4.469 8.654V24l4.088-2.242c1.092.302 2.246.464 3.443.464 6.627 0 12-4.975 12-11.111C24 4.974 18.627 0 12 0zm1.191 14.963l-3.056-3.26-5.963 3.26 6.559-6.963 3.13 3.259 5.889-3.259-6.559 6.963z" />
+                </svg>
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-800">
+                  Facebook Messenger
+                </h3>
+                <p className="text-xs text-slate-500 font-medium mt-0.5 leading-relaxed">
+                  Receive & reply to customer messages sent to your Facebook Business Page.
+                </p>
+              </div>
             </div>
-            <div>
-              <h3 className="text-sm font-extrabold text-slate-800">
-                Connect Facebook & Instagram
-              </h3>
-              <p className="text-xs text-slate-500 font-medium mt-0.5 max-w-sm leading-relaxed">
-                Connect your Facebook Page and linked Instagram account to
-                receive Messenger and Instagram Direct messages in your
-                unified inbox.
-              </p>
+            <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
+              <span className="text-[11px] font-bold text-slate-400">Offline</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setConnectTargetChannel("FACEBOOK");
+                  setShowFacebookConnect(true);
+                }}
+                className="px-4 py-2 bg-[#0084FF] hover:bg-[#0074E0] text-white rounded-xl text-xs font-bold transition shadow-xs flex items-center gap-1.5"
+              >
+                <span>Connect Messenger</span>
+              </button>
             </div>
           </div>
-          <button
-            onClick={() => setShowFacebookConnect(true)}
-            className="relative z-10 shrink-0 flex items-center gap-2 px-5 py-2.5 text-sm font-bold rounded-xl bg-[#1877F2] text-white hover:bg-[#166FE5] transition-all duration-200 shadow-md hover:shadow-lg"
-          >
-            <span>Connect Facebook</span>
-          </button>
-        </div>
-      )}
+        )}
+
+        {/* 📸 Card 2: Instagram Direct */}
+        {metaStatus.instagram.connected ? (
+          <div className="relative overflow-hidden rounded-2xl border border-pink-200/80 bg-gradient-to-r from-pink-50/80 via-white to-pink-50/40 p-5 flex flex-col justify-between shadow-sm">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3.5">
+                <div className="p-3 rounded-2xl bg-gradient-to-tr from-[#FD1D1D] via-[#E1306C] to-[#833AB4] shadow-sm text-white shrink-0">
+                  <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
+                    <path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069zm0-2.163c-3.259 0-3.667.014-4.947.072-4.358.2-6.78 2.618-6.98 6.98-.059 1.281-.073 1.689-.073 4.948 0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98 1.281.058 1.689.072 4.948.072 3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98-1.281-.059-1.69-.073-4.949-.073zm0 5.838c-3.403 0-6.162 2.759-6.162 6.162s2.759 6.163 6.162 6.163 6.162-2.759 6.162-6.163c0-3.403-2.759-6.162-6.162-6.162zm0 10.162c-2.209 0-4-1.79-4-4 0-2.209 1.791-4 4-4s4 1.791 4 4c0 2.21-1.791 4-4 4zm6.406-11.845c-.796 0-1.441.645-1.441 1.44s.645 1.44 1.441 1.44c.795 0 1.439-.645 1.439-1.44s-.644-1.44-1.439-1.44z" />
+                  </svg>
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-sm font-bold text-slate-800">
+                      Instagram Direct
+                    </h3>
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                      ACTIVE
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600 font-medium mt-0.5">
+                    Account: <strong className="text-slate-900">@{metaStatus.instagram.username}</strong>
+                  </p>
+                </div>
+              </div>
+            </div>
+            <div className="mt-4 pt-3 border-t border-pink-100 flex items-center justify-between">
+              <span className="text-[11px] text-slate-400 font-medium">Direct messages & replies</span>
+              <Link
+                to="/dashboard/settings?tab=instagram"
+                className="text-xs font-bold text-[#E1306C] hover:underline flex items-center gap-1"
+              >
+                <span>Manage Settings</span>
+                <ArrowRight size={13} />
+              </Link>
+            </div>
+          </div>
+        ) : (
+          <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white p-5 flex flex-col justify-between shadow-sm hover:border-pink-300 transition">
+            <div className="flex items-start gap-3.5">
+              <div className="p-3 rounded-2xl bg-pink-50 text-[#E1306C] border border-pink-100 shrink-0">
+                <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
+                  <path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069zm0-2.163c-3.259 0-3.667.014-4.947.072-4.358.2-6.78 2.618-6.98 6.98-.059 1.281-.073 1.689-.073 4.948 0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98 1.281.058 1.689.072 4.948.072 3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98-1.281-.059-1.69-.073-4.949-.073zm0 5.838c-3.403 0-6.162 2.759-6.162 6.162s2.759 6.163 6.162 6.163 6.162-2.759 6.162-6.163c0-3.403-2.759-6.162-6.162-6.162zm0 10.162c-2.209 0-4-1.79-4-4 0-2.209 1.791-4 4-4s4 1.791 4 4c0 2.21-1.791 4-4 4zm6.406-11.845c-.796 0-1.441.645-1.441 1.44s.645 1.44 1.441 1.44c.795 0 1.439-.645 1.439-1.44s-.644-1.44-1.439-1.44z" />
+                </svg>
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-800">
+                  Instagram Direct
+                </h3>
+                <p className="text-xs text-slate-500 font-medium mt-0.5 leading-relaxed">
+                  Respond to Instagram DMs and story mentions directly in your unified inbox.
+                </p>
+              </div>
+            </div>
+            <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
+              <span className="text-[11px] font-bold text-slate-400">Offline</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setConnectTargetChannel("INSTAGRAM");
+                  setShowFacebookConnect(true);
+                }}
+                className="px-4 py-2 bg-gradient-to-r from-[#FD1D1D] via-[#E1306C] to-[#833AB4] hover:opacity-95 text-white rounded-xl text-xs font-bold transition shadow-xs flex items-center gap-1.5"
+              >
+                <span>Connect Instagram</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </div>    
 
 
       {/* 🆕 CHUNK 7: Resource Cards WITH Queue Card */}
