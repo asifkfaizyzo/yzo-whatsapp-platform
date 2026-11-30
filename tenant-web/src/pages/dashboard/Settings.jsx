@@ -309,6 +309,7 @@ export default function SettingsPage() {
   const [showConfirmDisconnect, setShowConfirmDisconnect] = useState(false);
   const [showConnectModal, setShowConnectModal] = useState(false);
   const [showFacebookConnectModal, setShowFacebookConnectModal] = useState(false);
+  const [metaConnectTargetChannel, setMetaConnectTargetChannel] = useState("ALL");
 
   // Expandable Manual WhatsApp Setup in Connectors Tab
   const [isManualExpanded, setIsManualExpanded] = useState(false);
@@ -2485,7 +2486,10 @@ export default function SettingsPage() {
                     </div>
                     <button
                       type="button"
-                      onClick={() => setShowFacebookConnectModal(true)}
+                      onClick={() => {
+                        setMetaConnectTargetChannel("FACEBOOK");
+                        setShowFacebookConnectModal(true);
+                      }}
                       className="shrink-0 px-5 py-2.5 bg-[#1877F2] hover:bg-[#166FE5] text-white rounded-xl font-bold text-xs shadow-sm flex items-center justify-center gap-2 transition"
                     >
                       <FaFacebookMessenger size={15} />
@@ -2645,6 +2649,36 @@ export default function SettingsPage() {
                       </button>
                     )}
                   </div>
+
+                                    {/* One-Click Connect for Instagram */}
+                  {!metaChannels.instagram.connected && (
+                    <div className="bg-gradient-to-r from-pink-50/70 via-slate-50 to-pink-50/40 border border-pink-200/70 rounded-2xl p-5 shadow-sm sm:flex sm:items-center sm:justify-between gap-4">
+                      <div className="flex items-center gap-3.5 mb-4 sm:mb-0">
+                        <div className="w-12 h-12 bg-gradient-to-tr from-[#FD1D1D] via-[#E1306C] to-[#833AB4] text-white rounded-2xl flex items-center justify-center shrink-0 shadow-sm">
+                          <FaInstagram size={22} />
+                        </div>
+                        <div>
+                          <h4 className="text-sm font-bold text-slate-800">
+                            One-Click Instagram Connect
+                          </h4>
+                          <p className="text-xs text-slate-500 font-medium mt-0.5">
+                            Connect your Instagram Professional account automatically through Meta Login.
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMetaConnectTargetChannel("INSTAGRAM");
+                          setShowFacebookConnectModal(true);
+                        }}
+                        className="shrink-0 px-5 py-2.5 bg-gradient-to-r from-[#FD1D1D] via-[#E1306C] to-[#833AB4] hover:opacity-95 text-white rounded-xl font-bold text-xs shadow-sm flex items-center justify-center gap-2 transition"
+                      >
+                        <FaInstagram size={15} />
+                        <span>Connect Instagram</span>
+                      </button>
+                    </div>
+                  )}
 
                   <div className="space-y-4">
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -3292,12 +3326,13 @@ export default function SettingsPage() {
         />
       )}
 
-      {showFacebookConnectModal && (
+        {showFacebookConnectModal && (
         <FacebookConnect
+          targetChannel={metaConnectTargetChannel}
           onSuccess={(data) => {
             setShowFacebookConnectModal(false);
             fetchMetaChannels();
-            toast.success("Facebook & Instagram connected successfully!");
+            toast.success("Channel connected successfully!");
           }}
           onClose={() => setShowFacebookConnectModal(false)}
         />
