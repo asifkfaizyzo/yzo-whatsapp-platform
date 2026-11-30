@@ -16,16 +16,16 @@ export default function FacebookConnect({ onSuccess, onClose }) {
   const isProcessingRef = useRef(false);
 
   // ── Exchange code → save connection ──────────────────────────────────
-  const doExchange = async (code) => {
+    const doExchange = async (payload) => {
     if (isProcessingRef.current) return;
     isProcessingRef.current = true;
 
     try {
-      console.log("[Facebook] Exchanging code...");
+      console.log("[Facebook] Connecting channels...");
       setIsLoading(true);
       setError(null);
 
-      const response = await api.post("/facebook/exchange-token", { code });
+      const response = await api.post("/facebook/exchange-token", payload);
 
       if (response.data.requiresSelection) {
         setAvailablePages(response.data.pages);
@@ -91,17 +91,19 @@ export default function FacebookConnect({ onSuccess, onClose }) {
     setError(null);
     isProcessingRef.current = false;
 
-    FB.login(
+      FB.login(
       (response) => {
-        console.log("[FB.login] Response:", response);
+        console.log("[FB.login] Full Response:", response);
 
-        if (response.authResponse?.code) {
-          const code = response.authResponse.code;
-          console.log(
-            "[FB.login] Code received:",
-            code.substring(0, 20) + "...",
-          );
-          doExchange(code);
+        if (response.authResponse?.accessToken) {
+          console.log("[FB.login] ✅ Access token received directly");
+          doExchange({ accessToken: response.authResponse.accessToken });
+        } else if (response.authResponse?.code) {
+          console.log("[FB.login] Code received, sending with current URL");
+          doExchange({
+            code: response.authResponse.code,
+            redirectUri: window.location.href.split("#")[0],
+          });
         } else if (response.status === "not_authorized") {
           setError("Please authorize the app to continue.");
           setIsLoading(false);
@@ -116,8 +118,6 @@ export default function FacebookConnect({ onSuccess, onClose }) {
       },
       {
         config_id: FACEBOOK_CONFIG_ID,
-        response_type: "code",
-        override_default_response_type: true,
       },
     );
   }, []);

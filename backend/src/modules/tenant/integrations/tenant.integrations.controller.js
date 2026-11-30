@@ -379,13 +379,13 @@ export const testPaymentGatewayConnection = async (req, res) => {
 // One-click Facebook & Instagram connection (replaces manual paste)
 // ─────────────────────────────────────────────────────────────────────────────
 export const exchangeFacebookToken = async (req, res) => {
-  const { code } = req.body;
+  const { code, accessToken: directToken, redirectUri } = req.body;
   const tenantId = req.tenant?.id;
 
-  if (!code) {
+  if (!code && !directToken) {
     return res.status(400).json({
       success: false,
-      message: "Authorization code is required.",
+      message: "Authorization token or code is required.",
     });
   }
 
@@ -400,41 +400,51 @@ export const exchangeFacebookToken = async (req, res) => {
   }
 
   console.log("──────────────────────────────────────────────────");
-  console.log("[Facebook] exchangeToken started");
-  console.log("[Facebook] Code preview:", code.substring(0, 15) + "...");
+  console.log("[Facebook] exchangeFacebookToken started");
+  console.log("[Facebook] Mode:", directToken ? "DIRECT_TOKEN" : "CODE_EXCHANGE");
   console.log("[Facebook] Tenant:", tenantId);
   console.log("──────────────────────────────────────────────────");
 
   try {
-    // ── Step 1: Exchange code for short-lived user token ────────────
-    const params = new URLSearchParams({
-      client_id: appId,
-      client_secret: appSecret,
-      redirect_uri: "",
-      code,
-    });
+    let userAccessToken = directToken || null;
 
-    const tokenRes = await fetch(
-      `https://graph.facebook.com/v22.0/oauth/access_token?${params.toString()}`,
-    );
-    const tokenData = await tokenRes.json();
-
-    console.log(
-      "[Facebook] Token exchange response:",
-      JSON.stringify(tokenData),
-    );
-
-    if (!tokenData?.access_token) {
-      console.error("❌ Token exchange failed:", tokenData);
-      return res.status(400).json({
-        success: false,
-        message: tokenData?.error?.message || "Failed to exchange code.",
-        error_code: tokenData?.error?.code,
+    // ── Step 1: If code was provided, exchange for user token ────────
+    if (!userAccessToken && code) {
+      const params = new URLSearchParams({
+        client_id: appId,
+        client_secret: appSecret,
+        code,
       });
+
+      if (redirectUri) {
+        params.append("redirect_uri", redirectUri);
+      } else {
+        params.append("redirect_uri", "");
+      }
+
+      const tokenRes = await fetch(
+        `https://graph.facebook.com/v22.0/oauth/access_token?${params.toString()}`,
+      );
+      const tokenData = await tokenRes.json();
+
+      console.log(
+        "[Facebook] Token exchange response:",
+        JSON.stringify(tokenData),
+      );
+
+      if (!tokenData?.access_token) {
+        console.error("❌ Token exchange failed:", tokenData);
+        return res.status(400).json({
+          success: false,
+          message: tokenData?.error?.message || "Failed to exchange code.",
+          error_code: tokenData?.error?.code,
+        });
+      }
+
+      userAccessToken = tokenData.access_token;
     }
 
-    let userAccessToken = tokenData.access_token;
-    console.log("[Facebook] ✅ Short-lived token obtained");
+    console.log("[Facebook] ✅ Active user access token acquired");
 
     // ── Step 2: Convert to long-lived user token (60 days) ──────────
     const llParams = new URLSearchParams({
