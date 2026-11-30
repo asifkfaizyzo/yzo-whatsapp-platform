@@ -1,15 +1,37 @@
 // admin-web/src/api/tenants.js (do not remove this comment)
-import api from "./axios";
+import api from './axios';
+
+const cleanParams = (params = {}) => {
+  const cleaned = {};
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== '' && value !== null && value !== undefined && value !== false) {
+      cleaned[key] = value;
+    }
+  });
+  return cleaned;
+};
 
 export const fetchTenants = async (params = {}) => {
   try {
-    const res = await api.get("/tenants", { params });
+    const res = await api.get('/tenants', { params: cleanParams(params) });
     return { success: true, data: res.data.data };
   } catch (err) {
     return {
       success: false,
-      message: err.response?.data?.message || "Failed to fetch tenants",
+      message: err.response?.data?.message || 'Failed to fetch organizations',
       errors: err.response?.data?.errors,
+    };
+  }
+};
+
+export const getTenantStats = async () => {
+  try {
+    const res = await api.get('/tenants/stats');
+    return { success: true, data: res.data.data };
+  } catch (err) {
+    return {
+      success: false,
+      message: err.response?.data?.message || 'Failed to fetch tenant statistics',
     };
   }
 };
@@ -21,45 +43,35 @@ export const getTenantById = async (id) => {
   } catch (err) {
     return {
       success: false,
-      message: err.response?.data?.message || "Failed to fetch tenant details",
+      message: err.response?.data?.message || 'Failed to fetch organization details',
     };
   }
 };
 
-export const registerTenant = async (data) => {
+export const createTenant = async (payload) => {
   try {
-    const res = await api.post("/tenants/register", data);
+    const res = await api.post('/tenants', payload);
     return { success: true, data: res.data.data, message: res.data.message };
   } catch (err) {
     return {
       success: false,
-      message: err.response?.data?.message || "Failed to register tenant",
+      message: err.response?.data?.message || 'Failed to create organization',
       errors: err.response?.data?.errors,
     };
   }
 };
 
-export const updateTenant = async (id, data) => {
-  try {
-    const res = await api.put(`/tenants/${id}`, data);
-    return { success: true, data: res.data.data, message: res.data.message };
-  } catch (err) {
-    return {
-      success: false,
-      message: err.response?.data?.message || "Failed to update tenant",
-      errors: err.response?.data?.errors,
-    };
-  }
-};
+export const registerTenant = createTenant;
 
-export const approveTenant = async (id) => {
+export const updateTenant = async (id, payload) => {
   try {
-    const res = await api.patch(`/tenants/${id}/approve`);
+    const res = await api.put(`/tenants/${id}`, payload);
     return { success: true, data: res.data.data, message: res.data.message };
   } catch (err) {
     return {
       success: false,
-      message: err.response?.data?.message || "Failed to approve tenant",
+      message: err.response?.data?.message || 'Failed to update organization profile',
+      errors: err.response?.data?.errors,
     };
   }
 };
@@ -71,110 +83,112 @@ export const blockTenant = async (id, reason) => {
   } catch (err) {
     return {
       success: false,
-      message: err.response?.data?.message || "Failed to block tenant",
+      message: err.response?.data?.message || 'Failed to block organization',
+      errors: err.response?.data?.errors,
     };
   }
 };
 
 export const unblockTenant = async (id) => {
   try {
-    const res = await api.patch(`/tenants/${id}/unblock`);
+    const res = await api.patch(`/tenants/${id}/unblock`, {});
     return { success: true, data: res.data.data, message: res.data.message };
   } catch (err) {
     return {
       success: false,
-      message: err.response?.data?.message || "Failed to unblock tenant",
+      message: err.response?.data?.message || 'Failed to unblock organization',
     };
   }
 };
 
-export const deactivateTenant = async (id) => {
+export const deleteTenant = async (id, confirmName) => {
   try {
-    const res = await api.patch(`/tenants/${id}/deactivate`);
+    const res = await api.delete(`/tenants/${id}`, {
+      data: { confirmName },
+    });
     return { success: true, data: res.data.data, message: res.data.message };
   } catch (err) {
     return {
       success: false,
-      message: err.response?.data?.message || "Failed to suspend tenant",
+      message: err.response?.data?.message || 'Failed to delete organization',
+      errors: err.response?.data?.errors,
     };
   }
 };
 
-export const reactivateTenant = async (id) => {
+export const revealTempPassword = async (id) => {
   try {
-    const res = await api.patch(`/tenants/${id}/reactivate`);
+    const res = await api.post(`/tenants/${id}/temp-password/reveal`, {});
     return { success: true, data: res.data.data, message: res.data.message };
   } catch (err) {
     return {
       success: false,
-      message: err.response?.data?.message || "Failed to activate tenant",
+      message: err.response?.data?.message || 'Failed to reveal temporary password',
     };
   }
 };
 
-export const deleteTenant = async (id) => {
+export const regenerateTempPassword = async (id, payload) => {
   try {
-    const res = await api.delete(`/tenants/${id}`);
+    const res = await api.post(`/tenants/${id}/temp-password/regenerate`, payload);
     return { success: true, data: res.data.data, message: res.data.message };
   } catch (err) {
     return {
       success: false,
-      message: err.response?.data?.message || "Failed to delete tenant",
+      message: err.response?.data?.message || 'Failed to regenerate temporary password',
+      errors: err.response?.data?.errors,
     };
   }
 };
 
-// -- Agent Moderation --
+export const listTenantSessions = async (id) => {
+  try {
+    const res = await api.get(`/tenants/${id}/sessions`);
+    return { success: true, data: res.data.data };
+  } catch (err) {
+    return {
+      success: false,
+      message: err.response?.data?.message || 'Failed to fetch active sessions',
+    };
+  }
+};
+
+export const listSessions = listTenantSessions;
+
+export const forceLogoutTenant = async (id, payload = {}) => {
+  try {
+    const res = await api.post(`/tenants/${id}/force-logout`, payload);
+    return { success: true, data: res.data.data, message: res.data.message };
+  } catch (err) {
+    return {
+      success: false,
+      message: err.response?.data?.message || 'Failed to force sign out sessions',
+    };
+  }
+};
+
+export const forceLogout = forceLogoutTenant;
 
 export const deactivateUser = async (userId) => {
   try {
-    const res = await api.patch(`/tenants/users/${userId}/deactivate`);
+    const res = await api.patch(`/tenants/users/${userId}/deactivate`, {});
     return { success: true, data: res.data.data, message: res.data.message };
   } catch (err) {
     return {
       success: false,
-      message: err.response?.data?.message || "Failed to deactivate agent",
+      message: err.response?.data?.message || 'Failed to deactivate team member',
     };
   }
 };
 
 export const reactivateUser = async (userId) => {
   try {
-    const res = await api.patch(`/tenants/users/${userId}/reactivate`);
+    const res = await api.patch(`/tenants/users/${userId}/reactivate`, {});
     return { success: true, data: res.data.data, message: res.data.message };
   } catch (err) {
     return {
       success: false,
-      message: err.response?.data?.message || "Failed to reactivate agent",
-    };
-  }
-};
-
-// -- Subscription Operations --
-
-export const manualActivateSubscription = async (tenantId, payload) => {
-  try {
-    const res = await api.post(
-      `/admin/subscriptions/${tenantId}/manual-activate`,
-      payload
-    );
-    return { success: true, data: res.data.data, message: res.data.message };
-  } catch (err) {
-    return {
-      success: false,
-      message: err.response?.data?.message || "Failed to manually activate plan",
-    };
-  }
-};
-
-export const updateSubscription = async (tenantId, payload) => {
-  try {
-    const res = await api.patch(`/admin/subscriptions/${tenantId}`, payload);
-    return { success: true, data: res.data.data, message: res.data.message };
-  } catch (err) {
-    return {
-      success: false,
-      message: err.response?.data?.message || "Failed to update subscription",
+      message: err.response?.data?.message || 'Failed to reactivate team member',
     };
   }
 };

@@ -1,338 +1,294 @@
 // admin-web/src/pages/Tenants/TenantsPage.jsx (do not remove this comment)
-import React, { useState } from "react";
-import {
-  Building2,
-  CheckCircle2,
-  Sparkles,
-  Clock,
-  XCircle,
-  Users2,
-  RefreshCw,
-  Plus,
-} from "lucide-react";
-import StatCard from "../../components/common/StatCard";
-import TenantsTable from "./comps/TenantsTable";
-import TenantDrawer from "./comps/TenantDrawer";
+import React, { useState } from 'react';
+import { Plus, RotateCw, AlertCircle, CheckCircle2, X, Building2 } from 'lucide-react';
+import { useTenants } from './hooks/useTenants';
+import TenantStatsStrip from './comps/TenantStatsStrip';
+import TenantFilters from './comps/TenantFilters';
+import TenantsTable from './comps/TenantsTable';
 import {
   CreateTenantModal,
   EditTenantModal,
-  ManageSubscriptionModal,
-  TeamUsersModal,
   BlockReasonModal,
-} from "./comps/modals";
-import { useTenants } from "./hooks/useTenants";
+  DeleteTenantModal,
+  TenantDetailModal,
+} from './comps/modals';
 
 export default function TenantsPage() {
   const {
     tenants,
-    filteredTenants,
-    totalFiltered,
+    pagination,
+    currentPage,
+    setCurrentPage,
+    rowsPerPage,
     loading,
     error,
     stats,
-    plans,
-    toastMessage,
-    handleToggleUserActivation,
-    searchQuery,
-    setSearchQuery,
-    statusFilter,
-    setStatusFilter,
-    planFilter,
-    setPlanFilter,
-    subStatusFilter,
-    setSubStatusFilter,
-    page,
-    setPage,
-    pageSize,
-    setPageSize,
-    totalPages,
+    statsLoading,
+    searchText,
+    setSearchText,
+    filters,
+    updateFilter,
+    clearFilters,
+    activeFiltersCount,
     hasActiveFilters,
-    resetFilters,
-    fetchTenants,
-    handleCreateTenant,
-    handleUpdateTenant,
-    handleSubscriptionAction,
-    handleQuickExtend,
-    handleToggleSubPause,
-    handleForceExpireSub,
-    handleToggleActivation,
-    handleStatusChange,
-    handleDeleteTenant,
+    sortConfig,
+    handleSortChange,
+    selectedTenant,
+    detailLoading,
+    isDetailOpen,
+    openTenantDetail,
+    closeTenantDetail,
+    toast,
+    dismissToast,
+    refreshAll,
+    handleUnblockTenant,
+    handleForceLogout,
+    handleRevealTempPassword,
+    handleRegenerateTempPassword,
+    handleToggleAgentStatus,
   } = useTenants();
 
-  // Modal & Drawer local states
-  const [drawerTenant, setDrawerTenant] = useState(null);
+  // Modal target states
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [editingTenant, setEditingTenant] = useState(null);
-  const [subModalTenant, setSubModalTenant] = useState(null);
-  const [subModalInitialMode, setSubModalInitialMode] = useState("extend");
-  const [usersModalTenant, setUsersModalTenant] = useState(null);
-  const [blockModalTenant, setBlockModalTenant] = useState(null);
+  const [blockingTenant, setBlockingTenant] = useState(null);
+  const [deletingTenant, setDeletingTenant] = useState(null);
+  const [activeQuickStat, setActiveQuickStat] = useState('ALL');
+
+  // Handle clicking on stat cards to apply quick filters
+  const handleStatClick = (statKey) => {
+    setActiveQuickStat(statKey);
+    switch (statKey) {
+      case 'ALL':
+        clearFilters();
+        break;
+      case 'ACTIVE':
+        clearFilters();
+        updateFilter('subscription', 'ACTIVE');
+        break;
+      case 'EXPIRING':
+        clearFilters();
+        updateFilter('expiringWithinDays', '7');
+        break;
+      case 'ATTENTION':
+        clearFilters();
+        updateFilter('account', 'BLOCKED');
+        break;
+      default:
+        break;
+    }
+  };
+
+  const handleResetAll = () => {
+    setActiveQuickStat('ALL');
+    clearFilters();
+  };
 
   return (
-    <div className="space-y-6 pb-12 animate-in fade-in duration-200">
-      {/* ── Top Summary Stat Cards ── */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3.5">
-        <StatCard
-          icon={Building2}
-          title="Total Tenants"
-          value={stats.total}
-          subtitle="All organizations"
-          iconBg="bg-blue-50"
-          iconColor="text-[#125fe2]"
-          growth={12}
-        />
-        <StatCard
-          icon={CheckCircle2}
-          title="Active Licenses"
-          value={stats.activeSub}
-          subtitle="Healthy recurring"
-          iconBg="bg-emerald-50"
-          iconColor="text-emerald-600"
-          growth={8}
-        />
-        <StatCard
-          icon={Sparkles}
-          title="Trialing"
-          value={stats.trialing}
-          subtitle="14-day trials"
-          iconBg="bg-violet-50"
-          iconColor="text-violet-600"
-        />
-        <StatCard
-          icon={Clock}
-          title="Pending Approvals"
-          value={stats.pending}
-          subtitle="Awaiting review"
-          iconBg="bg-amber-50"
-          iconColor="text-amber-600"
-        />
-        <StatCard
-          icon={XCircle}
-          title="Cancelling / Expired"
-          value={stats.cancelling}
-          subtitle="Ending or lapsed"
-          iconBg="bg-rose-50"
-          iconColor="text-rose-600"
-        />
-        <StatCard
-          icon={Users2}
-          title="Total Users"
-          value={stats.totalUsers}
-          subtitle="Platform-wide seats"
-          iconBg="bg-indigo-50"
-          iconColor="text-indigo-600"
-          growth={5}
-        />
-      </div>
-
-      {/* ── Page Header ── */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#125fe2] to-blue-600 flex items-center justify-center flex-shrink-0 shadow-md shadow-blue-200">
-              <Building2 size={16} className="text-white" />
+    <div className="flex flex-col h-full overflow-hidden px-1 py-2 bg-[#F4F7FB] gap-4">
+      {/* Top Header Bar */}
+      <div className="flex items-center justify-between gap-4 shrink-0">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#125FE2] to-[#0B43A6] text-white flex items-center justify-center shadow-[0_4px_12px_-2px_rgba(18,95,226,0.35)] shrink-0">
+            <Building2 className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2.5">
+              <h1 className="font-display text-xl font-bold text-slate-900 tracking-tight">
+                Tenants Management
+              </h1>
+              {!loading && (
+                <span className="px-2 py-0.5 text-[11px] font-semibold bg-[#125FE2]/10 text-[#125FE2] border border-[#125FE2]/20 rounded-full tnum">
+                  {pagination.total ?? 0} total
+                </span>
+              )}
             </div>
-            <span>Tenant & Subscription Management</span>
-          </h1>
-          <p className="text-xs text-slate-500 mt-1 ml-10">
-            Unified control center to manage tenant organizations, monitor
-            subscription health, extend licenses, and configure plan access.
-          </p>
+            <p className="text-xs text-slate-500 mt-0.5 truncate">
+              Manage client workspaces, subscription entitlements, account security, and agent seats.
+            </p>
+          </div>
         </div>
 
-        <div className="flex gap-2 flex-shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0">
           <button
-            onClick={fetchTenants}
-            disabled={loading}
-            className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-white hover:border-slate-300 transition shadow-xs cursor-pointer"
+            type="button"
+            onClick={refreshAll}
+            disabled={loading || statsLoading}
+            className="inline-flex items-center gap-1.5 px-3 h-9 text-xs font-medium text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-50 border border-slate-200/90 rounded-lg transition-all shadow-2xs disabled:opacity-50"
+            title="Refresh tenant data"
           >
-            <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
-            <span>Sync Data</span>
+            <RotateCw
+              className={`w-3.5 h-3.5 ${
+                loading || statsLoading ? 'animate-spin text-[#125FE2]' : 'text-slate-400'
+              }`}
+            />
+            <span className="hidden sm:inline">Sync</span>
           </button>
+
           <button
+            type="button"
             onClick={() => setIsCreateOpen(true)}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold text-white shadow-lg shadow-blue-200 transition cursor-pointer"
-            style={{
-              background: "linear-gradient(135deg, #125fe2 0%, #2563eb 100%)",
-            }}
+            className="inline-flex items-center gap-1.5 px-4 h-9 text-xs font-semibold text-white bg-gradient-to-b from-[#1A68EC] to-[#125FE2] hover:from-[#125FE2] hover:to-[#0E4FC3] rounded-lg transition-all shadow-[0_3px_10px_-2px_rgba(18,95,226,0.45)] hover:shadow-[0_6px_16px_-3px_rgba(18,95,226,0.55)] active:scale-[0.99]"
           >
-            <Plus size={15} />
-            <span>Onboard Tenant</span>
+            <Plus className="w-4 h-4 stroke-[2.2]" />
+            <span>Create Tenant</span>
           </button>
         </div>
       </div>
 
-      {/* ── Main Data & Table Card ── */}
-      <TenantsTable
-        tenants={filteredTenants}
-        loading={loading}
-        error={error}
-        stats={stats}
-        totalTenants={totalFiltered}
-        page={page}
-        pageSize={pageSize}
-        totalPages={totalPages}
-        searchQuery={searchQuery}
-        setSearchQuery={setSearchQuery}
-        statusFilter={statusFilter}
-        setStatusFilter={setStatusFilter}
-        planFilter={planFilter}
-        setPlanFilter={setPlanFilter}
-        subStatusFilter={subStatusFilter}
-        setSubStatusFilter={setSubStatusFilter}
-        plans={plans}
-        setPage={setPage}
-        setPageSize={setPageSize}
-        resetFilters={resetFilters}
-        hasActiveFilters={hasActiveFilters}
-        onViewDetails={(tenant) => setDrawerTenant(tenant)}
-        onEdit={(tenant) => setEditingTenant(tenant)}
-        onManageSubscription={(tenant) => {
-          setSubModalInitialMode("extend");
-          setSubModalTenant(tenant);
-        }}
-        onManualActivate={(tenant) => {
-          setSubModalInitialMode("manual_activate");
-          setSubModalTenant(tenant);
-        }}
-        onManageTeam={(tenant) => setUsersModalTenant(tenant)}
-        onQuickExtend={(tenant, days) => handleQuickExtend(tenant, days)}
-        onToggleSubPause={(tenant, action) =>
-          handleToggleSubPause(tenant, action)
-        }
-        onForceExpireSub={(tenant) => handleForceExpireSub(tenant)}
-        onToggleActivation={(id, isSuspend, name) =>
-          handleToggleActivation(id, isSuspend, name)
-        }
-        onApproveStatus={(id, action, name) =>
-          handleStatusChange(id, action, name)
-        }
-        onBlock={(tenant) => setBlockModalTenant(tenant)}
-        onUnblock={(tenant) =>
-          handleStatusChange(
-            tenant.id,
-            "unblock",
-            tenant.tenantName || tenant.email,
-          )
-        }
-        onDelete={(id, name) => handleDeleteTenant(id, name)}
-        onCreate={() => setIsCreateOpen(true)}
-        onRefresh={fetchTenants}
-      />
-
-      {/* ── Drawer Component ── */}
-      {drawerTenant && (
-        <TenantDrawer
-          tenant={drawerTenant}
-          onClose={() => setDrawerTenant(null)}
-          onEdit={(t) => {
-            setDrawerTenant(null);
-            setEditingTenant(t);
-          }}
-          onManageSub={(t) => {
-            setDrawerTenant(null);
-            setSubModalInitialMode("extend");
-            setSubModalTenant(t);
-          }}
-          onManualActivate={(t) => {
-            setDrawerTenant(null);
-            setSubModalInitialMode("manual_activate");
-            setSubModalTenant(t);
-          }}
-          onManageTeam={(t) => {
-            setDrawerTenant(null);
-            setUsersModalTenant(t);
-          }}
-          onBlock={(t) => {
-            setDrawerTenant(null);
-            setBlockModalTenant(t);
-          }}
-          onUnblock={(t) => {
-            setDrawerTenant(null);
-            handleStatusChange(t.id, "unblock", t.tenantName || t.email);
-          }}
+      {/* Interactive KPI Cards */}
+      <div className="shrink-0">
+        <TenantStatsStrip
+          stats={stats}
+          loading={statsLoading}
+          activeStat={activeQuickStat}
+          onStatClick={handleStatClick}
         />
-      )}
+      </div>
 
-      {/* ── Modals ── */}
-      {isCreateOpen && (
-        <CreateTenantModal
-          isOpen
-          plans={plans}
-          onClose={() => setIsCreateOpen(false)}
-          onSave={async (payload) => {
-            const ok = await handleCreateTenant(payload);
-            if (ok) setIsCreateOpen(false);
-            return ok;
+      {/* Search & Filter Toolbar */}
+      <div className="shrink-0">
+        <TenantFilters
+          searchText={searchText}
+          onSearchChange={setSearchText}
+          filters={filters}
+          onFilterChange={(key, val) => {
+            setActiveQuickStat(null);
+            updateFilter(key, val);
           }}
+          onClearFilters={handleResetAll}
+          activeFiltersCount={activeFiltersCount}
+          hasActiveFilters={hasActiveFilters}
         />
-      )}
+      </div>
 
-      {editingTenant && (
-        <EditTenantModal
-          isOpen
-          tenant={editingTenant}
-          plans={plans}
-          onClose={() => setEditingTenant(null)}
-          onSave={async (id, payload) => {
-            const ok = await handleUpdateTenant(id, payload);
-            if (ok) setEditingTenant(null);
-            return ok;
-          }}
-        />
-      )}
-
-      {subModalTenant && (
-        <ManageSubscriptionModal
-          isOpen
-          tenant={subModalTenant}
-          initialMode={subModalInitialMode}
-          plans={plans}
-          onClose={() => setSubModalTenant(null)}
-          onSave={handleSubscriptionAction}
-        />
-      )}
-
-      {usersModalTenant && (
-        <TeamUsersModal
-          isOpen
-          tenant={
-            tenants.find((t) => t.id === usersModalTenant.id) || usersModalTenant
-          }
-          onClose={() => setUsersModalTenant(null)}
-          onToggleUserActivation={handleToggleUserActivation}
-        />
-      )}
-
-      {blockModalTenant && (
-        <BlockReasonModal
-          isOpen
-          tenant={blockModalTenant}
-          onClose={() => setBlockModalTenant(null)}
-          onConfirm={(reason) => {
-            const name = blockModalTenant.tenantName || blockModalTenant.email;
-            const id = blockModalTenant.id;
-            setBlockModalTenant(null);
-            handleStatusChange(id, "block", name, reason);
-          }}
-        />
-      )}
-
-      {/* ── Toast ── */}
-      {toastMessage && (
+      {/* Toast Notification Banner */}
+      {toast && (
         <div
-          className={`fixed top-5 right-5 z-[100] px-4 py-3 rounded-xl text-xs font-semibold shadow-xl border animate-in fade-in slide-in-from-top-2 duration-150 ${
-            toastMessage.type === "error"
-              ? "bg-rose-50 text-rose-700 border-rose-200"
-              : toastMessage.type === "warning"
-                ? "bg-amber-50 text-amber-700 border-amber-200"
-                : "bg-emerald-50 text-emerald-700 border-emerald-200"
+          className={`shrink-0 flex items-center justify-between px-4 py-2.5 rounded-xl text-xs border shadow-sm transition-all ${
+            toast.type === 'error'
+              ? 'bg-rose-50/95 border-rose-200 text-rose-800'
+              : 'bg-emerald-50/95 border-emerald-200 text-emerald-800'
           }`}
         >
-          {toastMessage.text}
+          <div className="flex items-center gap-2.5">
+            {toast.type === 'error' ? (
+              <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+            )}
+            <div>
+              <span className="font-semibold">{toast.title}</span>
+              {toast.message && <span className="ml-1.5 opacity-90">{toast.message}</span>}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={dismissToast}
+            className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-black/5 transition-colors"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
+
+      {/* Server Error Banner */}
+      {error && !toast && (
+        <div className="shrink-0 flex items-center gap-2.5 px-4 py-2.5 rounded-xl text-xs bg-rose-50 border border-rose-200 text-rose-700 shadow-2xs">
+          <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {/* Elevated Table Container */}
+      <div className="flex-1 min-h-0 bg-white rounded-xl border border-slate-200/85 flex flex-col overflow-hidden shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)]">
+        <TenantsTable
+          tenants={tenants}
+          loading={loading}
+          currentPage={currentPage}
+          setCurrentPage={setCurrentPage}
+          rowsPerPage={rowsPerPage}
+          totalItems={pagination.total}
+          sortConfig={sortConfig}
+          onSortChange={handleSortChange}
+          onRowClick={openTenantDetail}
+          onEdit={(tenant) => setEditingTenant(tenant)}
+          onForceLogout={(tenant) => handleForceLogout(tenant.id)}
+          onBlock={(tenant) => setBlockingTenant(tenant)}
+          onUnblock={(tenant) => handleUnblockTenant(tenant.id)}
+          onDelete={(tenant) => setDeletingTenant(tenant)}
+          hasActiveFilters={hasActiveFilters}
+          onClearFilters={handleResetAll}
+        />
+      </div>
+
+      {/* Modals */}
+      <CreateTenantModal
+        isOpen={isCreateOpen}
+        onClose={() => setIsCreateOpen(false)}
+        onTenantCreated={(newTenant) => {
+          refreshAll();
+          if (newTenant) {
+            openTenantDetail(newTenant);
+          }
+        }}
+      />
+
+      <EditTenantModal
+        isOpen={!!editingTenant}
+        tenant={editingTenant}
+        onClose={() => setEditingTenant(null)}
+        onTenantUpdated={() => {
+          refreshAll();
+          setEditingTenant(null);
+        }}
+      />
+
+      <BlockReasonModal
+        isOpen={!!blockingTenant}
+        tenant={blockingTenant}
+        onClose={() => setBlockingTenant(null)}
+        onBlocked={() => {
+          refreshAll();
+          setBlockingTenant(null);
+        }}
+      />
+
+      <DeleteTenantModal
+        isOpen={!!deletingTenant}
+        tenant={deletingTenant}
+        onClose={() => setDeletingTenant(null)}
+        onDeleted={() => {
+          refreshAll();
+          setDeletingTenant(null);
+        }}
+      />
+
+      <TenantDetailModal
+        isOpen={isDetailOpen}
+        tenant={selectedTenant}
+        loading={detailLoading}
+        onClose={closeTenantDetail}
+        onEdit={(tenant) => {
+          closeTenantDetail();
+          setEditingTenant(tenant);
+        }}
+        onBlock={(tenant) => {
+          closeTenantDetail();
+          setBlockingTenant(tenant);
+        }}
+        onUnblock={async (id) => {
+          await handleUnblockTenant(id);
+        }}
+        onDelete={(tenant) => {
+          closeTenantDetail();
+          setDeletingTenant(tenant);
+        }}
+        onForceLogout={handleForceLogout}
+        onRevealTempPassword={handleRevealTempPassword}
+        onRegenerateTempPassword={handleRegenerateTempPassword}
+        onToggleAgentStatus={handleToggleAgentStatus}
+      />
     </div>
   );
 }

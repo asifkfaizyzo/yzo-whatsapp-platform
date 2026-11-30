@@ -1,99 +1,123 @@
 // admin-web/src/pages/Tenants/comps/TenantBadges.jsx (do not remove this comment)
-import React from "react";
+import React from 'react';
+import { Repeat } from 'lucide-react';
+import { TABLE_CONFIG } from '../../../config/tableConfig';
+import {
+  ACCOUNT_STATUS_META,
+  ONBOARDING_STATUS_META,
+  SUBSCRIPTION_STATE_META,
+  AUTOPAY_STATUS_META,
+  BILLING_CYCLE_LABELS,
+} from '../tenant.constants';
 
-export function PlanBadge({ planName, plan }) {
-  const name = planName || (typeof plan === "string" ? plan : plan?.name) || "Free";
-  const lower = name.toLowerCase();
+const { badges } = TABLE_CONFIG.styles;
 
-  let style = "bg-slate-100 text-slate-700 border-slate-200";
-  if (lower.includes("starter")) {
-    style = "bg-blue-50 text-blue-700 border-blue-200";
-  } else if (lower.includes("pro")) {
-    style = "bg-indigo-50 text-indigo-700 border-indigo-200";
-  } else if (lower.includes("business")) {
-    style = "bg-purple-50 text-purple-700 border-purple-200";
-  } else if (lower.includes("enterprise")) {
-    style = "bg-amber-50 text-amber-700 border-amber-200";
-  }
-
-  return (
-    <span
-      className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold border ${style}`}
-    >
-      {name}
-    </span>
-  );
-}
-
-export function SubscriptionStatusBadge({ status }) {
-  const s = (status || "").toLowerCase();
-  let badgeStyle = "bg-slate-100 text-slate-600 border-slate-200";
-  let label = s ? s.charAt(0).toUpperCase() + s.slice(1) : "Inactive";
-
-  if (s === "active") {
-    badgeStyle = "bg-emerald-50 text-emerald-700 border-emerald-200";
-    label = "Active";
-  } else if (s === "trialing") {
-    badgeStyle = "bg-violet-50 text-violet-700 border-violet-200";
-    label = "Trialing";
-  } else if (s === "cancelling" || s === "canceled" || s === "expired") {
-    badgeStyle = "bg-rose-50 text-rose-700 border-rose-200";
-    label = s === "cancelling" ? "Cancelling" : "Expired";
-  } else if (s === "paused") {
-    badgeStyle = "bg-amber-50 text-amber-700 border-amber-200";
-    label = "Paused";
-  } else if (s === "pending") {
-    badgeStyle = "bg-sky-50 text-sky-700 border-sky-200";
-    label = "Pending";
-  }
+export const ToneBadge = ({
+  tone = 'slate',
+  dot = true,
+  icon: Icon = null,
+  children,
+  className = '',
+}) => {
+  const toneClass = badges.tones[tone] || badges.tones.slate;
+  const dotClass = badges.dots[tone] || badges.dots.slate;
 
   return (
-    <span
-      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border ${badgeStyle}`}
-    >
-      {label}
+    <span className={`${badges.base} ${toneClass} ${className}`.trim()}>
+      {dot && <span className={`${badges.dot} ${dotClass}`} />}
+      {Icon && <Icon size={11} className="flex-shrink-0" />}
+      <span>{children}</span>
     </span>
   );
-}
+};
 
-export function AccountStatusBadge({ status }) {
-  const s = (status || "").toUpperCase();
-  let dotColor = "bg-slate-400";
-  let textColor = "text-slate-600";
-  let bg = "bg-slate-50 border-slate-200";
+export const AccountStatusBadge = ({ status }) => {
+  const key = (status || 'ACTIVE').toUpperCase();
+  const meta = ACCOUNT_STATUS_META[key] || { label: key, tone: 'slate' };
+  return <ToneBadge tone={meta.tone}>{meta.label}</ToneBadge>;
+};
 
-  if (s === "ACTIVE") {
-    dotColor = "bg-emerald-500";
-    textColor = "text-emerald-700";
-    bg = "bg-emerald-50/60 border-emerald-200/80";
-  } else if (s === "PENDING") {
-    dotColor = "bg-amber-500";
-    textColor = "text-amber-700";
-    bg = "bg-amber-50/60 border-amber-200/80";
-  } else if (s === "BLOCKED") {
-    dotColor = "bg-rose-500";
-    textColor = "text-rose-700";
-    bg = "bg-rose-50/60 border-rose-200/80";
-  } else if (s === "SUSPENDED" || s === "INACTIVE") {
-    dotColor = "bg-slate-400";
-    textColor = "text-slate-600";
-    bg = "bg-slate-100 border-slate-200";
+export const OnboardingStatusBadge = ({ status }) => {
+  const key = (status || 'PENDING').toUpperCase();
+  const meta = ONBOARDING_STATUS_META[key] || { label: key, tone: 'slate' };
+  return <ToneBadge tone={meta.tone}>{meta.label}</ToneBadge>;
+};
+
+export const SubscriptionStatusBadge = ({ state, inGrace = false }) => {
+  const effectiveKey = inGrace
+    ? 'GRACE_PERIOD'
+    : (state || 'NONE').toUpperCase();
+  const meta = SUBSCRIPTION_STATE_META[effectiveKey] || {
+    label: effectiveKey,
+    tone: 'slate',
+  };
+  return <ToneBadge tone={meta.tone}>{meta.label}</ToneBadge>;
+};
+
+export const AutoPayBadge = ({ status }) => {
+  const key = (status || 'NOT_APPLICABLE').toUpperCase();
+  const meta = AUTOPAY_STATUS_META[key] || { label: key, tone: 'slate' };
+  return (
+    <ToneBadge tone={meta.tone} dot={false} icon={Repeat}>
+      {meta.label}
+    </ToneBadge>
+  );
+};
+
+export const PlanBadge = ({ subscription, autopayStatus }) => {
+  if (!subscription || !subscription.planName) {
+    return (
+      <ToneBadge tone="slate" dot={false}>
+        Unassigned
+      </ToneBadge>
+    );
   }
+
+  const stateKey = subscription.inGrace
+    ? 'GRACE_PERIOD'
+    : (subscription.state || 'NONE').toUpperCase();
+  const meta = SUBSCRIPTION_STATE_META[stateKey] || SUBSCRIPTION_STATE_META.NONE;
+  const cycle =
+    BILLING_CYCLE_LABELS[subscription.billingCycle] ||
+    subscription.billingCycle;
+
+  const normalizedAutopay = (autopayStatus || '').toUpperCase();
+  const showAutopay =
+    normalizedAutopay && normalizedAutopay !== 'NOT_APPLICABLE';
+  const autopayMeta = AUTOPAY_STATUS_META[normalizedAutopay];
 
   return (
-    <span
-      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-semibold border ${bg} ${textColor}`}
-    >
-      <span className={`w-1.5 h-1.5 rounded-full ${dotColor}`} />
-      <span>{s}</span>
-    </span>
-  );
-}
+    <div className="flex flex-col items-start gap-1 min-w-0">
+      <div className="flex items-center gap-1.5 flex-wrap">
+        <ToneBadge tone={meta.tone}>
+          <span className="truncate max-w-[130px] font-semibold">
+            {subscription.planName}
+          </span>
+        </ToneBadge>
 
-export function StatusBadge({ status, isActive }) {
-  let accStatus = status;
-  if (!accStatus) {
-    accStatus = isActive === false ? "SUSPENDED" : isActive ? "ACTIVE" : "INACTIVE";
+        {showAutopay && autopayMeta && (
+          <span
+            title={autopayMeta.label}
+            className={`inline-flex items-center gap-1 px-1.5 py-[2px] rounded text-[10px] font-medium border ${
+              badges.tones[autopayMeta.tone] || badges.tones.slate
+            }`}
+          >
+            <Repeat size={10} />
+            <span>{autopayMeta.label.replace('AutoPay ', '')}</span>
+          </span>
+        )}
+      </div>
+
+      <span className="text-[11px] text-slate-400 pl-0.5 truncate">
+        {cycle ? `${cycle} · ${meta.label}` : meta.label}
+      </span>
+    </div>
+  );
+};
+
+export const StatusBadge = ({ status, tenant }) => {
+  if (tenant?.account?.status) {
+    return <AccountStatusBadge status={tenant.account.status} />;
   }
-  return <AccountStatusBadge status={accStatus} />;
-}
+  return <AccountStatusBadge status={status} />;
+};

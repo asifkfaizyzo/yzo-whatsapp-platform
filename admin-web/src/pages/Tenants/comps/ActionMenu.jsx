@@ -1,229 +1,213 @@
 // admin-web/src/pages/Tenants/comps/ActionMenu.jsx (do not remove this comment)
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
+import { motion, AnimatePresence } from 'framer-motion';
 import {
-  MoreVertical,
+  MoreHorizontal,
   Eye,
-  Edit2,
-  Users2,
-  PlusCircle,
-  CreditCard,
-  Clock,
-  PauseCircle,
-  PlayCircle,
-  XCircle,
-  Power,
+  Pencil,
+  LogOut,
+  ShieldBan,
   ShieldCheck,
-  ShieldAlert,
   Trash2,
-} from "lucide-react";
+} from 'lucide-react';
 
-export default function ActionMenu({
+const ActionMenu = ({
   tenant,
-  onViewDetails,
+  onView,
   onEdit,
-  onManualActivate,
-  onManageSub,
-  onViewUsers,
-  onExtendSub,
-  onToggleSubPause,
-  onExpireSub,
-  onSuspend,
-  onActivate,
-  onApprove,
+  onForceLogout,
   onBlock,
   onUnblock,
   onDelete,
-}) {
+}) => {
   const [isOpen, setIsOpen] = useState(false);
+  const [position, setPosition] = useState(null);
+  const triggerRef = useRef(null);
   const menuRef = useRef(null);
 
-  useEffect(() => {
-    function handleClickOutside(event) {
-      if (menuRef.current && !menuRef.current.contains(event.target)) {
-        setIsOpen(false);
-      }
-    }
-    if (isOpen) {
-      document.addEventListener("mousedown", handleClickOutside);
-    }
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-    };
-  }, [isOpen]);
+  const accountStatus = (tenant?.account?.status || 'ACTIVE').toUpperCase();
+  const isBlocked = accountStatus === 'BLOCKED';
+  const isDeleted = accountStatus === 'DELETED';
 
-  const handleAction = (e, actionFn) => {
+  const updatePosition = useCallback(() => {
+    if (!triggerRef.current) return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    const viewportHeight = window.innerHeight;
+    const viewportWidth = window.innerWidth;
+    const MENU_WIDTH = 210;
+    const MENU_HEIGHT = 240;
+    const MARGIN = 6;
+
+    const spaceBelow = viewportHeight - rect.bottom - MARGIN;
+    const openUpward = spaceBelow < MENU_HEIGHT && rect.top > spaceBelow;
+    const left = Math.max(
+      8,
+      Math.min(rect.right - MENU_WIDTH, viewportWidth - MENU_WIDTH - 8)
+    );
+
+    setPosition({
+      width: MENU_WIDTH,
+      left,
+      ...(openUpward
+        ? { bottom: viewportHeight - rect.top + MARGIN, top: 'auto' }
+        : { top: rect.bottom + MARGIN, bottom: 'auto' }),
+    });
+  }, []);
+
+  const handleToggle = (e) => {
     e.stopPropagation();
-    setIsOpen(false);
-    if (actionFn) actionFn();
+    if (!isOpen) updatePosition();
+    setIsOpen((prev) => !prev);
   };
 
-  const isBlocked = tenant?.status === "BLOCKED" || tenant?.isBlocked;
-  const isPending = tenant?.status === "PENDING";
-  const isSuspended = tenant?.status === "SUSPENDED" || tenant?.isActive === false;
-  const subStatus = (tenant?.subscriptionStatus || tenant?.subscription?.status || "").toLowerCase();
-  const isPaused = subStatus === "paused";
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleClickOutside = (e) => {
+      if (
+        triggerRef.current &&
+        !triggerRef.current.contains(e.target) &&
+        menuRef.current &&
+        !menuRef.current.contains(e.target)
+      ) {
+        setIsOpen(false);
+      }
+    };
+    const handleScroll = () => setIsOpen(false);
+    const handleResize = () => updatePosition();
+
+    document.addEventListener('mousedown', handleClickOutside);
+    window.addEventListener('scroll', handleScroll, true);
+    window.addEventListener('resize', handleResize);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('scroll', handleScroll, true);
+      window.removeEventListener('resize', handleResize);
+    };
+  }, [isOpen, updatePosition]);
+
+  const runAction = (e, callback) => {
+    e.stopPropagation();
+    setIsOpen(false);
+    callback?.(tenant);
+  };
+
+  const menu = createPortal(
+    <AnimatePresence>
+      {isOpen && position && (
+        <motion.div
+          ref={menuRef}
+          initial={{ opacity: 0, scale: 0.95, y: -4 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          exit={{ opacity: 0, scale: 0.95, y: -4 }}
+          transition={{ duration: 0.12, ease: 'easeOut' }}
+          onClick={(e) => e.stopPropagation()}
+          className="fixed z-[9999] bg-white border border-slate-200/90 rounded-2xl shadow-[0_12px_32px_-4px_rgba(15,23,42,0.14)] p-1.5 text-xs overflow-hidden"
+          style={{
+            top: position.top,
+            bottom: position.bottom,
+            left: position.left,
+            width: position.width,
+          }}
+        >
+          {/* Context Header so admin knows which organization they clicked */}
+          <div className="px-2.5 py-1.5 mb-1 border-b border-slate-100">
+            <p className="font-semibold text-slate-800 truncate">
+              {tenant?.tenantName || 'Organization'}
+            </p>
+            <p className="text-[10.5px] text-slate-400 truncate">
+              {tenant?.email || `@${tenant?.username || 'tenant'}`}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={(e) => runAction(e, onView)}
+            className="w-full px-2.5 py-2 rounded-xl text-left flex items-center gap-2.5 font-medium text-slate-700 hover:bg-[#125FE2]/[0.08] hover:text-[#125FE2] transition-colors"
+          >
+            <Eye size={14} className="text-slate-400" />
+            <span>View Details</span>
+          </button>
+
+          {!isDeleted && (
+            <button
+              type="button"
+              onClick={(e) => runAction(e, onEdit)}
+              className="w-full px-2.5 py-2 rounded-xl text-left flex items-center gap-2.5 font-medium text-slate-700 hover:bg-slate-100/80 transition-colors"
+            >
+              <Pencil size={14} className="text-slate-400" />
+              <span>Edit Profile</span>
+            </button>
+          )}
+
+          {!isDeleted && (
+            <button
+              type="button"
+              onClick={(e) => runAction(e, onForceLogout)}
+              className="w-full px-2.5 py-2 rounded-xl text-left flex items-center gap-2.5 font-medium text-slate-700 hover:bg-slate-100/80 transition-colors"
+            >
+              <LogOut size={14} className="text-slate-400" />
+              <span>Force Sign Out</span>
+            </button>
+          )}
+
+          <div className="my-1 border-t border-slate-100" />
+
+          {!isDeleted &&
+            (isBlocked ? (
+              <button
+                type="button"
+                onClick={(e) => runAction(e, onUnblock)}
+                className="w-full px-2.5 py-2 rounded-xl text-left flex items-center gap-2.5 font-medium text-emerald-700 hover:bg-emerald-50 transition-colors"
+              >
+                <ShieldCheck size={14} className="text-emerald-600" />
+                <span>Unblock Account</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={(e) => runAction(e, onBlock)}
+                className="w-full px-2.5 py-2 rounded-xl text-left flex items-center gap-2.5 font-medium text-amber-700 hover:bg-amber-50 transition-colors"
+              >
+                <ShieldBan size={14} className="text-amber-600" />
+                <span>Block Account</span>
+              </button>
+            ))}
+
+          <button
+            type="button"
+            onClick={(e) => runAction(e, onDelete)}
+            className="w-full px-2.5 py-2 rounded-xl text-left flex items-center gap-2.5 font-medium text-rose-600 hover:bg-rose-50 transition-colors"
+          >
+            <Trash2 size={14} className="text-rose-500" />
+            <span>
+              {isDeleted ? 'Permanently Delete' : 'Delete Organization'}
+            </span>
+          </button>
+        </motion.div>
+      )}
+    </AnimatePresence>,
+    document.body
+  );
 
   return (
-    <div className="relative inline-block text-left" ref={menuRef}>
+    <>
       <button
+        ref={triggerRef}
         type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          setIsOpen(!isOpen);
-        }}
-        className="p-1.5 rounded-lg border border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-slate-500 hover:text-slate-800 transition cursor-pointer"
-        title="More Actions"
+        onClick={handleToggle}
+        className={`p-1.5 rounded-xl transition-all ${
+          isOpen
+            ? 'bg-[#125FE2] text-white shadow-xs'
+            : 'text-slate-400 hover:text-slate-700 hover:bg-slate-100'
+        }`}
+        title="Actions"
       >
-        <MoreVertical size={14} />
+        <MoreHorizontal size={16} />
       </button>
-
-      {isOpen && (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="absolute right-0 mt-1 w-56 rounded-xl bg-white shadow-xl border border-slate-100 z-50 py-1 divide-y divide-slate-100 text-xs animate-in fade-in zoom-in-95 duration-100"
-        >
-          {/* Main Info Actions */}
-          <div className="py-1">
-            <button
-              onClick={(e) => handleAction(e, onViewDetails)}
-              className="w-full text-left px-3.5 py-2 text-slate-700 hover:bg-slate-50 flex items-center gap-2 font-medium cursor-pointer"
-            >
-              <Eye size={13} className="text-slate-400" />
-              <span>View Full Details</span>
-            </button>
-            <button
-              onClick={(e) => handleAction(e, onEdit)}
-              className="w-full text-left px-3.5 py-2 text-slate-700 hover:bg-slate-50 flex items-center gap-2 font-medium cursor-pointer"
-            >
-              <Edit2 size={13} className="text-slate-400" />
-              <span>Edit Organization</span>
-            </button>
-            <button
-              onClick={(e) => handleAction(e, onViewUsers)}
-              className="w-full text-left px-3.5 py-2 text-slate-700 hover:bg-slate-50 flex items-center gap-2 font-medium cursor-pointer"
-            >
-              <Users2 size={13} className="text-slate-400" />
-              <span>Manage Team / Users</span>
-            </button>
-          </div>
-
-          {/* Subscription & Plans */}
-          <div className="py-1">
-            <button
-              onClick={(e) => handleAction(e, onManualActivate)}
-              className="w-full text-left px-3.5 py-2 text-indigo-600 hover:bg-indigo-50 flex items-center gap-2 font-semibold cursor-pointer"
-            >
-              <PlusCircle size={13} />
-              <span>Manual Plan Activation</span>
-            </button>
-            <button
-              onClick={(e) => handleAction(e, onManageSub)}
-              className="w-full text-left px-3.5 py-2 text-slate-700 hover:bg-slate-50 flex items-center gap-2 font-medium cursor-pointer"
-            >
-              <CreditCard size={13} className="text-slate-400" />
-              <span>Manage Subscription</span>
-            </button>
-            <button
-              onClick={(e) => handleAction(e, () => onExtendSub?.(7))}
-              className="w-full text-left px-3.5 py-2 text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
-            >
-              <Clock size={13} className="text-emerald-500" />
-              <span>Quick Extend +7 Days</span>
-            </button>
-            <button
-              onClick={(e) => handleAction(e, () => onExtendSub?.(30))}
-              className="w-full text-left px-3.5 py-2 text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
-            >
-              <Clock size={13} className="text-emerald-600" />
-              <span>Quick Extend +30 Days</span>
-            </button>
-            {isPaused ? (
-              <button
-                onClick={(e) => handleAction(e, () => onToggleSubPause?.("resume"))}
-                className="w-full text-left px-3.5 py-2 text-amber-600 hover:bg-amber-50 flex items-center gap-2 font-medium cursor-pointer"
-              >
-                <PlayCircle size={13} />
-                <span>Resume Subscription</span>
-              </button>
-            ) : (
-              <button
-                onClick={(e) => handleAction(e, () => onToggleSubPause?.("pause"))}
-                className="w-full text-left px-3.5 py-2 text-amber-600 hover:bg-amber-50 flex items-center gap-2 font-medium cursor-pointer"
-              >
-                <PauseCircle size={13} />
-                <span>Pause Subscription</span>
-              </button>
-            )}
-            <button
-              onClick={(e) => handleAction(e, onExpireSub)}
-              className="w-full text-left px-3.5 py-2 text-rose-600 hover:bg-rose-50 flex items-center gap-2 cursor-pointer"
-            >
-              <XCircle size={13} />
-              <span>Force Expire Sub</span>
-            </button>
-          </div>
-
-          {/* Account & Approvals */}
-          <div className="py-1">
-            {isPending && (
-              <button
-                onClick={(e) => handleAction(e, onApprove)}
-                className="w-full text-left px-3.5 py-2 text-emerald-600 hover:bg-emerald-50 flex items-center gap-2 font-semibold cursor-pointer"
-              >
-                <ShieldCheck size={13} />
-                <span>Approve Tenant</span>
-              </button>
-            )}
-
-            {isSuspended ? (
-              <button
-                onClick={(e) => handleAction(e, onActivate)}
-                className="w-full text-left px-3.5 py-2 text-emerald-600 hover:bg-emerald-50 flex items-center gap-2 font-medium cursor-pointer"
-              >
-                <Power size={13} />
-                <span>Activate Account</span>
-              </button>
-            ) : (
-              <button
-                onClick={(e) => handleAction(e, onSuspend)}
-                className="w-full text-left px-3.5 py-2 text-amber-600 hover:bg-amber-50 flex items-center gap-2 font-medium cursor-pointer"
-              >
-                <Power size={13} />
-                <span>Suspend Account</span>
-              </button>
-            )}
-
-            {isBlocked ? (
-              <button
-                onClick={(e) => handleAction(e, onUnblock)}
-                className="w-full text-left px-3.5 py-2 text-emerald-600 hover:bg-emerald-50 flex items-center gap-2 font-medium cursor-pointer"
-              >
-                <ShieldCheck size={13} />
-                <span>Unblock Tenant</span>
-              </button>
-            ) : (
-              <button
-                onClick={(e) => handleAction(e, onBlock)}
-                className="w-full text-left px-3.5 py-2 text-rose-600 hover:bg-rose-50 flex items-center gap-2 font-medium cursor-pointer"
-              >
-                <ShieldAlert size={13} />
-                <span>Block Tenant</span>
-              </button>
-            )}
-          </div>
-
-          {/* Danger Zone */}
-          <div className="py-1">
-            <button
-              onClick={(e) => handleAction(e, onDelete)}
-              className="w-full text-left px-3.5 py-2 text-rose-600 hover:bg-rose-50 flex items-center gap-2 font-semibold cursor-pointer"
-            >
-              <Trash2 size={13} />
-              <span>Delete Tenant</span>
-            </button>
-          </div>
-        </div>
-      )}
-    </div>
+      {menu}
+    </>
   );
-}
+};
+
+export default ActionMenu;

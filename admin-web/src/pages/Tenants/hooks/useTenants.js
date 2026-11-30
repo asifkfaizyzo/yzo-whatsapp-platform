@@ -1,378 +1,402 @@
 // admin-web/src/pages/Tenants/hooks/useTenants.js (do not remove this comment)
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import useDynamicRowCount from '../../../hooks/useDynamicRowCount';
 import {
-  fetchTenants as fetchTenantsApi,
-  registerTenant as registerTenantApi,
-  updateTenant as updateTenantApi,
-  approveTenant as approveTenantApi,
-  blockTenant as blockTenantApi,
-  unblockTenant as unblockTenantApi,
-  deactivateTenant as deactivateTenantApi,
-  reactivateTenant as reactivateTenantApi,
-  deleteTenant as deleteTenantApi,
-  deactivateUser as deactivateUserApi,
-  reactivateUser as reactivateUserApi,
-} from "../../../api/tenants";
-import { getPlans } from "../../../api/plan";
-import {
-  getSubscriptionStatus,
-  getTenantAccountStatus,
-  getPlanLabel,
-} from "../tenant.constants";
+  fetchTenants,
+  getTenantStats,
+  getTenantById,
+  createTenant,
+  updateTenant,
+  blockTenant,
+  unblockTenant,
+  deleteTenant,
+  revealTempPassword,
+  regenerateTempPassword,
+  forceLogoutTenant,
+  deactivateUser,
+  reactivateUser,
+} from '../../../api/tenants';
 
-export function useTenants() {
-  const [rawTenants, setRawTenants] = useState([]);
-  const [plans, setPlans] = useState([]);
+const INITIAL_FILTERS = {
+  account: '',
+  subscription: '',
+  onboarding: '',
+  autopay: '',
+  createdFrom: '',
+  createdTo: '',
+  expiringWithinDays: '',
+  neverLoggedIn: false,
+};
+
+export const useTenants = () => {
+  const rowsPerPage = useDynamicRowCount();
+
+  // Pagination & Sort
+  const [currentPage, setCurrentPage] = useState(1);
+  const [searchText, setSearchText] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [filters, setFilters] = useState(INITIAL_FILTERS);
+  const [sortConfig, setSortConfig] = useState({
+    sortBy: 'createdAt',
+    sortOrder: 'desc',
+  });
+
+  // Server Data
+  const [tenants, setTenants] = useState([]);
+  const [pagination, setPagination] = useState({
+    page: 1,
+    limit: rowsPerPage,
+    total: 0,
+    totalPages: 1,
+  });
+  const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [modalLoading, setModalLoading] = useState(false);
-  const [error, setError] = useState("");
-  const [toastMessage, setToastMessage] = useState(null);
-  const toastTimer = useRef(null);
+  const [statsLoading, setStatsLoading] = useState(true);
+  const [error, setError] = useState(null);
 
-  // Filters & pagination
-  const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState("All");
-  const [planFilter, setPlanFilter] = useState("");
-  const [subStatusFilter, setSubStatusFilter] = useState("");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
+  // Selected Tenant & Modals
+  const [selectedTenant, setSelectedTenant] = useState(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [isDetailOpen, setIsDetailOpen] = useState(false);
+  const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [isEditOpen, setIsEditOpen] = useState(false);
+  const [isBlockOpen, setIsBlockOpen] = useState(false);
+  const [isDeleteOpen, setIsDeleteOpen] = useState(false);
 
-  const showToast = useCallback((text, type = "success") => {
-    setToastMessage({ text, type });
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToastMessage(null), 4000);
+  // Lightweight Toast State
+  const [toast, setToast] = useState(null);
+  const toastTimerRef = useRef(null);
+
+  const showToast = useCallback((type, title, message = '') => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToast({ type, title, message });
+    toastTimerRef.current = setTimeout(() => {
+      setToast(null);
+    }, 3500);
   }, []);
 
-  useEffect(() => () => toastTimer.current && clearTimeout(toastTimer.current), []);
-
-  // ── Data fetching ──────────────────────────────────────────────────────────
-  // silent = true refreshes without replacing the table with the spinner
-  const load = useCallback(async (silent) => {
-    if (!silent) setLoading(true);
-    setError("");
-    try {
-      const [tenantsRes, plansRes] = await Promise.all([
-        fetchTenantsApi(),
-        getPlans(),
-      ]);
-
-      if (tenantsRes.success && tenantsRes.data?.tenants) {
-        setRawTenants(tenantsRes.data.tenants);
-      } else if (tenantsRes.success && Array.isArray(tenantsRes.data)) {
-        setRawTenants(tenantsRes.data);
-      } else {
-        setError(tenantsRes.message || "Failed to load tenants data.");
-      }
-
-      if (plansRes?.success && plansRes.data) {
-        setPlans(Array.isArray(plansRes.data) ? plansRes.data : []);
-      }
-    } catch (err) {
-      console.error(err);
-      setError("Connection error while loading tenants data.");
-    } finally {
-      setLoading(false);
-    }
+  const dismissToast = useCallback(() => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToast(null);
   }, []);
 
-  // No arguments on purpose: safe to use directly as onClick={fetchTenants}
-  const fetchTenants = useCallback(() => load(false), [load]);
-  const refresh = useCallback(() => load(true), [load]);
+  // Debounce search text
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchText.trim());
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchText]);
+
+  // Reset to page 1 when filters, search, or sort change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [debouncedSearch, filters, sortConfig, rowsPerPage]);
+
+  // Active filter count
+  const activeFiltersCount = useMemo(() => {
+    return Object.entries(filters).filter(([, val]) => Boolean(val)).length;
+  }, [filters]);
+
+  const hasActiveFilters = useMemo(() => {
+    return activeFiltersCount > 0 || searchText.trim().length > 0;
+  }, [activeFiltersCount, searchText]);
+
+  // Load Tenant List
+  const loadTenants = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+
+    const res = await fetchTenants({
+      page: currentPage,
+      limit: rowsPerPage,
+      search: debouncedSearch || undefined,
+      account: filters.account || undefined,
+      subscription: filters.subscription || undefined,
+      onboarding: filters.onboarding || undefined,
+      autopay: filters.autopay || undefined,
+      createdFrom: filters.createdFrom || undefined,
+      createdTo: filters.createdTo || undefined,
+      expiringWithinDays: filters.expiringWithinDays || undefined,
+      neverLoggedIn: filters.neverLoggedIn ? 'true' : undefined,
+      sortBy: sortConfig.sortBy,
+      sortOrder: sortConfig.sortOrder,
+    });
+
+    if (res.success && res.data) {
+      setTenants(res.data.items || []);
+      setPagination(
+        res.data.pagination || {
+          page: currentPage,
+          limit: rowsPerPage,
+          total: 0,
+          totalPages: 1,
+        }
+      );
+    } else {
+      setError(res.message || 'Failed to load organizations');
+      setTenants([]);
+    }
+
+    setLoading(false);
+  }, [currentPage, rowsPerPage, debouncedSearch, filters, sortConfig]);
+
+  // Load Stats
+  const loadStats = useCallback(async () => {
+    setStatsLoading(true);
+    const res = await getTenantStats();
+    if (res.success && res.data) {
+      setStats(res.data);
+    }
+    setStatsLoading(false);
+  }, []);
 
   useEffect(() => {
-    load(false);
-  }, [load]);
+    loadTenants();
+  }, [loadTenants]);
 
   useEffect(() => {
-    setPage(1);
-  }, [searchQuery, statusFilter, planFilter, subStatusFilter]);
+    loadStats();
+  }, [loadStats]);
 
-  // ── Filtering ──────────────────────────────────────────────────────────────
-  const filteredAll = useMemo(() => {
-    const q = searchQuery.toLowerCase().trim();
+  const refreshAll = useCallback(async () => {
+    await Promise.all([loadTenants(), loadStats()]);
+  }, [loadTenants, loadStats]);
 
-    return rawTenants.filter((tenant) => {
-      if (!tenant) return false;
+  // Filter & Sort Helpers
+  const updateFilter = useCallback((key, value) => {
+    setFilters((prev) => ({ ...prev, [key]: value }));
+  }, []);
 
-      if (q) {
-        const haystack = [
-          tenant.tenantName,
-          tenant.name,
-          tenant.ownerName,
-          tenant.firstName,
-          tenant.lastName,
-          tenant.email,
-          tenant.username,
-          tenant.subdomain,
-          tenant.phone,
-          tenant.id,
-        ]
-          .filter(Boolean)
-          .join(" ")
-          .toLowerCase();
-        if (!haystack.includes(q)) return false;
+  const clearFilters = useCallback(() => {
+    setSearchText('');
+    setDebouncedSearch('');
+    setFilters(INITIAL_FILTERS);
+  }, []);
+
+  const handleSortChange = useCallback((sortByField) => {
+    setSortConfig((prev) => ({
+      sortBy: sortByField,
+      sortOrder: prev.sortBy === sortByField && prev.sortOrder === 'asc' ? 'desc' : 'asc',
+    }));
+  }, []);
+
+  // Detail Fetch & Modal Helpers
+  const reloadSelectedTenant = useCallback(async (tenantId) => {
+    const id = tenantId || selectedTenant?.id;
+    if (!id) return null;
+    setDetailLoading(true);
+    const res = await getTenantById(id);
+    setDetailLoading(false);
+    if (res.success && res.data) {
+      setSelectedTenant(res.data);
+      return res.data;
+    }
+    return null;
+  }, [selectedTenant?.id]);
+
+  const openTenantDetail = useCallback(async (tenantOrId) => {
+    const id = typeof tenantOrId === 'string' ? tenantOrId : tenantOrId?.id;
+    if (!id) return;
+
+    if (typeof tenantOrId === 'object') {
+      setSelectedTenant(tenantOrId);
+    }
+    setIsDetailOpen(true);
+    setDetailLoading(true);
+
+    const res = await getTenantById(id);
+    setDetailLoading(false);
+    if (res.success && res.data) {
+      setSelectedTenant(res.data);
+    } else {
+      showToast('error', 'Failed to load details', res.message);
+    }
+  }, [showToast]);
+
+  const closeTenantDetail = useCallback(() => {
+    setIsDetailOpen(false);
+  }, []);
+
+  // Write Action Handlers
+  const handleCreateTenant = useCallback(async (payload) => {
+    const res = await createTenant(payload);
+    if (res.success) {
+      showToast('success', 'Organization Created', res.message || 'New organization created.');
+      await refreshAll();
+    } else {
+      showToast('error', 'Creation Failed', res.message);
+    }
+    return res;
+  }, [refreshAll, showToast]);
+
+  const handleUpdateTenant = useCallback(async (id, payload) => {
+    const res = await updateTenant(id, payload);
+    if (res.success) {
+      showToast('success', 'Profile Updated', res.message || 'Organization profile saved.');
+      await refreshAll();
+      if (selectedTenant?.id === id) {
+        await reloadSelectedTenant(id);
       }
+    } else {
+      showToast('error', 'Update Failed', res.message);
+    }
+    return res;
+  }, [refreshAll, reloadSelectedTenant, selectedTenant?.id, showToast]);
 
-      const sub = getSubscriptionStatus(tenant);
-      const account = getTenantAccountStatus(tenant);
-
-      if (statusFilter !== "All" && statusFilter !== "ALL") {
-        switch (statusFilter) {
-          case "Active":
-            if (sub !== "active" || account === "BLOCKED") return false;
-            break;
-          case "Trialing":
-            if (sub !== "trialing") return false;
-            break;
-          case "Pending":
-            if (account !== "PENDING") return false;
-            break;
-          case "Cancelling":
-            if (!["cancelling", "canceled", "expired"].includes(sub)) return false;
-            break;
-          case "Paused":
-            if (sub !== "paused") return false;
-            break;
-          case "Blocked":
-            if (account !== "BLOCKED") return false;
-            break;
-          default:
-            break;
-        }
+  const handleBlockTenant = useCallback(async (id, reason) => {
+    const res = await blockTenant(id, reason);
+    if (res.success) {
+      showToast('success', 'Organization Blocked', res.message || 'Access has been blocked.');
+      await refreshAll();
+      if (selectedTenant?.id === id) {
+        await reloadSelectedTenant(id);
       }
+    } else {
+      showToast('error', 'Block Failed', res.message);
+    }
+    return res;
+  }, [refreshAll, reloadSelectedTenant, selectedTenant?.id, showToast]);
 
-      if (planFilter) {
-        if (!getPlanLabel(tenant).toLowerCase().includes(planFilter.toLowerCase())) {
-          return false;
-        }
+  const handleUnblockTenant = useCallback(async (id) => {
+    const res = await unblockTenant(id);
+    if (res.success) {
+      showToast('success', 'Organization Unblocked', res.message || 'Access has been restored.');
+      await refreshAll();
+      if (selectedTenant?.id === id) {
+        await reloadSelectedTenant(id);
       }
+    } else {
+      showToast('error', 'Unblock Failed', res.message);
+    }
+    return res;
+  }, [refreshAll, reloadSelectedTenant, selectedTenant?.id, showToast]);
 
-      if (subStatusFilter) {
-        if (subStatusFilter === "cancelling") {
-          if (!["cancelling", "canceled"].includes(sub)) return false;
-        } else if (sub !== subStatusFilter) {
-          return false;
-        }
+  const handleDeleteTenant = useCallback(async (id, confirmName) => {
+    const res = await deleteTenant(id, confirmName);
+    if (res.success) {
+      showToast('success', 'Organization Deleted', res.message || 'Delete request completed.');
+      setIsDeleteOpen(false);
+      setIsDetailOpen(false);
+      setSelectedTenant(null);
+      await refreshAll();
+    } else {
+      showToast('error', 'Delete Failed', res.message);
+    }
+    return res;
+  }, [refreshAll, showToast]);
+
+  const handleForceLogout = useCallback(async (id, payload = {}) => {
+    const res = await forceLogoutTenant(id, payload);
+    if (res.success) {
+      showToast('success', 'Sessions Revoked', res.message || 'Active sessions have been signed out.');
+    } else {
+      showToast('error', 'Force Sign Out Failed', res.message);
+    }
+    return res;
+  }, [showToast]);
+
+  const handleRevealTempPassword = useCallback(async (id) => {
+    const res = await revealTempPassword(id);
+    if (!res.success) {
+      showToast('error', 'Reveal Failed', res.message);
+    }
+    return res;
+  }, [showToast]);
+
+  const handleRegenerateTempPassword = useCallback(async (id, payload) => {
+    const res = await regenerateTempPassword(id, payload);
+    if (res.success) {
+      showToast('success', 'Password Regenerated', res.message || 'New temporary password generated.');
+      if (selectedTenant?.id === id) {
+        await reloadSelectedTenant(id);
       }
+    } else {
+      showToast('error', 'Regeneration Failed', res.message);
+    }
+    return res;
+  }, [reloadSelectedTenant, selectedTenant?.id, showToast]);
 
-      return true;
-    });
-  }, [rawTenants, searchQuery, statusFilter, planFilter, subStatusFilter]);
+  const handleToggleAgentStatus = useCallback(async (userId, isCurrentlyActive) => {
+    const res = isCurrentlyActive
+      ? await deactivateUser(userId)
+      : await reactivateUser(userId);
 
-  const totalFiltered = filteredAll.length;
-  const totalPages = Math.ceil(totalFiltered / pageSize) || 1;
-
-  const filteredTenants = useMemo(() => {
-    const start = (page - 1) * pageSize;
-    return filteredAll.slice(start, start + pageSize);
-  }, [filteredAll, page, pageSize]);
-
-  // ── Stats (computed on ALL tenants, not the filtered set) ──────────────────
-  const stats = useMemo(() => {
-    const s = {
-      total: rawTenants.length,
-      activeSub: 0,
-      trialing: 0,
-      pending: 0,
-      cancelling: 0,
-      paused: 0,
-      blocked: 0,
-      totalUsers: 0,
-    };
-    rawTenants.forEach((t) => {
-      const sub = getSubscriptionStatus(t);
-      const account = getTenantAccountStatus(t);
-      if (sub === "active" && account !== "BLOCKED") s.activeSub += 1;
-      if (sub === "trialing") s.trialing += 1;
-      if (account === "PENDING") s.pending += 1;
-      if (["cancelling", "canceled", "expired"].includes(sub)) s.cancelling += 1;
-      if (sub === "paused") s.paused += 1;
-      if (account === "BLOCKED") s.blocked += 1;
-      s.totalUsers += t._count?.users ?? t.users?.length ?? 0;
-    });
-    return s;
-  }, [rawTenants]);
-
-  const hasActiveFilters = Boolean(
-    searchQuery || (statusFilter !== "All" && statusFilter !== "ALL") || planFilter || subStatusFilter
-  );
-
-  const resetFilters = () => {
-    setSearchQuery("");
-    setStatusFilter("All");
-    setPlanFilter("");
-    setSubStatusFilter("");
-  };
-
-  // ── Action helper: runs an API call, toasts, refreshes. Returns true/false ──
-  const runAction = async (apiCall, successMsg, failMsg, type = "success") => {
-    try {
-      const res = await apiCall();
-      if (res?.success) {
-        showToast(successMsg, type);
-        await refresh();
-        return true;
+    if (res.success) {
+      showToast(
+        'success',
+        isCurrentlyActive ? 'Agent Deactivated' : 'Agent Reactivated',
+        res.message
+      );
+      if (selectedTenant?.id) {
+        await reloadSelectedTenant(selectedTenant.id);
       }
-      showToast(res?.message || failMsg, "error");
-      return false;
-    } catch (err) {
-      showToast(err?.message || failMsg, "error");
-      return false;
+      await loadTenants();
+    } else {
+      showToast('error', 'Agent Update Failed', res.message);
     }
-  };
-
-  // ── Tenant CRUD ────────────────────────────────────────────────────────────
-  const handleCreateTenant = async (payload) => {
-    setModalLoading(true);
-    const ok = await runAction(
-      () => registerTenantApi(payload),
-      `Tenant "${payload.tenantName}" created successfully!`,
-      "Failed to create tenant."
-    );
-    setModalLoading(false);
-    return ok;
-  };
-
-  const handleUpdateTenant = async (id, payload) => {
-    setModalLoading(true);
-    const ok = await runAction(
-      () => updateTenantApi(id, payload),
-      "Tenant updated successfully!",
-      "Failed to update tenant."
-    );
-    setModalLoading(false);
-    return ok;
-  };
-
-  const handleDeleteTenant = async (id, name) => {
-    if (!window.confirm(`Delete tenant "${name}"? This action cannot be undone.`)) {
-      return false;
-    }
-    return runAction(
-      () => deleteTenantApi(id),
-      `Tenant "${name}" deleted.`,
-      "Failed to delete tenant."
-    );
-  };
-
-  // ── Account status: approve / block / unblock ──────────────────────────────
-  const handleStatusChange = async (id, action, name, reason) => {
-    if (action === "approve") {
-      if (!window.confirm(`Approve tenant "${name}"?`)) return false;
-      return runAction(
-        () => approveTenantApi(id),
-        `Tenant "${name}" approved.`,
-        "Failed to approve tenant."
-      );
-    }
-    if (action === "block") {
-      return runAction(
-        () => blockTenantApi(id, reason),
-        `Tenant "${name}" blocked.`,
-        "Failed to block tenant.",
-        "warning"
-      );
-    }
-    if (action === "unblock") {
-      if (!window.confirm(`Unblock access for tenant "${name}"?`)) return false;
-      return runAction(
-        () => unblockTenantApi(id),
-        `Tenant "${name}" unblocked.`,
-        "Failed to unblock tenant."
-      );
-    }
-    return false;
-  };
-
-  // Suspend / activate account
-  const handleToggleActivation = async (id, isSuspend, name) => {
-    if (isSuspend) {
-      if (!window.confirm(`Suspend account for "${name}"?`)) return false;
-      return runAction(
-        () => deactivateTenantApi(id),
-        `Tenant "${name}" suspended.`,
-        "Failed to suspend tenant.",
-        "warning"
-      );
-    }
-    return runAction(
-      () => reactivateTenantApi(id),
-      `Tenant "${name}" activated.`,
-      "Failed to activate tenant."
-    );
-  };
-
-  // Team member activate / deactivate
-  const handleToggleUserActivation = async (userId, isActive, name) => {
-    if (isActive) {
-      if (!window.confirm(`Deactivate team member "${name}"?`)) return false;
-      return runAction(
-        () => deactivateUserApi(userId),
-        `"${name}" deactivated.`,
-        "Failed to deactivate user.",
-        "warning"
-      );
-    }
-    return runAction(
-      () => reactivateUserApi(userId),
-      `"${name}" reactivated.`,
-      "Failed to reactivate user."
-    );
-  };
-
-  // ── Subscription handlers: STUBS until payloads are confirmed ──────────────
-  const subscriptionNotWired = () => {
-    showToast("Subscription action is not wired to the backend yet.", "error");
-    return false;
-  };
-  const handleSubscriptionAction = async () => subscriptionNotWired();
-  const handleQuickExtend = async () => subscriptionNotWired();
-  const handleToggleSubPause = async () => subscriptionNotWired();
-  const handleForceExpireSub = async () => subscriptionNotWired();
+    return res;
+  }, [loadTenants, reloadSelectedTenant, selectedTenant?.id, showToast]);
 
   return {
-    // Data
-    tenants: rawTenants, // all tenants, unfiltered
-    filteredTenants, // filtered + paginated slice shown in the table
-    totalFiltered,
+    // Table & Pagination State
+    tenants,
+    pagination,
+    currentPage,
+    setCurrentPage,
+    rowsPerPage,
     loading,
     error,
-    stats,
-    plans,
-    modalLoading,
-    toastMessage,
-    setToastMessage,
 
-    // Filters & pagination
-    searchQuery,
-    setSearchQuery,
-    statusFilter,
-    setStatusFilter,
-    planFilter,
-    setPlanFilter,
-    subStatusFilter,
-    setSubStatusFilter,
-    page,
-    setPage,
-    pageSize,
-    setPageSize,
-    totalPages,
+    // Stats State
+    stats,
+    statsLoading,
+
+    // Search, Filter & Sort State
+    searchText,
+    setSearchText,
+    filters,
+    updateFilter,
+    clearFilters,
+    activeFiltersCount,
     hasActiveFilters,
-    resetFilters,
+    sortConfig,
+    handleSortChange,
+
+    // Detail & Modal State
+    selectedTenant,
+    setSelectedTenant,
+    detailLoading,
+    isDetailOpen,
+    openTenantDetail,
+    closeTenantDetail,
+    reloadSelectedTenant,
+    isCreateOpen,
+    setIsCreateOpen,
+    isEditOpen,
+    setIsEditOpen,
+    isBlockOpen,
+    setIsBlockOpen,
+    isDeleteOpen,
+    setIsDeleteOpen,
+
+    // Toast
+    toast,
+    showToast,
+    dismissToast,
 
     // Actions
-    fetchTenants,
+    refreshAll,
     handleCreateTenant,
     handleUpdateTenant,
+    handleBlockTenant,
+    handleUnblockTenant,
     handleDeleteTenant,
-    handleStatusChange,
-    handleToggleActivation,
-    handleToggleUserActivation,
-    handleSubscriptionAction,
-    handleQuickExtend,
-    handleToggleSubPause,
-    handleForceExpireSub,
+    handleForceLogout,
+    handleRevealTempPassword,
+    handleRegenerateTempPassword,
+    handleToggleAgentStatus,
   };
-}
+};
 
 export default useTenants;
