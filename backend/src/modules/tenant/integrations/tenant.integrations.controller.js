@@ -410,6 +410,7 @@ export const exchangeFacebookToken = async (req, res) => {
     const params = new URLSearchParams({
       client_id: appId,
       client_secret: appSecret,
+      redirect_uri: "",
       code,
     });
 
