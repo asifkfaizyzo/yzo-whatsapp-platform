@@ -7,6 +7,11 @@ import {
   deactivateUserByIdService,
   reactivateUserByIdService,
   deleteUserByIdService,
+  approvePasswordChangeService,
+  rejectPasswordChangeService,
+  approveForgotPasswordService,
+  rejectForgotPasswordService,
+  getForgotPasswordLinkService,
 } from "./tenant.users.service.js";
 
 export const createUser = async (req, res) => {
@@ -125,6 +130,95 @@ export const deleteUserById = async (req, res) => {
     const { id } = req.params;
     const tenantId = req.tenant.id;
     const result = await deleteUserByIdService(id, tenantId);
+    return res.status(200).json({
+      success: true,
+      data: result,
+    });
+  } catch (error) {
+    return res.status(400).json({
+      success: false,
+      message: error.message,
+    });
+  }
+};
+
+export const approvePasswordChange = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const tenantId = req.tenant.id;
+    const result = await approvePasswordChangeService(id, tenantId);
+    return res.status(200).json({
+      success: true,
+      message: result.message,
+      data: result,
+    });
+  } catch (error) {
+    return res.status(400).json({
+      success: false,
+      message: error.message,
+    });
+  }
+};
+
+export const rejectPasswordChange = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const tenantId = req.tenant.id;
+    const result = await rejectPasswordChangeService(id, tenantId);
+    return res.status(200).json({
+      success: true,
+      message: result.message,
+      data: result,
+    });
+  } catch (error) {
+    return res.status(400).json({
+      success: false,
+      message: error.message,
+    });
+  }
+};
+
+export const approveForgotPassword = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const tenantId = req.tenant.id;
+    const result = await approveForgotPasswordService(id, tenantId);
+    return res.status(200).json({
+      success: true,
+      message: result.message,
+      data: result,
+    });
+  } catch (error) {
+    return res.status(400).json({
+      success: false,
+      message: error.message,
+    });
+  }
+};
+
+export const rejectForgotPassword = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const tenantId = req.tenant.id;
+    const result = await rejectForgotPasswordService(id, tenantId);
+    return res.status(200).json({
+      success: true,
+      message: result.message,
+      data: result,
+    });
+  } catch (error) {
+    return res.status(400).json({
+      success: false,
+      message: error.message,
+    });
+  }
+};
+
+export const getForgotPasswordLink = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const tenantId = req.tenant.id;
+    const result = await getForgotPasswordLinkService(id, tenantId);
     return res.status(200).json({
       success: true,
       data: result,

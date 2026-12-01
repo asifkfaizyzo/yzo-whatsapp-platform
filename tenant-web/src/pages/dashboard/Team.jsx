@@ -12,6 +12,9 @@ import {
   Edit2,
   RefreshCw,
   AlertCircle,
+  Check,
+  Copy,
+  KeyRound,
 } from "lucide-react";
 import {
   createTenantUser,
@@ -20,6 +23,11 @@ import {
   deleteTenantUser,
   deactivateTenantUser,
   reactivateTenantUser,
+  approveUserPasswordChange,
+  rejectUserPasswordChange,
+  approveUserForgotPassword,
+  rejectUserForgotPassword,
+  getUserForgotPasswordLink,
 } from "../../api/auth";
 import { useFormHandler } from "../../hooks/useFormHandler";
 import {
@@ -124,7 +132,7 @@ export default function Team() {
         }
       }
 
-      // 2️⃣ Fetch actual User records from backend
+            // 2️⃣ Fetch actual User records from backend
       const res = await getTenantUsers();
       if (res.success && res.data?.users) {
         const fetchedAgents = res.data.users.map((u) => ({
@@ -136,6 +144,14 @@ export default function Team() {
           isActive: u.isActive,
           activeChats: 0,
           maxChats: 15,
+          passwordChangeRequested: Boolean(u.passwordChangeRequested),
+          passwordChangeRequestedAt: u.passwordChangeRequestedAt || null,
+          passwordChangeApprovedAt: u.passwordChangeApprovedAt || null,
+          canChangePassword: Boolean(u.canChangePassword),
+          forgotPasswordRequested: Boolean(u.forgotPasswordRequested),
+          forgotPasswordRequestedAt: u.forgotPasswordRequestedAt || null,
+          forgotPasswordEmailSentAt: u.forgotPasswordEmailSentAt || null,
+          forgotPasswordEmailError: u.forgotPasswordEmailError || null,
         }));
 
         // Combine owner row on top
@@ -239,6 +255,145 @@ export default function Team() {
     }
   };
 
+    const [passwordActionLoading, setPasswordActionLoading] = useState({});
+  const [resetLinksByUser, setResetLinksByUser] = useState({});
+
+  const formatShortTime = (dateStr) => {
+    if (!dateStr) return "";
+    const d = new Date(dateStr);
+    if (Number.isNaN(d.getTime())) return "";
+    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  };
+
+  const handleApprovePasswordChange = async (agent) => {
+    setPasswordActionLoading((prev) => ({
+      ...prev,
+      [`pwd-${agent.id}`]: true,
+    }));
+    try {
+      const res = await approveUserPasswordChange(agent.id);
+      if (res.success) {
+        toast.success(
+          `Password change unlocked for ${agent.name} for 24 hours.`,
+        );
+        fetchTeam();
+      } else {
+        toast.error(res.message || "Failed to approve password change.");
+      }
+    } catch (err) {
+      console.error(err);
+      toast.error("Error approving password change.");
+    } finally {
+      setPasswordActionLoading((prev) => ({
+        ...prev,
+        [`pwd-${agent.id}`]: false,
+      }));
+    }
+  };
+
+  const handleRejectPasswordChange = async (agent) => {
+    setPasswordActionLoading((prev) => ({
+      ...prev,
+      [`pwd-${agent.id}`]: true,
+    }));
+    try {
+      const res = await rejectUserPasswordChange(agent.id);
+      if (res.success) {
+        toast.success(`Password change request rejected for ${agent.name}.`);
+        fetchTeam();
+      } else {
+        toast.error(res.message || "Failed to reject password change.");
+      }
+    } catch (err) {
+      console.error(err);
+      toast.error("Error rejecting password change.");
+    } finally {
+      setPasswordActionLoading((prev) => ({
+        ...prev,
+        [`pwd-${agent.id}`]: false,
+      }));
+    }
+  };
+
+  const handleApproveForgotPassword = async (agent) => {
+    setPasswordActionLoading((prev) => ({
+      ...prev,
+      [`forgot-${agent.id}`]: true,
+    }));
+    try {
+      const res = await approveUserForgotPassword(agent.id);
+      if (res.success) {
+        if (res.data?.emailSent) {
+          toast.success(`Reset email sent to ${agent.email}`);
+        } else {
+          toast.error("Could not send reset email");
+          if (res.data?.resetLink) {
+            setResetLinksByUser((prev) => ({
+              ...prev,
+              [agent.id]: res.data.resetLink,
+            }));
+          }
+        }
+        fetchTeam();
+      } else {
+        toast.error(res.message || "Failed to approve password reset.");
+      }
+    } catch (err) {
+      console.error(err);
+      toast.error("Error approving password reset.");
+    } finally {
+      setPasswordActionLoading((prev) => ({
+        ...prev,
+        [`forgot-${agent.id}`]: false,
+      }));
+    }
+  };
+
+  const handleRejectForgotPassword = async (agent) => {
+    setPasswordActionLoading((prev) => ({
+      ...prev,
+      [`forgot-${agent.id}`]: true,
+    }));
+    try {
+      const res = await rejectUserForgotPassword(agent.id);
+      if (res.success) {
+        toast.success(`Password reset request rejected for ${agent.name}.`);
+        fetchTeam();
+      } else {
+        toast.error(res.message || "Failed to reject password reset.");
+      }
+    } catch (err) {
+      console.error(err);
+      toast.error("Error rejecting password reset.");
+    } finally {
+      setPasswordActionLoading((prev) => ({
+        ...prev,
+        [`forgot-${agent.id}`]: false,
+      }));
+    }
+  };
+
+  const handleCopyResetLink = async (agent) => {
+    try {
+      let link = resetLinksByUser[agent.id];
+      if (!link) {
+        const res = await getUserForgotPasswordLink(agent.id);
+        if (res.success && res.data?.resetLink) {
+          link = res.data.resetLink;
+          setResetLinksByUser((prev) => ({ ...prev, [agent.id]: link }));
+        } else {
+          toast.error(res.message || "Could not retrieve reset link.");
+          return;
+        }
+      }
+      await navigator.clipboard.writeText(link);
+      toast.success("Password reset link copied to clipboard.");
+    } catch (err) {
+      console.error(err);
+      toast.error("Failed to copy reset link.");
+    }
+  };
+
   // Delete Agent Handler
   const handleDelete = async (agentId, name) => {
     const ok = await confirm({
@@ -335,6 +490,7 @@ export default function Team() {
                   <th className="p-4 font-semibold">Role</th>
                   <th className="p-4 font-semibold">Live Load</th>
                   <th className="p-4 font-semibold">Status</th>
+                  <th className="p-4 font-semibold">Password Access</th>
                   <th className="p-4 font-semibold text-right pr-6">Actions</th>
                 </tr>
               </thead>
@@ -415,6 +571,133 @@ export default function Team() {
                         />
                         <span className="capitalize">{agent.status}</span>
                       </span>
+                    </td>
+                    <td className="p-4">
+                      {agent.isOwner ? (
+                        <span className="text-[10px] text-slate-400 italic">
+                          —
+                        </span>
+                      ) : (
+                        <div className="flex flex-col gap-1.5 items-start">
+                          {agent.passwordChangeRequested && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-700">
+                                <KeyRound size={10} />
+                                <span>Change requested</span>
+                              </span>
+                              <button
+                                type="button"
+                                disabled={
+                                  passwordActionLoading[`pwd-${agent.id}`]
+                                }
+                                onClick={() =>
+                                  handleApprovePasswordChange(agent)
+                                }
+                                className="px-2 py-0.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold transition disabled:opacity-50"
+                              >
+                                Approve
+                              </button>
+                              <button
+                                type="button"
+                                disabled={
+                                  passwordActionLoading[`pwd-${agent.id}`]
+                                }
+                                onClick={() =>
+                                  handleRejectPasswordChange(agent)
+                                }
+                                className="px-2 py-0.5 rounded-md bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-200 text-slate-600 hover:text-rose-600 text-[10px] font-semibold transition disabled:opacity-50"
+                              >
+                                Reject
+                              </button>
+                            </div>
+                          )}
+
+                          {!agent.passwordChangeRequested &&
+                            agent.canChangePassword && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                                <Check size={10} />
+                                <span>Change approved</span>
+                              </span>
+                            )}
+
+                          {agent.forgotPasswordRequested && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-700">
+                                <Mail size={10} />
+                                <span>Reset requested</span>
+                              </span>
+                              <button
+                                type="button"
+                                disabled={
+                                  passwordActionLoading[`forgot-${agent.id}`]
+                                }
+                                onClick={() =>
+                                  handleApproveForgotPassword(agent)
+                                }
+                                className="px-2 py-0.5 rounded-md bg-[#125EF2] hover:bg-[#0E4CC5] text-white text-[10px] font-bold transition disabled:opacity-50"
+                              >
+                                Approve
+                              </button>
+                              <button
+                                type="button"
+                                disabled={
+                                  passwordActionLoading[`forgot-${agent.id}`]
+                                }
+                                onClick={() =>
+                                  handleRejectForgotPassword(agent)
+                                }
+                                className="px-2 py-0.5 rounded-md bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-200 text-slate-600 hover:text-rose-600 text-[10px] font-semibold transition disabled:opacity-50"
+                              >
+                                Reject
+                              </button>
+                            </div>
+                          )}
+
+                          {!agent.forgotPasswordRequested &&
+                            (agent.forgotPasswordEmailError ||
+                              resetLinksByUser[agent.id]) && (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 border border-rose-200 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                                  <AlertCircle size={10} />
+                                  <span>Email failed</span>
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyResetLink(agent)}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-[10px] font-bold transition"
+                                >
+                                  <Copy size={10} />
+                                  <span>Copy reset link</span>
+                                </button>
+                              </div>
+                            )}
+
+                          {!agent.forgotPasswordRequested &&
+                            !agent.forgotPasswordEmailError &&
+                            agent.forgotPasswordEmailSentAt && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                                <Check size={10} />
+                                <span>
+                                  Email sent ·{" "}
+                                  {formatShortTime(
+                                    agent.forgotPasswordEmailSentAt,
+                                  )}
+                                </span>
+                              </span>
+                            )}
+
+                          {!agent.passwordChangeRequested &&
+                            !agent.canChangePassword &&
+                            !agent.forgotPasswordRequested &&
+                            !agent.forgotPasswordEmailError &&
+                            !agent.forgotPasswordEmailSentAt &&
+                            !resetLinksByUser[agent.id] && (
+                              <span className="text-[10px] text-slate-400 italic">
+                                No requests
+                              </span>
+                            )}
+                        </div>
+                      )}
                     </td>
                     <td className="p-4 text-right pr-6">
                       {/* Don't allow editing or deleting the owner admin block */}

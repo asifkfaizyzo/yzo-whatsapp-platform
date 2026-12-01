@@ -379,7 +379,7 @@ export const testPaymentGatewayConnection = async (req, res) => {
 // One-click Facebook & Instagram connection (replaces manual paste)
 // ─────────────────────────────────────────────────────────────────────────────
 export const exchangeFacebookToken = async (req, res) => {
-  const { code, accessToken: directToken, redirectUri } = req.body;
+  const { code, accessToken: directToken, redirectUri, targetChannel = "ALL" } = req.body;
   const tenantId = req.tenant?.id;
 
   if (!code && !directToken) {
@@ -522,10 +522,10 @@ export const exchangeFacebookToken = async (req, res) => {
       JSON.stringify(pagesWithIG, null, 2),
     );
 
-    // ── Step 5: If only one page → auto-connect ─────────────────────
+   // ── Step 5: If only one page → auto-connect ─────────────────────
     if (pagesWithIG.length === 1) {
       const page = pagesWithIG[0];
-      return await saveFacebookConnection(res, page, tenantId);
+      return await saveFacebookConnection(res, page, tenantId, targetChannel);
     }
 
     // ── Step 6: Multiple pages → store token in Redis, return list ──
@@ -556,7 +556,7 @@ export const exchangeFacebookToken = async (req, res) => {
 // Called after user picks a Page from selector (multi-page case)
 // ─────────────────────────────────────────────────────────────────────────────
 export const selectFacebookPage = async (req, res) => {
-  const { pageId } = req.body;
+  const { pageId, targetChannel = "ALL" } = req.body;
   const tenantId = req.tenant?.id;
 
   if (!pageId) {
@@ -607,10 +607,11 @@ export const selectFacebookPage = async (req, res) => {
     // Clean up Redis
     await redisClient.del(redisKey);
 
-    return await saveFacebookConnection(
+       return await saveFacebookConnection(
       res,
       { ...page, instagram: igAccount },
       tenantId,
+      targetChannel,
     );
   } catch (err) {
     console.error("❌ selectFacebookPage error:", err);
@@ -624,40 +625,82 @@ export const selectFacebookPage = async (req, res) => {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helper: Save connection + subscribe webhooks + emit socket
-// Shared by exchangeFacebookToken and selectFacebookPage
+// Handles isolated channel activation for FACEBOOK and INSTAGRAM
 // ─────────────────────────────────────────────────────────────────────────────
-const saveFacebookConnection = async (res, page, tenantId) => {
-  // ── Check duplicate ──────────────────────────────────────────────
-  const existingTenant = await prisma.tenantSocial.findFirst({
-    where: {
-      facebookPageId: page.id,
-      NOT: { tenantId },
-    },
-    select: { tenantId: true },
-  });
+const saveFacebookConnection = async (res, page, tenantId, targetChannel = "ALL") => {
+  const isFacebookTarget = targetChannel === "FACEBOOK" || targetChannel === "ALL";
+  const isInstagramTarget = targetChannel === "INSTAGRAM" || targetChannel === "ALL";
 
-  if (existingTenant) {
-    const existingTenantData = await prisma.tenant.findUnique({
-      where: { id: existingTenant.tenantId },
-      select: { tenantName: true },
-    });
+  // If the user explicitly clicked "Connect Instagram", verify that an IG account is linked
+  if (targetChannel === "INSTAGRAM" && !page.instagram) {
     return res.status(400).json({
       success: false,
-      message: `This Facebook Page is already connected to ${existingTenantData?.tenantName || "another account"}.`,
+      message: `No Instagram Business or Creator account is linked to "${page.name}". Please link your Instagram account to this Page in Meta Business Suite first.`,
     });
+  }
+
+  // ── Check duplicate Page (only if connecting Facebook Messenger) ──
+  if (isFacebookTarget) {
+    const existingTenant = await prisma.tenantSocial.findFirst({
+      where: {
+        facebookPageId: page.id,
+        NOT: { tenantId },
+      },
+      select: { tenantId: true },
+    });
+
+    if (existingTenant) {
+      const existingTenantData = await prisma.tenant.findUnique({
+        where: { id: existingTenant.tenantId },
+        select: { tenantName: true },
+      });
+      return res.status(400).json({
+        success: false,
+        message: `This Facebook Page is already connected to ${existingTenantData?.tenantName || "another account"}.`,
+      });
+    }
+  }
+
+  // ── Check duplicate Instagram (only if connecting Instagram Direct) ──
+  if (isInstagramTarget && page.instagram?.id) {
+    const existingIgTenant = await prisma.tenantSocial.findFirst({
+      where: {
+        instagramAccountId: page.instagram.id,
+        NOT: { tenantId },
+      },
+      select: { tenantId: true },
+    });
+
+    if (existingIgTenant) {
+      const existingTenantData = await prisma.tenant.findUnique({
+        where: { id: existingIgTenant.tenantId },
+        select: { tenantName: true },
+      });
+      return res.status(400).json({
+        success: false,
+        message: `Instagram account @${page.instagram.username} is already connected to ${existingTenantData?.tenantName || "another account"}.`,
+      });
+    }
   }
 
   // ── Subscribe Page to webhooks ───────────────────────────────────
   try {
+    const subscribedFields = [
+      "messages",
+      "messaging_postbacks",
+      "message_deliveries",
+      "message_reads",
+    ].join(",");
+
     const subRes = await fetch(
-      `https://graph.facebook.com/v22.0/${page.id}/subscribed_apps`,
+      `https://graph.facebook.com/v22.0/${page.id}/subscribed_apps?subscribed_fields=${subscribedFields}`,
       {
         method: "POST",
         headers: { Authorization: `Bearer ${page.access_token}` },
       },
     );
     const subData = await subRes.json();
-    console.log("[Facebook] Webhook subscription:", subData);
+    console.log("[Facebook] Webhook subscription result:", subData);
   } catch (e) {
     console.warn(
       "[Facebook] Webhook subscription failed (non-fatal):",
@@ -665,52 +708,76 @@ const saveFacebookConnection = async (res, page, tenantId) => {
     );
   }
 
-  // ── Save to DB (token encrypted at rest) ─────────────────────────
-  await prisma.tenantSocial.upsert({
+  // Fetch current tenant social row to preserve unselected channels
+  const currentSocial = await prisma.tenantSocial.findUnique({
+    where: { tenantId },
+  });
+
+  // Prepare isolated update payload
+  const updatePayload = {
+    // Page token is required for Graph API calls across both Messenger and Instagram
+    facebookPageAccessToken: encrypt(page.access_token),
+  };
+
+  if (isFacebookTarget) {
+    updatePayload.facebookPageId = page.id;
+    updatePayload.facebookPageName = page.name;
+  }
+
+  if (isInstagramTarget && page.instagram) {
+    updatePayload.instagramAccountId = page.instagram.id;
+    updatePayload.instagramUsername = page.instagram.username;
+  }
+
+  // Save to DB (only updates target channels, leaves the other channel completely intact)
+  const savedRecord = await prisma.tenantSocial.upsert({
     where: { tenantId },
     create: {
       tenantId,
-      facebookPageId: page.id,
-      facebookPageName: page.name,
+      facebookPageId: isFacebookTarget ? page.id : null,
+      facebookPageName: isFacebookTarget ? page.name : null,
       facebookPageAccessToken: encrypt(page.access_token),
-      instagramAccountId: page.instagram?.id || null,
-      instagramUsername: page.instagram?.username || null,
+      instagramAccountId: isInstagramTarget ? (page.instagram?.id || null) : null,
+      instagramUsername: isInstagramTarget ? (page.instagram?.username || null) : null,
     },
-    update: {
-      facebookPageId: page.id,
-      facebookPageName: page.name,
-      facebookPageAccessToken: encrypt(page.access_token),
-      instagramAccountId: page.instagram?.id || null,
-      instagramUsername: page.instagram?.username || null,
-    },
+    update: updatePayload,
   });
 
-  console.log(`[Facebook] ✅ Tenant ${tenantId} connected — ${page.name}`);
+  const isFbActive = Boolean(savedRecord.facebookPageId && savedRecord.facebookPageAccessToken);
+  const isIgActive = Boolean(savedRecord.instagramAccountId);
+
+  console.log(`[Meta Connect] ✅ Tenant ${tenantId} updated: FB=${isFbActive ? savedRecord.facebookPageName : "OFFLINE"}, IG=${isIgActive ? savedRecord.instagramUsername : "OFFLINE"}`);
 
   // 📡 Real-time socket emit
   emitToTenant(tenantId, "meta_channels_status_changed", {
     facebook: {
-      connected: true,
-      pageId: page.id,
-      pageName: page.name,
+      connected: isFbActive,
+      pageId: savedRecord.facebookPageId,
+      pageName: savedRecord.facebookPageName,
     },
     instagram: {
-      connected: Boolean(page.instagram),
-      username: page.instagram?.username || null,
+      connected: isIgActive,
+      accountId: savedRecord.instagramAccountId,
+      username: savedRecord.instagramUsername,
     },
   });
 
   return res.json({
     success: true,
-    message: "Facebook & Instagram connected successfully.",
+    message: isInstagramTarget && !isFacebookTarget
+      ? `Instagram @${savedRecord.instagramUsername} connected successfully!`
+      : isFacebookTarget && !isInstagramTarget
+        ? `Facebook Page "${savedRecord.facebookPageName}" connected successfully!`
+        : "Channels connected successfully.",
     facebook: {
-      pageId: page.id,
-      pageName: page.name,
+      connected: isFbActive,
+      pageId: savedRecord.facebookPageId,
+      pageName: savedRecord.facebookPageName,
     },
     instagram: {
-      connected: Boolean(page.instagram),
-      accountId: page.instagram?.id || null,
-      username: page.instagram?.username || null,
+      connected: isIgActive,
+      accountId: savedRecord.instagramAccountId,
+      username: savedRecord.instagramUsername,
     },
   });
 };

@@ -55,4 +55,44 @@ router.delete(
   tenantController.deleteUserById,
 );
 
+router.post(
+  "/users/:id/approve-password-change",
+  verifyTenant,
+  requireApprovedTenant,
+  validate(userIdParamSchema),
+  tenantController.approvePasswordChange,
+);
+
+router.post(
+  "/users/:id/reject-password-change",
+  verifyTenant,
+  requireApprovedTenant,
+  validate(userIdParamSchema),
+  tenantController.rejectPasswordChange,
+);
+
+router.post(
+  "/users/:id/approve-forgot-password",
+  verifyTenant,
+  requireApprovedTenant,
+  validate(userIdParamSchema),
+  tenantController.approveForgotPassword,
+);
+
+router.post(
+  "/users/:id/reject-forgot-password",
+  verifyTenant,
+  requireApprovedTenant,
+  validate(userIdParamSchema),
+  tenantController.rejectForgotPassword,
+);
+
+router.get(
+  "/users/:id/forgot-password-link",
+  verifyTenant,
+  requireApprovedTenant,
+  validate(userIdParamSchema),
+  tenantController.getForgotPasswordLink,
+);
+
 export default router;

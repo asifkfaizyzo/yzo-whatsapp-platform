@@ -35,7 +35,10 @@ export default function FacebookConnect({
       setIsLoading(true);
       setError(null);
 
-      const response = await api.post("/facebook/exchange-token", payload);
+  const response = await api.post("/facebook/exchange-token", {
+        ...payload,
+        targetChannel, // 👈 "FACEBOOK" | "INSTAGRAM" | "ALL"
+      });
 
       if (response.data.requiresSelection) {
         setAvailablePages(response.data.pages);
@@ -76,7 +79,10 @@ export default function FacebookConnect({
       setShowSelector(false);
       setError(null);
 
-      const response = await api.post("/facebook/select-page", { pageId });
+      const response = await api.post("/facebook/select-page", {
+        pageId,
+        targetChannel, // 👈 "FACEBOOK" | "INSTAGRAM" | "ALL"
+      });
 
       if (response.data.success) {
         console.log("[Meta Connect] Page connected:", response.data);

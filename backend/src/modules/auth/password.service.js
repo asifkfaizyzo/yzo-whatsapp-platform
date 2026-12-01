@@ -8,8 +8,67 @@ import {
 } from "./email.service.js";
 import { createAuditLog } from "../audit/audit.service.js";
 
+export const PASSWORD_CHANGE_APPROVAL_HOURS = 24;
+export const PASSWORD_CHANGE_APPROVAL_MS =
+  PASSWORD_CHANGE_APPROVAL_HOURS * 60 * 60 * 1000;
+
+export const getPasswordChangeState = (user) => {
+  const approvedAt = user?.passwordChangeApprovedAt
+    ? new Date(user.passwordChangeApprovedAt)
+    : null;
+  const approvalExpiresAt = approvedAt
+    ? new Date(approvedAt.getTime() + PASSWORD_CHANGE_APPROVAL_MS)
+    : null;
+
+  return {
+    passwordChangeRequested: Boolean(user?.passwordChangeRequested),
+    passwordChangeRequestedAt: user?.passwordChangeRequestedAt || null,
+    passwordChangeApprovedAt: user?.passwordChangeApprovedAt || null,
+    passwordChangeApprovalExpiresAt: approvalExpiresAt,
+    canChangePassword: Boolean(
+      approvalExpiresAt && approvalExpiresAt.getTime() > Date.now(),
+    ),
+  };
+};
+
+export const requestAgentForgotPassword = async (user) => {
+  await prisma.passwordReset.deleteMany({
+    where: { email: user.email },
+  });
+
+  await prisma.user.update({
+    where: { id: user.id },
+    data: {
+      forgotPasswordRequested: true,
+      forgotPasswordRequestedAt: new Date(),
+      forgotPasswordEmailSentAt: null,
+      forgotPasswordEmailError: null,
+    },
+  });
+
+  await createAuditLog({
+    actorId: user.id,
+    actorType: "USER",
+    actorName: user.name || user.email,
+    actorEmail: user.email,
+    action: "PASSWORD_RESET_REQUESTED",
+    module: "AUTH",
+    description: `Agent "${user.email}" requested a password reset. Waiting for tenant approval.`,
+    tenantId: user.tenantId,
+    metadata: {
+      userType: "USER",
+      approvalRequired: true,
+    },
+  });
+};
+
 // ===================== FORGOT PASSWORD (Shared) =====================
-export const forgotPasswordService = async (email, userType) => {
+export const forgotPasswordService = async (
+  email,
+  userType,
+  options = {},
+) => {
+  const allowAutoDetect = options.allowAutoDetect !== false;
   // Debug 1: Check what we receive
   console.log("===== FORGOT PASSWORD DEBUG =====");
   console.log("Email received:", email);
@@ -33,7 +92,7 @@ export const forgotPasswordService = async (email, userType) => {
   }
 
   // If not found in the provided role, auto-detect across tables since email is unique
-  if (!user) {
+  if (!user && allowAutoDetect) {
     const tenantUser = await prisma.tenant.findUnique({ where: { email } });
     if (tenantUser) {
       user = tenantUser;
@@ -55,11 +114,25 @@ export const forgotPasswordService = async (email, userType) => {
     }
   }
 
-  // 3️⃣ Security: dont reveal if email exists
+    // 3️⃣ Security: dont reveal if email exists
   if (!user) {
     return {
+      requiresApproval: true,
       message:
-        "If this email exists, a reset link has been sent.......................................",
+        "Your password reset request has been sent to your workspace admin for approval.",
+    };
+  }
+
+  // Agents never receive a reset email until their tenant approves.
+  if (detectedUserType === "USER") {
+    if (user.isActive) {
+      await requestAgentForgotPassword(user);
+    }
+
+    return {
+      requiresApproval: true,
+      message:
+        "Your password reset request has been sent to your workspace admin for approval.",
     };
   }
 
@@ -228,10 +301,19 @@ export const resetPasswordService = async (
     });
   }
 
-  if (actualUserType === "USER") {
+    if (actualUserType === "USER") {
     await prisma.user.update({
       where: { email: resetRecord.email },
-      data: { password: hashedPassword },
+      data: {
+        password: hashedPassword,
+        passwordChangeRequested: false,
+        passwordChangeRequestedAt: null,
+        passwordChangeApprovedAt: null,
+        forgotPasswordRequested: false,
+        forgotPasswordRequestedAt: null,
+        forgotPasswordEmailSentAt: null,
+        forgotPasswordEmailError: null,
+      },
     });
     await prisma.refreshToken.deleteMany({
       where: { userId: targetUser.id }, // ← uses targetUser ✅

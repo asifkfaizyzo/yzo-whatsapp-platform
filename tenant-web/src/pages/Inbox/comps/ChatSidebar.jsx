@@ -48,6 +48,7 @@ export default function ChatSidebar({
   formatLastMessagePreview,
   setShowArchived,
   archivedChats,
+  allAgents = [],
 }) {
   return (
     <div className="w-80 flex flex-col shrink-0 bg-white border-r border-emerald-100">
@@ -499,7 +500,7 @@ export default function ChatSidebar({
                       </div>
                     </div>
 
-                    {/* Message Preview + Unread Count */}
+                                     {/* Message Preview + Unread Count */}
                     <div className="flex items-center justify-between mt-0.5">
                       <p
                         className={`text-xs truncate max-w-[200px] ${
@@ -517,6 +518,20 @@ export default function ChatSidebar({
                         </span>
                       )}
                     </div>
+
+                    {/* Assigned Agent Indicator */}
+                    {chat.contact?.assignedTo && (() => {
+                      const assignedAgentName = Array.isArray(allAgents)
+                        ? allAgents.find(
+                            (a) => String(a?.id) === String(chat.contact?.assignedTo)
+                          )?.name
+                        : null;
+                      return assignedAgentName ? (
+                        <p className="text-[10px] text-[#075E54] font-medium truncate mt-0.5 leading-tight">
+                          |↳ {assignedAgentName}
+                        </p>
+                      ) : null;
+                    })()}
                   </div>
                 </button>
               </div>

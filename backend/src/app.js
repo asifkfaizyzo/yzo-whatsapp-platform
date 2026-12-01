@@ -229,6 +229,8 @@ app.use("/tenant/reset-password", authLimiter);
 
 // User/Agent auth
 app.use("/tenant/user/login", authLimiter);
+app.use("/tenant/user/forgot-usr-password", authLimiter);
+app.use("/tenant/user/request-password-change", authLimiter);
 
 // ═══════════════════════════════════════════════════════════════
 // MEDIA ROUTES (signed-URL serving — must come before main mounts)

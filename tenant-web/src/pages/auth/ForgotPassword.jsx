@@ -24,7 +24,7 @@ const benefits = [
 ];
 
 export default function ForgotPassword() {
-  const [roleType] = useState("TENANT");
+  const [requiresApproval, setRequiresApproval] = useState(true);
   const [resending, setResending] = useState(false);
   const [resendTimer, setResendTimer] = useState(0);
   const [resendMessage, setResendMessage] = useState("");
@@ -40,11 +40,16 @@ export default function ForgotPassword() {
   } = useFormHandler({
     schema: forgotPasswordSchema,
     defaultValues: { email: "" },
-    onSubmitService: (data) => forgotPasswordTenant(data.email, roleType),
-    onSuccess: () => setSuccess(true),
+    onSubmitService: (data) => forgotPasswordTenant(data.email),
+    onSuccess: (res) => {
+      const approvalFlag =
+        res?.data?.requiresApproval ?? res?.requiresApproval;
+      setRequiresApproval(approvalFlag !== false);
+      setSuccess(true);
+    },
   });
 
-  // 2. Handle Resend email
+  // 2. Handle Resend email / request
   const handleResend = async () => {
     if (resendTimer > 0 || resending) return;
     setResending(true);
@@ -53,11 +58,19 @@ export default function ForgotPassword() {
     // Grab the current email value typed into the form
     const currentEmail = getValues("email");
 
-    const result = await forgotPasswordTenant(currentEmail, roleType);
+    const result = await forgotPasswordTenant(currentEmail);
     setResending(false);
 
     if (result.success) {
-      setResendMessage("Reset email resent successfully!");
+      const approvalFlag =
+        result?.data?.requiresApproval ?? result?.requiresApproval;
+      const isAgentRequest = approvalFlag !== false;
+      setRequiresApproval(isAgentRequest);
+      setResendMessage(
+        isAgentRequest
+          ? "Reset request sent to your admin again!"
+          : "Reset email resent successfully!",
+      );
       setResendTimer(60);
       const timer = setInterval(() => {
         setResendTimer((prev) => {
@@ -129,8 +142,8 @@ export default function ForgotPassword() {
                     Forgot Password?
                   </h2>
                   <p className="mt-2 text-sm text-[color:var(--muted)]">
-                    No worries. Enter your email and we'll send you a link to
-                    reset your password.
+                    Enter your registered email address. Agent accounts require
+                    workspace admin approval before a reset link is emailed.
                   </p>
                 </div>
 
@@ -142,7 +155,7 @@ export default function ForgotPassword() {
                 )}
 
                 {/* Form */}
-                <form className="mt-6 space-y-4" onSubmit={onSubmit}>
+                <form className="mt-5 space-y-4" onSubmit={onSubmit}>
                   <div>
                     <label className="label text-xs">Email Address</label>
                     <div className="relative">
@@ -169,10 +182,10 @@ export default function ForgotPassword() {
                     {isSubmitting ? (
                       <>
                         <RefreshCw className="w-4 h-4 animate-spin" />
-                        <span>Sending Link...</span>
+                        <span>Submitting...</span>
                       </>
                     ) : (
-                      <span>Send Reset Link</span>
+                      <span>Request Password Reset</span>
                     )}
                   </button>
                 </form>
@@ -195,14 +208,29 @@ export default function ForgotPassword() {
                 </div>
                 <div className="space-y-2">
                   <h3 className="text-xl font-bold text-slate-800">
-                    Check your email
+                    {requiresApproval
+                      ? "Request sent to your admin"
+                      : "Check your email"}
                   </h3>
                   <p className="text-sm text-[color:var(--muted)] leading-relaxed">
-                    We have sent a secure password reset link to{" "}
-                    <strong className="text-slate-700">
-                      {getValues("email")}
-                    </strong>
-                    .
+                    {requiresApproval ? (
+                      <>
+                        Your password reset request for{" "}
+                        <strong className="text-slate-700">
+                          {getValues("email")}
+                        </strong>{" "}
+                        has been sent to your workspace admin. Once approved, a
+                        reset link will be emailed to you.
+                      </>
+                    ) : (
+                      <>
+                        We have sent a secure password reset link to{" "}
+                        <strong className="text-slate-700">
+                          {getValues("email")}
+                        </strong>
+                        .
+                      </>
+                    )}
                   </p>
                 </div>
                 <div className="pt-2">
@@ -217,7 +245,11 @@ export default function ForgotPassword() {
                         Resending...
                       </span>
                     ) : resendTimer > 0 ? (
-                      `Resend email in ${resendTimer}s`
+                      requiresApproval
+                        ? `Resend request in ${resendTimer}s`
+                        : `Resend email in ${resendTimer}s`
+                    ) : requiresApproval ? (
+                      "Resend request to admin"
                     ) : (
                       "Resend email"
                     )}
