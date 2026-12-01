@@ -52,6 +52,7 @@ router.post(
 // USER PROFILE ROUTES
 // ═════════════════════════════════════════
 router.get("/me", verifyUser, userController.getUserProfile);
+router.post("/request-password-change",verifyUser,userController.requestPasswordChange);
 router.put("/change-password", verifyUser, userController.updateUserPassword);
 
 // ═════════════════════════════════════════

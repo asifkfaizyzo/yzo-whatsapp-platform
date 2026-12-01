@@ -17,6 +17,7 @@ import {
 import {
   forgotPasswordService,
   resetPasswordService,
+  getPasswordChangeState
 } from "../auth/password.service.js";
 
 import { createAuditLog } from "../audit/audit.service.js";
@@ -270,7 +271,16 @@ export const refreshUserAccessTokenService = async (refreshToken) => {
 
 // ===================== FORGOT PASSWORD =====================
 export const forgotPasswordUserService = async (email) => {
-  return await forgotPasswordService(email, "USER");
+  if (!email) {
+    throw new Error("Email is required");
+  }
+
+  await forgotPasswordService(email, "USER", { allowAutoDetect: false });
+
+  return {
+    message:
+      "If this email belongs to an agent, a reset request was sent to your admin. You will receive a reset email only after they approve.",
+  };
 };
 
 // ===================== RESET PASSWORD =====================
@@ -367,6 +377,9 @@ export const getUserProfileService = async (userId) => {
       tenantId: true,
       createdAt: true,
       updatedAt: true,
+      passwordChangeRequested: true,
+      passwordChangeRequestedAt: true,
+      passwordChangeApprovedAt: true,
       // 🆕 Include tenant info (for showing logo & company name)
       tenant: {
         select: {
@@ -378,11 +391,14 @@ export const getUserProfileService = async (userId) => {
     },
   });
 
-  if (!user) {
+   if (!user) {
     throw new Error("User not found");
   }
 
-  return user;
+  return {
+    ...user,
+    ...getPasswordChangeState(user),
+  };
 };
 
 // ============================================================
@@ -411,8 +427,20 @@ export const updateUserPasswordService = async (
     where: { id: userId },
   });
 
-  if (!user) {
+    if (!user) {
     throw new Error("User not found");
+  }
+
+  const passwordChangeState = getPasswordChangeState(user);
+  if (!user.passwordChangeApprovedAt) {
+    throw new Error(
+      "Password change requires admin approval. Request it from your admin first.",
+    );
+  }
+  if (!passwordChangeState.canChangePassword) {
+    throw new Error(
+      "Password change approval has expired. Please request it again.",
+    );
   }
 
   // 3️⃣ Verify current password
@@ -425,9 +453,22 @@ export const updateUserPasswordService = async (
   const hashedPassword = await bcrypt.hash(newPassword, 10);
 
   // 5️⃣ Update in DB
-  await prisma.user.update({
+    await prisma.user.update({
     where: { id: userId },
-    data: { password: hashedPassword },
+    data: {
+      password: hashedPassword,
+      passwordChangeRequested: false,
+      passwordChangeRequestedAt: null,
+      passwordChangeApprovedAt: null,
+      forgotPasswordRequested: false,
+      forgotPasswordRequestedAt: null,
+      forgotPasswordEmailSentAt: null,
+      forgotPasswordEmailError: null,
+    },
+  });
+
+  await prisma.passwordReset.deleteMany({
+    where: { email: user.email },
   });
 
   // 6️⃣ Optional: Delete all refresh tokens (force re-login on other devices)
@@ -450,6 +491,57 @@ export const updateUserPasswordService = async (
   return {
     message:
       "Password updated successfully. Please log in again on other devices.",
+  };
+};
+
+export const requestPasswordChangeService = async (userId) => {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+  });
+
+  if (!user) {
+    throw new Error("User not found");
+  }
+  if (!user.isActive) {
+    throw new Error("Your account has been deactivated");
+  }
+
+  const currentState = getPasswordChangeState(user);
+  if (currentState.canChangePassword) {
+    return {
+      message:
+        "Your admin already approved this request. You can change your password now.",
+      alreadyApproved: true,
+      ...currentState,
+    };
+  }
+
+  const updated = await prisma.user.update({
+    where: { id: userId },
+    data: {
+      passwordChangeRequested: true,
+      passwordChangeRequestedAt: new Date(),
+      passwordChangeApprovedAt: null,
+    },
+  });
+
+  await createAuditLog({
+    actorId: user.id,
+    actorType: "USER",
+    actorName: user.name,
+    actorEmail: user.email,
+    action: "PASSWORD_RESET_REQUESTED",
+    module: "AUTH",
+    description: `Agent "${user.name}" requested approval to change their password`,
+    tenantId: user.tenantId,
+    metadata: { approvalRequired: true, channel: "LOGGED_IN" },
+  });
+
+  return {
+    message:
+      "Password change requested. Your admin must approve it before you can set a new password.",
+    alreadyApproved: false,
+    ...getPasswordChangeState(updated),
   };
 };
 

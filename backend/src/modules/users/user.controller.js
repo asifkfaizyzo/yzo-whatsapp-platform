@@ -15,6 +15,7 @@ import {
   resetPasswordUserService,
   getUserProfileService,
   updateUserPasswordService,
+  requestPasswordChangeService,
   updateAvailabilityService,
   getDashboardStatsService,
   getUnreadBadgeCountService,
@@ -241,6 +242,31 @@ export const updateUserPassword = async (req, res) => {
     });
   } catch (error) {
     console.error("❌ Error in updateUserPassword:", error);
+    return res.status(400).json({
+      success: false,
+      message: error.message,
+    });
+  }
+};
+
+export const requestPasswordChange = async (req, res) => {
+  try {
+    if (!req.user || !req.user.id) {
+      return res.status(401).json({
+        success: false,
+        message: "Unauthorized: User not authenticated",
+      });
+    }
+
+    const result = await requestPasswordChangeService(req.user.id);
+
+    return res.status(200).json({
+      success: true,
+      message: result.message,
+      data: result,
+    });
+  } catch (error) {
+    console.error("❌ Error in requestPasswordChange:", error);
     return res.status(400).json({
       success: false,
       message: error.message,

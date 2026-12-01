@@ -18,6 +18,16 @@ export const generateResetToken = () => {
   return crypto.randomBytes(32).toString("hex");
 };
 
+export const buildPasswordResetLink = (resetToken, userType) => {
+  const frontendUrls = (process.env.FRONTEND_URLS || "").split(",");
+  const frontendUrl =
+    userType === "SUPERADMIN"
+      ? frontendUrls[0] || "http://localhost:5173"
+      : frontendUrls[1] || "http://localhost:5174";
+
+  return `${frontendUrl.trim()}/reset-password?token=${resetToken}`;
+};
+
 // ===================== TOKEN EXPIRY (1 hour) =====================
 export const getResetTokenExpiry = () => {
   return new Date(Date.now() + 60 * 60 * 1000);
@@ -25,14 +35,7 @@ export const getResetTokenExpiry = () => {
 
 // ===================== SEND RESET EMAIL =====================
 export const sendPasswordResetEmail = async (email, resetToken, userType) => {
-  const frontendUrls = (process.env.FRONTEND_URLS || "").split(",");
-  // Default to tenant-web (localhost:5174) unless it's SUPERADMIN (localhost:5173)
-  const frontendUrl =
-    userType === "SUPERADMIN"
-      ? frontendUrls[0] || "http://localhost:5173"
-      : frontendUrls[1] || "http://localhost:5174";
-
-  const resetLink = `${frontendUrl.trim()}/reset-password?token=${resetToken}`;
+    const resetLink = buildPasswordResetLink(resetToken, userType);
 
   try {
     await transporter.sendMail({

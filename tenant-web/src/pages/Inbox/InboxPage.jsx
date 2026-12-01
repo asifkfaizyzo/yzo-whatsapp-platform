@@ -309,7 +309,9 @@ export default function InboxPage() {
         formatLastMessagePreview={formatLastMessagePreview}
         setShowArchived={conv.setShowArchived}
         archivedChats={conv.archivedChats}
+        allAgents={conv.allAgents}
       />
+
 
       {/* ── MIDDLE CHAT AREA ── */}
       <div className="flex-1 flex flex-col relative overflow-hidden">

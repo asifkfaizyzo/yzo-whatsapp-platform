@@ -60,7 +60,7 @@ import {
   connectMetaChannels,
   disconnectMetaChannels,
 } from "../../api/tenant";
-import { getUserProfile, updateUserPassword } from "../../api/user";
+import { getUserProfile, requestUserPasswordChange, updateUserPassword, } from "../../api/user";
 import WhatsAppConnect from "../../components/whatsapp/WhatsAppConnect";
 import FacebookConnect from "../../components/facebook/FacebookConnect";
 import QuickReplies from "./QuickReplies";
@@ -257,7 +257,7 @@ export default function SettingsPage() {
     }
   };
 
-  // Fetch user profile (for AGENT role)
+    // Fetch user profile (for AGENT role)
   const fetchUserProfile = async () => {
     if (userRole !== "agent") return;
 
@@ -269,6 +269,12 @@ export default function SettingsPage() {
         email: res.data.email || "",
         tenantName: res.data.tenant?.tenantName || "",
         tenantLogo: res.data.tenant?.logo || "",
+        passwordChangeRequested: Boolean(res.data.passwordChangeRequested),
+        passwordChangeRequestedAt: res.data.passwordChangeRequestedAt || null,
+        passwordChangeApprovedAt: res.data.passwordChangeApprovedAt || null,
+        passwordChangeApprovalExpiresAt:
+          res.data.passwordChangeApprovalExpiresAt || null,
+        canChangePassword: Boolean(res.data.canChangePassword),
       };
       setProfile((prev) => ({
         ...prev,
@@ -278,8 +284,32 @@ export default function SettingsPage() {
     }
   };
 
-  useEffect(() => {
-    if (activeTab === "profile") {
+   // Request password change approval from tenant (for AGENT role)
+    const [requestingPasswordChange, setRequestingPasswordChange] =
+    useState(false);
+
+  const handleRequestPasswordChange = async () => {
+    if (userRole !== "agent") return;
+    setRequestingPasswordChange(true);
+    try {
+      const res = await requestUserPasswordChange();
+      if (res.success) {
+        toast.success(
+          res.message || "Password change request sent to your workspace admin"
+        );
+        await fetchUserProfile();
+      } else {
+        toast.error(res.message || "Failed to request password change");
+      }
+    } catch (error) {
+      toast.error("Something went wrong. Please try again.");
+    } finally {
+      setRequestingPasswordChange(false);
+    }
+  };
+
+   useEffect(() => {
+    if (activeTab === "profile" || activeTab === "security") {
       if (userRole === "admin") {
         fetchTenantProfile();
       } else if (userRole === "agent") {
@@ -882,10 +912,17 @@ export default function SettingsPage() {
   };
   // 🆕 ═══════════════════════════════════════════════════════
 
-  const handlePasswordSave = async (e) => {
+    const handlePasswordSave = async (e) => {
     e.preventDefault();
     setPasswordError("");
     setPasswordFeedback("");
+
+    if (userRole === "agent" && !profile.canChangePassword) {
+      setPasswordError(
+        "Password change requires tenant approval. Please request approval first."
+      );
+      return;
+    }
 
     if (passwordState.newPassword !== passwordState.confirmPassword) {
       setPasswordError("New passwords do not match.");
@@ -911,7 +948,19 @@ export default function SettingsPage() {
         confirmPassword: "",
       });
       // Refresh profile
-      if (userRole === "admin") fetchTenantProfile();
+      if (userRole === "admin") {
+        fetchTenantProfile();
+      } else if (userRole === "agent") {
+        setProfile((prev) => ({
+          ...prev,
+          passwordChangeRequested: false,
+          passwordChangeRequestedAt: null,
+          passwordChangeApprovedAt: null,
+          passwordChangeApprovalExpiresAt: null,
+          canChangePassword: false,
+        }));
+        fetchUserProfile();
+      }
       setTimeout(() => setPasswordFeedback(""), 3500);
     } else {
       setPasswordError(res.message);
@@ -1475,8 +1524,82 @@ export default function SettingsPage() {
                   </div>
                 )}
               </form>
-
               {/* Password Section - Available for BOTH admin and agent */}
+              {userRole === "agent" && !profile.canChangePassword ? (
+                <div className="space-y-4 mt-8 pt-8 border-t border-slate-100">
+                  <h2 className="text-base font-bold text-slate-800 pb-3 border-b border-slate-50 flex items-center gap-2">
+                    <Key className="text-[#125EF2]" size={18} />
+                    <span>Change Password</span>
+                  </h2>
+
+                  {passwordFeedback && (
+                    <div className="p-3 bg-emerald-50 border border-emerald-100 rounded-xl text-emerald-800 text-xs font-semibold">
+                      {passwordFeedback}
+                    </div>
+                  )}
+
+                  <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-5 space-y-4">
+                    {profile.passwordChangeRequested ? (
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                            Approval Pending
+                          </span>
+                          {profile.passwordChangeRequestedAt && (
+                            <span className="text-[11px] text-slate-500 font-medium">
+                              Requested{" "}
+                              {new Date(
+                                profile.passwordChangeRequestedAt
+                              ).toLocaleString()}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-600 leading-relaxed">
+                          Your password change request has been sent to your
+                          workspace admin. Once approved, the password form will
+                          unlock here for 24 hours so you can set your new
+                          password.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={fetchUserProfile}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 transition"
+                        >
+                          <RefreshCw size={13} />
+                          <span>Refresh Status</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        <div className="space-y-1">
+                          <h4 className="text-xs font-bold text-slate-800">
+                            Admin Approval Required
+                          </h4>
+                          <p className="text-xs text-slate-600 leading-relaxed">
+                            To change your password, send an approval request to
+                            your workspace admin. Once approved, this form will
+                            unlock so you can enter your new password yourself.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleRequestPasswordChange}
+                          disabled={requestingPasswordChange}
+                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold text-white bg-[#125EF2] hover:bg-[#0f4fcb] disabled:opacity-50 transition shadow-sm"
+                        >
+                          <Key size={14} />
+                          <span>
+                            {requestingPasswordChange
+                              ? "Sending Request..."
+                              : "Request Password Change"}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : (
               <form
                 onSubmit={handlePasswordSave}
                 className="space-y-4 mt-8 pt-8 border-t border-slate-100"
@@ -1485,6 +1608,23 @@ export default function SettingsPage() {
                   <Key className="text-[#125EF2]" size={18} />
                   <span>Change Password</span>
                 </h2>
+
+                {userRole === "agent" && profile.canChangePassword && (
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-800 flex items-center justify-between gap-2 flex-wrap">
+                    <span className="font-bold">
+                      Approved by admin — you can now set your new password
+                      below.
+                    </span>
+                    {profile.passwordChangeApprovalExpiresAt && (
+                      <span className="text-[11px] text-emerald-700 font-medium">
+                        Valid until{" "}
+                        {new Date(
+                          profile.passwordChangeApprovalExpiresAt
+                        ).toLocaleString()}
+                      </span>
+                    )}
+                  </div>
+                )}
 
                 {/* Only show for admin with Google auth */}
                 {userRole === "admin" &&
@@ -1622,7 +1762,7 @@ export default function SettingsPage() {
                   </div>
                 </div>
 
-                <div className="pt-4 flex items-center justify-end">
+                 <div className="pt-4 flex items-center justify-end">
                   <button
                     type="submit"
                     className="btn-primary py-2 px-4 text-xs font-bold flex items-center gap-1.5 bg-[#125EF2] text-white rounded-xl hover:bg-[#0f4fcb] transition"
@@ -1636,9 +1776,9 @@ export default function SettingsPage() {
                   </button>
                 </div>
               </form>
+              )}
             </>
           )}
-
           {/* Quick Replies Tab */}
           {(activeTab === "quick-replies" || activeTab === "quickreplies") && (
             <QuickReplies embedded={true} />

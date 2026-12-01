@@ -7,6 +7,17 @@ import {
 } from "../../auth/jwt.service.js";
 import { saveRefreshToken } from "../../auth/refreshToken.service.js";
 import { checkLimitAccess } from "../../../lib/plan.limits.js";
+import { createAuditLog } from "../../audit/audit.service.js";
+import {
+  buildPasswordResetLink,
+  generateResetToken,
+  getResetTokenExpiry,
+  sendPasswordResetEmail,
+} from "../../auth/email.service.js";
+import {
+  PASSWORD_CHANGE_APPROVAL_HOURS,
+  getPasswordChangeState,
+} from "../../auth/password.service.js";
 
 export const createUserService = async (data, tenantId) => {
   const { name, email, password } = data;
@@ -81,7 +92,7 @@ export const getUsersByTenantService = async (tenantId) => {
     throw new Error("Tenant ID is required");
   }
 
-  const users = await prisma.user.findMany({
+    const users = await prisma.user.findMany({
     where: { tenantId },
     select: {
       id: true,
@@ -91,26 +102,29 @@ export const getUsersByTenantService = async (tenantId) => {
       tenantId: true,
       createdAt: true,
       updatedAt: true,
+      passwordChangeRequested: true,
+      passwordChangeRequestedAt: true,
+      passwordChangeApprovedAt: true,
+      forgotPasswordRequested: true,
+      forgotPasswordRequestedAt: true,
+      forgotPasswordEmailSentAt: true,
+      forgotPasswordEmailError: true,
       assignedContacts: { select: { id: true } },
     },
     orderBy: { createdAt: "desc" },
   });
 
-  const usersWithCount = users.map((user) => ({
-    id: user.id,
-    name: user.name,
-    email: user.email,
-    isActive: user.isActive,
-    tenantId: user.tenantId,
-    createdAt: user.createdAt,
-    updatedAt: user.updatedAt,
+  const usersWithPasswordState = users.map((user) => ({
+    ...user,
     assignedContactCount: user.assignedContacts.length,
+    ...getPasswordChangeState(user),
+    forgotPasswordLinkAvailable: Boolean(user.forgotPasswordEmailError),
   }));
 
   return {
     message: "Users fetched successfully",
     count: users.length,
-    users,
+    users: usersWithPasswordState,
   };
 };
 
@@ -271,9 +285,302 @@ export const deleteUserByIdService = async (userId, tenantId) => {
       where: { assignedTo: userId },
       data: { assignedTo: null },
     });
-    await tx.refreshToken.deleteMany({ where: { userId } });
+      await tx.refreshToken.deleteMany({ where: { userId } });
     await tx.user.delete({ where: { id: userId } });
   });
 
   return { message: "User deleted successfully" };
+};
+
+const getTenantActor = async (tenantId) => {
+  const tenant = await prisma.tenant.findUnique({
+    where: { id: tenantId },
+    select: { id: true, email: true },
+  });
+
+  return {
+    type: "TENANT",
+    id: tenant?.id || tenantId,
+    email: tenant?.email || null,
+  };
+};
+
+export const approvePasswordChangeService = async (userId, tenantId) => {
+  const user = await prisma.user.findFirst({
+    where: { id: userId, tenantId },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      isActive: true,
+    },
+  });
+
+  if (!user) {
+    throw new Error("User not found or unauthorized");
+  }
+
+  if (!user.isActive) {
+    throw new Error("Cannot approve password change for an inactive user");
+  }
+
+  const approvedAt = new Date();
+
+  await prisma.user.update({
+    where: { id: user.id },
+    data: {
+      passwordChangeRequested: false,
+      passwordChangeRequestedAt: null,
+      passwordChangeApprovedAt: approvedAt,
+    },
+  });
+
+  const actor = await getTenantActor(tenantId);
+  await createAuditLog({
+    actor,
+    action: "USER_PASSWORD_CHANGE_APPROVED",
+    target: { type: "USER", id: user.id, email: user.email },
+    metadata: {
+      tenantId,
+      approvedAt: approvedAt.toISOString(),
+      validHours: PASSWORD_CHANGE_APPROVAL_HOURS,
+    },
+  });
+
+  const state = getPasswordChangeState({
+    passwordChangeRequested: false,
+    passwordChangeApprovedAt: approvedAt,
+  });
+
+  return {
+    message: `Password change approved for ${user.name}. They can update their password in Settings for the next ${PASSWORD_CHANGE_APPROVAL_HOURS} hours.`,
+    userId: user.id,
+    email: user.email,
+    name: user.name,
+    ...state,
+  };
+};
+
+export const rejectPasswordChangeService = async (userId, tenantId) => {
+  const user = await prisma.user.findFirst({
+    where: { id: userId, tenantId },
+    select: { id: true, name: true, email: true },
+  });
+
+  if (!user) {
+    throw new Error("User not found or unauthorized");
+  }
+
+  await prisma.user.update({
+    where: { id: user.id },
+    data: {
+      passwordChangeRequested: false,
+      passwordChangeRequestedAt: null,
+      passwordChangeApprovedAt: null,
+    },
+  });
+
+  const actor = await getTenantActor(tenantId);
+  await createAuditLog({
+    actor,
+    action: "USER_PASSWORD_CHANGE_REJECTED",
+    target: { type: "USER", id: user.id, email: user.email },
+    metadata: { tenantId },
+  });
+
+  return {
+    message: "Password change request rejected.",
+    userId: user.id,
+  };
+};
+
+export const approveForgotPasswordService = async (userId, tenantId) => {
+  const user = await prisma.user.findFirst({
+    where: { id: userId, tenantId },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      isActive: true,
+    },
+  });
+
+  if (!user) {
+    throw new Error("User not found or unauthorized");
+  }
+
+  if (!user.isActive) {
+    throw new Error("Cannot reset password for an inactive user");
+  }
+
+  const resetToken = generateResetToken();
+  const expiresAt = getResetTokenExpiry();
+
+    await prisma.$transaction([
+    prisma.passwordReset.deleteMany({
+      where: { email: user.email },
+    }),
+    prisma.passwordReset.create({
+      data: {
+        email: user.email,
+        token: resetToken,
+        expiresAt,
+      },
+    }),
+  ]);
+
+  const resetLink = buildPasswordResetLink(resetToken, "USER");
+  let emailSent = false;
+  let emailError = null;
+  let emailSentAt = null;
+
+  try {
+    await sendPasswordResetEmail(user.email, resetToken, "USER");
+    emailSent = true;
+    emailSentAt = new Date();
+  } catch (err) {
+    emailError = err.message || "Failed to send password reset email";
+  }
+
+  await prisma.user.update({
+    where: { id: user.id },
+    data: {
+      forgotPasswordRequested: false,
+      forgotPasswordRequestedAt: null,
+      forgotPasswordEmailSentAt: emailSent ? emailSentAt : null,
+      forgotPasswordEmailError: emailError,
+    },
+  });
+
+  const actor = await getTenantActor(tenantId);
+  await createAuditLog({
+    actor,
+    action: "USER_FORGOT_PASSWORD_APPROVED",
+    target: { type: "USER", id: user.id, email: user.email },
+    metadata: {
+      tenantId,
+      emailSent,
+      ...(emailError ? { emailError } : {}),
+    },
+  });
+
+  return {
+    message: emailSent
+      ? `Reset email sent to ${user.email}`
+      : "Could not send reset email. Copy the reset link and share it with the agent.",
+    userId: user.id,
+    email: user.email,
+    name: user.name,
+    emailSent,
+    emailSentAt,
+    forgotPasswordLinkAvailable: !emailSent,
+    ...(emailSent ? {} : { resetLink }),
+  };
+};
+
+export const rejectForgotPasswordService = async (userId, tenantId) => {
+  const user = await prisma.user.findFirst({
+    where: { id: userId, tenantId },
+    select: { id: true, name: true, email: true },
+  });
+
+  if (!user) {
+    throw new Error("User not found or unauthorized");
+  }
+
+    await prisma.$transaction([
+    prisma.passwordReset.deleteMany({
+      where: { email: user.email },
+    }),
+    prisma.user.update({
+      where: { id: user.id },
+      data: {
+        forgotPasswordRequested: false,
+        forgotPasswordRequestedAt: null,
+        forgotPasswordEmailError: null,
+      },
+    }),
+  ]);
+
+  const actor = await getTenantActor(tenantId);
+  await createAuditLog({
+    actor,
+    action: "USER_FORGOT_PASSWORD_REJECTED",
+    target: { type: "USER", id: user.id, email: user.email },
+    metadata: { tenantId },
+  });
+
+  return {
+    message: "Password reset request rejected.",
+    userId: user.id,
+  };
+};
+
+export const getForgotPasswordLinkService = async (userId, tenantId) => {
+  const user = await prisma.user.findFirst({
+    where: { id: userId, tenantId },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      isActive: true,
+      forgotPasswordEmailError: true,
+    },
+  });
+
+  if (!user) {
+    throw new Error("User not found or unauthorized");
+  }
+
+  if (!user.isActive) {
+    throw new Error("Cannot generate reset link for an inactive user");
+  }
+
+  if (!user.forgotPasswordEmailError) {
+    throw new Error(
+      "Direct reset link is only available when reset email delivery fails",
+    );
+  }
+    const existingReset = await prisma.passwordReset.findFirst({
+    where: {
+      email: user.email,
+      isUsed: false,
+      expiresAt: { gt: new Date() },
+    },
+    orderBy: { createdAt: "desc" },
+  });
+
+  if (existingReset) {
+    return {
+      userId: user.id,
+      email: user.email,
+      name: user.name,
+      resetLink: buildPasswordResetLink(existingReset.token, "USER"),
+      expiresAt: existingReset.expiresAt,
+    };
+  }
+
+  const resetToken = generateResetToken();
+  const expiresAt = getResetTokenExpiry();
+
+  await prisma.$transaction([
+    prisma.passwordReset.deleteMany({
+      where: { email: user.email },
+    }),
+    prisma.passwordReset.create({
+      data: {
+        email: user.email,
+        token: resetToken,
+        expiresAt,
+      },
+    }),
+  ]);
+
+  return {
+    userId: user.id,
+    email: user.email,
+    name: user.name,
+    resetLink: buildPasswordResetLink(resetToken, "USER"),
+    expiresAt,
+  };
 };

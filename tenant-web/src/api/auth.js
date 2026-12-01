@@ -265,20 +265,108 @@ export const deleteTenantUser = async (userId) => {
   }
 };
 
-// Forgot Password for Tenant/User
-export const forgotPasswordTenant = async (email, roleType = "TENANT") => {
+// Approve logged-in agent's password change request
+export const approveUserPasswordChange = async (userId) => {
   try {
-    if (roleType === "USER") {
-      const response = await userApi.post("/forgot-usr-password", { email });
-      return { success: true, message: response.data?.message };
-    } else {
-      const response = await api.post("/forgot-ten-password", { email });
-      return { success: true, message: response.data?.message };
-    }
+    const response = await api.post(`/users/${userId}/approve-password-change`);
+    return {
+      success: true,
+      message: response.data?.message,
+      data: response.data?.data,
+    };
   } catch (error) {
     return {
       success: false,
-      message: error.response?.data?.message || "Failed to send recovery email",
+      message:
+        error.response?.data?.message || "Failed to approve password change",
+    };
+  }
+};
+
+// Reject logged-in agent's password change request
+export const rejectUserPasswordChange = async (userId) => {
+  try {
+    const response = await api.post(`/users/${userId}/reject-password-change`);
+    return {
+      success: true,
+      message: response.data?.message,
+      data: response.data?.data,
+    };
+  } catch (error) {
+    return {
+      success: false,
+      message:
+        error.response?.data?.message || "Failed to reject password change",
+    };
+  }
+};
+
+// Approve logged-out agent's forgot-password request (sends reset email)
+export const approveUserForgotPassword = async (userId) => {
+  try {
+    const response = await api.post(`/users/${userId}/approve-forgot-password`);
+    return {
+      success: true,
+      message: response.data?.message,
+      data: response.data?.data,
+    };
+  } catch (error) {
+    return {
+      success: false,
+      message:
+        error.response?.data?.message || "Failed to approve password reset",
+    };
+  }
+};
+
+// Reject logged-out agent's forgot-password request
+export const rejectUserForgotPassword = async (userId) => {
+  try {
+    const response = await api.post(`/users/${userId}/reject-forgot-password`);
+    return {
+      success: true,
+      message: response.data?.message,
+      data: response.data?.data,
+    };
+  } catch (error) {
+    return {
+      success: false,
+      message:
+        error.response?.data?.message || "Failed to reject password reset",
+    };
+  }
+};
+
+// Fetch fallback reset link when email delivery fails
+export const getUserForgotPasswordLink = async (userId) => {
+  try {
+    const response = await api.get(`/users/${userId}/forgot-password-link`);
+    return {
+      success: true,
+      data: response.data?.data,
+    };
+  } catch (error) {
+    return {
+      success: false,
+      message:
+        error.response?.data?.message || "Failed to get password reset link",
+    };
+  }
+};
+
+// Forgot Password for Tenant/User
+export const forgotPasswordTenant = async (email) => {
+  try {
+    const response = await userApi.post("/forgot-usr-password", { email });
+    return {
+      success: true,
+      message: response.data?.data?.message || response.data?.message,
+      data: response.data?.data || response.data,
+    };
+  } catch (error) {
+    return {
+      success: false,
+      message: error.response?.data?.message || "Failed to send recovery request",
     };
   }
 };
