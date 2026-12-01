@@ -16,7 +16,41 @@ export const PLAN_VISIBILITIES = {
 
 export const PLAN_STATUSES = {
   ACTIVE: { label: 'Active', badge: 'success' },
-  INACTIVE: { label: 'Inactive', badge: 'secondary' },
+  INACTIVE: { label: 'Deprecated', badge: 'secondary' },
+  ARCHIVED: { label: 'Archived', badge: 'danger' },
+};
+
+
+/**
+ * Convert paise (integer) to rupees (number or null)
+ */
+export const paiseToRupees = (paise) => {
+  if (paise === null || paise === undefined || paise === '') return null;
+  const num = Number(paise);
+  return isNaN(num) ? null : num / 100;
+};
+
+
+/**
+ * Convert rupees (number/string) to paise (integer)
+ */
+export const rupeesToPaise = (rupees) => {
+  if (rupees === null || rupees === undefined || rupees === '') return null;
+  const num = Number(rupees);
+  return isNaN(num) ? null : Math.round(num * 100);
+};
+
+
+/**
+ * Format paise into Indian Rupee display string (e.g. ₹1,499)
+ */
+export const formatRupees = (paise, includeSymbol = true) => {
+  if (paise === null || paise === undefined) return '—';
+  const rupees = paise / 100;
+  return `${includeSymbol ? '₹' : ''}${rupees.toLocaleString('en-IN', {
+    minimumFractionDigits: rupees % 1 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  })}`;
 };
 
 export const INTEGRATION_CATALOG = [

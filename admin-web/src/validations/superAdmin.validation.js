@@ -7,14 +7,18 @@ class ValidationError extends Error {
     this.inner = inner; // Array of { path, message }
   }
 }
-
 /**
  * Native V2 Subscription Plan Form Validator
  * Matches backend Zod schema constraints (sradmin.plans.schema.js)
+ * Converts input prices (Rupees) to integer Paise for backend persistence.
+ * @param {Object} data Raw form input data
+ * @param {Object} [options]
+ * @param {boolean} [options.isUpdate=false] When true, strips immutable planType and customTenantId for strict PUT schema
  */
-const validatePlan = (data) => {
+const validatePlan = (data, options = {}) => {
   const errors = [];
-  const sanitized = { ...data };
+  const sanitized = {};
+  const isUpdate = Boolean(options.isUpdate || data._isUpdate);
 
   // 1. Plan Name
   const name = typeof data.name === "string" ? data.name.trim() : "";
@@ -27,20 +31,24 @@ const validatePlan = (data) => {
   }
   sanitized.name = name;
 
-  // 2. Plan Type
+  // 2. Plan Type (Creation only - immutable on backend)
   const validPlanTypes = ["REGULAR", "CUSTOM", "PROMO"];
   const planType = validPlanTypes.includes(data.planType) ? data.planType : "REGULAR";
-  sanitized.planType = planType;
+  if (!isUpdate) {
+    sanitized.planType = planType;
+  }
 
-  // 3. Custom Tenant ID
+  // 3. Custom Tenant ID (Creation only - immutable on backend)
   const customTenantId = typeof data.customTenantId === "string" ? data.customTenantId.trim() : "";
-  if (planType === "CUSTOM") {
-    if (!customTenantId) {
-      errors.push({ path: "customTenantId", message: "Tenant ID is required for custom plans" });
+  if (!isUpdate) {
+    if (planType === "CUSTOM") {
+      if (!customTenantId) {
+        errors.push({ path: "customTenantId", message: "Tenant selection is required for custom plans" });
+      }
+      sanitized.customTenantId = customTenantId || null;
+    } else {
+      sanitized.customTenantId = null;
     }
-    sanitized.customTenantId = customTenantId || null;
-  } else {
-    sanitized.customTenantId = null;
   }
 
   // 4. Visibility Mode
@@ -65,61 +73,66 @@ const validatePlan = (data) => {
   }
   sanitized.badgeText = badgeText || null;
 
-  // 7. Monthly Price
-  const monthlyPrice = Number(data.monthlyPrice);
-  if (isNaN(monthlyPrice) || monthlyPrice < 0) {
+  // 7. Monthly Price (Input is in Rupees, persist in integer Paise: min ₹1 or free, max ₹1,00,00,000)
+  const monthlyPriceRupees = Number(data.monthlyPrice);
+  if (isNaN(monthlyPriceRupees) || monthlyPriceRupees < 0) {
     errors.push({ path: "monthlyPrice", message: "Monthly price must be 0 or greater" });
-  } else if ((planType === "REGULAR" || planType === "PROMO") && monthlyPrice <= 0) {
-    errors.push({ path: "monthlyPrice", message: "Monthly price must be greater than 0 for Regular/Promo plans" });
-  } else if (monthlyPrice > 10000000) {
-    errors.push({ path: "monthlyPrice", message: "Monthly price exceeds maximum allowed (10,000,000)" });
+  } else if ((planType === "REGULAR" || planType === "PROMO") && monthlyPriceRupees < 1) {
+    errors.push({ path: "monthlyPrice", message: "Monthly price must be at least ₹1 for Regular/Promo plans" });
+  } else if (monthlyPriceRupees > 10000000) {
+    errors.push({ path: "monthlyPrice", message: "Monthly price exceeds maximum allowed (₹10,000,000)" });
   }
-  sanitized.monthlyPrice = isNaN(monthlyPrice) ? 0 : monthlyPrice;
+  sanitized.monthlyPrice = isNaN(monthlyPriceRupees) ? 0 : Math.round(monthlyPriceRupees * 100);
 
-  // 8. Quarterly Price
+  // 8. Quarterly Price (Input in Rupees, stored in Paise)
   if (data.quarterlyPrice !== null && data.quarterlyPrice !== undefined && data.quarterlyPrice !== "") {
-    const qPrice = Number(data.quarterlyPrice);
-    if (isNaN(qPrice) || qPrice <= 0) {
-      errors.push({ path: "quarterlyPrice", message: "Quarterly price must be greater than 0 when set" });
-    } else if (qPrice > 10000000) {
-      errors.push({ path: "quarterlyPrice", message: "Quarterly price exceeds maximum allowed" });
+    const qPriceRupees = Number(data.quarterlyPrice);
+    if (isNaN(qPriceRupees) || qPriceRupees < 1) {
+      errors.push({ path: "quarterlyPrice", message: "Quarterly price must be at least ₹1 when set" });
+    } else if (qPriceRupees > 10000000) {
+      errors.push({ path: "quarterlyPrice", message: "Quarterly price exceeds maximum allowed (₹10,000,000)" });
     }
-    sanitized.quarterlyPrice = isNaN(qPrice) ? null : qPrice;
+    sanitized.quarterlyPrice = isNaN(qPriceRupees) ? null : Math.round(qPriceRupees * 100);
   } else {
     sanitized.quarterlyPrice = null;
   }
 
-  // 9. Annual Price
+  // 9. Annual Price (Input in Rupees, stored in Paise)
   if (data.annualPrice !== null && data.annualPrice !== undefined && data.annualPrice !== "") {
-    const aPrice = Number(data.annualPrice);
-    if (isNaN(aPrice) || aPrice <= 0) {
-      errors.push({ path: "annualPrice", message: "Annual price must be greater than 0 when set" });
-    } else if (aPrice > 10000000) {
-      errors.push({ path: "annualPrice", message: "Annual price exceeds maximum allowed" });
+    const aPriceRupees = Number(data.annualPrice);
+    if (isNaN(aPriceRupees) || aPriceRupees < 1) {
+      errors.push({ path: "annualPrice", message: "Annual price must be at least ₹1 when set" });
+    } else if (aPriceRupees > 10000000) {
+      errors.push({ path: "annualPrice", message: "Annual price exceeds maximum allowed (₹10,000,000)" });
     }
-    sanitized.annualPrice = isNaN(aPrice) ? null : aPrice;
+    sanitized.annualPrice = isNaN(aPriceRupees) ? null : Math.round(aPriceRupees * 100);
   } else {
     sanitized.annualPrice = null;
   }
 
-  // 10. Original Price (strikethrough)
+  // 10. Original Price (Input in Rupees, stored in Paise)
   if (data.originalPrice !== null && data.originalPrice !== undefined && data.originalPrice !== "") {
-    const oPrice = Number(data.originalPrice);
-    if (isNaN(oPrice) || oPrice <= 0) {
-      errors.push({ path: "originalPrice", message: "Original price must be greater than 0 when set" });
-    } else if (sanitized.monthlyPrice > 0 && oPrice <= sanitized.monthlyPrice) {
+    const oPriceRupees = Number(data.originalPrice);
+    if (isNaN(oPriceRupees) || oPriceRupees < 1) {
+      errors.push({ path: "originalPrice", message: "Original price must be at least ₹1 when set" });
+    } else if (monthlyPriceRupees > 0 && oPriceRupees <= monthlyPriceRupees) {
       errors.push({ path: "originalPrice", message: "Original price must be greater than monthly price" });
+    } else if (oPriceRupees > 10000000) {
+      errors.push({ path: "originalPrice", message: "Original price exceeds maximum allowed (₹10,000,000)" });
     }
-    sanitized.originalPrice = isNaN(oPrice) ? null : oPrice;
+    sanitized.originalPrice = isNaN(oPriceRupees) ? null : Math.round(oPriceRupees * 100);
   } else {
     sanitized.originalPrice = null;
   }
 
-  // 11. Offer Valid Until
+  // 11. Offer Valid Until (Must be future ISO date)
   if (data.offerValidUntil) {
     const d = new Date(data.offerValidUntil);
     if (isNaN(d.getTime())) {
-      errors.push({ path: "offerValidUntil", message: "Invalid offer valid until date" });
+      errors.push({ path: "offerValidUntil", message: "Invalid offer validity date" });
+      sanitized.offerValidUntil = null;
+    } else if (d.getTime() <= Date.now()) {
+      errors.push({ path: "offerValidUntil", message: "Offer validity date must be in the future" });
       sanitized.offerValidUntil = null;
     } else {
       sanitized.offerValidUntil = d.toISOString();
@@ -158,8 +171,9 @@ const validatePlan = (data) => {
   return sanitized;
 };
 
+
 export const planSchema = {
-  validate: async (data) => validatePlan(data),
+  validate: async (data, options = {}) => validatePlan(data, options),
 };
 
 export const loginSchema = {

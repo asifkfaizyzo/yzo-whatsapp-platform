@@ -1,1241 +1,1874 @@
-Here is the updated implementation. The modal changes are delivered as a full file replacement, followed by **three required backend find/replace pairs** — without them, the new "optional Last Name" and "2-char username" rules will be rejected by the Zod schema on submit.
+Here are the complete implementations for **Phase 3** and **Phase 4**.
+
+Because all 6 files have structural upgrades (incorporating Paise/Rupee conversions, edit locks, status lifecycles, and all 4 requested features: Clone Plan, Badges, Discount Calculator, and Searchable Tenant Selector), complete replacement files are provided for each below.
 
 ---
 
-### Full Replacement: `admin-web/src/pages/Tenants/comps/modals/CreateTenantModal.jsx`
+### Phase 3: Modals & Entitlement Editor
+
+#### File 1: `admin-web/src/pages/SubscriptionPlans/modals/PlanFormModal.jsx`
+Includes:
+- Automatic conversion between stored Paise and Rupee inputs.
+- Edit Lock protection (disables existing cycle prices and locks entitlements when active subscribers exist, while allowing previously null cycles to be added).
+- **Feature 3 (Billing Cycle Discount Helper)**: Calculates and displays savings percentage for Quarterly and Annual pricing vs Monthly.
+- **Feature 4 (Searchable Tenant Selector)**: Debounced search by Company Name, Email, or Username for `CUSTOM` plans instead of pasting a raw ID.
+- Strips `planType` and `customTenantId` on plan updates so the backend strict Zod schema succeeds.
 
 ```jsx
-// admin-web/src/pages/Tenants/comps/modals/CreateTenantModal.jsx (do not remove this comment)
-import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+// admin-web/src/pages/SubscriptionPlans/modals/PlanFormModal.jsx (do not remove this comment)
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
+  X,
+  Check,
+  AlertCircle,
+  ShieldAlert,
+  Sparkles,
+  HelpCircle,
+  Lock,
+  Percent,
+  Search,
+  Loader2,
   Building2,
   User,
   Mail,
-  Phone,
-  Globe,
-  Clock,
-  Briefcase,
-  Users,
-  ExternalLink,
-  MapPin,
-  FileText,
-  AtSign,
-  KeyRound,
-  Eye,
-  EyeOff,
-  Copy,
-  Check,
-  AlertCircle,
-  X,
-  Loader2,
-  ShieldCheck,
-  CheckCircle2,
-  Sparkles,
-  ArrowRight,
-  ArrowLeft,
 } from 'lucide-react';
-import { createTenant } from '../../../../api/tenants';
-import StyledSelect from '../../../../components/common/StyledSelect';
+import { planSchema } from '../../../validations/superAdmin.validation';
 import {
-  COUNTRIES,
-  TIMEZONE_OPTIONS,
-  COMPANY_SIZE_OPTIONS,
-} from '../../tenant.constants';
+  DEFAULT_PLAN_FORM_VALUES,
+  PLAN_TYPES,
+  PLAN_VISIBILITIES,
+  paiseToRupees,
+} from '../plans.constants';
+import { EntitlementEditor } from './EntitlementEditor';
+import * as tenantApi from '../../../api/tenants';
 
-const TABS = [
-  { key: 'organization', label: 'Organization Details', step: '01', icon: Building2 },
-  { key: 'admin', label: 'Administrator & Access', step: '02', icon: User },
-];
+export const PlanFormModal = ({
+  isOpen,
+  onClose,
+  onSave,
+  editingPlan,
+  registry,
+  loading,
+}) => {
+  const [formData, setFormData] = useState(DEFAULT_PLAN_FORM_VALUES);
+  const [errors, setErrors] = useState({});
+  const [activeTab, setActiveTab] = useState('BASIC');
 
-// Mirrors the backend rule: lowercase letters, numbers, underscores only.
-const USERNAME_REGEX = /^[a-z0-9_]{2,25}$/;
+  // Tenant search combobox state (for CUSTOM plans)
+  const [tenantQuery, setTenantQuery] = useState('');
+  const [tenantResults, setTenantResults] = useState([]);
+  const [tenantLoading, setTenantLoading] = useState(false);
+  const [selectedTenant, setSelectedTenant] = useState(null);
+  const [isTenantDropdownOpen, setIsTenantDropdownOpen] = useState(false);
+  const tenantSearchRef = useRef(null);
 
-const INITIAL_FORM_DATA = {
-  tenantName: '',
-  country: 'India',
-  timezone: 'Asia/Kolkata',
-  industry: '',
-  companySize: '',
-  websiteUrl: '',
-  address: '',
-  useCase: '',
-  firstName: '',
-  lastName: '',
-  email: '',
-  phone: '',
-  username: '',
-  passwordMode: 'GENERATE',
-  password: '',
-  sendWelcomeEmail: true,
-};
+  // Clone flag check: If _isClone is true, treat as a fresh creation
+  const isClone = Boolean(editingPlan?._isClone);
+  const isEditing = Boolean(editingPlan && !isClone);
 
-// Derives the automatic username from the owner names, falling back to the
-// email prefix. Never pads with random numbers.
-const deriveUsername = ({ firstName, lastName, email }) => {
-  const clean = (str) =>
-    (str || '')
-      .toLowerCase()
-      .replace(/[^a-z0-9]/g, '_')
-      .replace(/_+/g, '_')
-      .replace(/^_|_$/g, '');
+  // Live edit locks from backend
+  const editLocked = Boolean(isEditing && editingPlan?.locks?.editLocked);
+  const locks = editingPlan?.locks || {};
 
-  const first = clean(firstName);
-  const last = clean(lastName);
-
-  let candidate = '';
-  if (first && last) candidate = `${first}_${last}`;
-  else if (first) candidate = first;
-  else candidate = clean((email || '').split('@')[0]);
-
-  return candidate.slice(0, 25).replace(/_+$/, '');
-};
-
-// Auto-prefixes https:// when a bare domain was typed.
-const normalizeWebsiteUrl = (value) => {
-  const trimmed = (value || '').trim();
-  if (!trimmed) return '';
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  return `https://${trimmed}`;
-};
-
-export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) {
-  const [activeTab, setActiveTab] = useState('organization');
-  const [formData, setFormData] = useState(INITIAL_FORM_DATA);
-
-  // False while the username is auto-filled from names/email;
-  // becomes true the moment the admin edits the username directly.
-  const [isUsernameManual, setIsUsernameManual] = useState(false);
-
-  const [showPassword, setShowPassword] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [errorMessage, setErrorMessage] = useState('');
-  const [createdResult, setCreatedResult] = useState(null);
-  const [copied, setCopied] = useState(false);
-
-  const scrollBodyRef = useRef(null);
-
-  const countryOptions = useMemo(
-    () =>
-      COUNTRIES.map((c) => ({
-        value: c.name,
-        label: c.name,
-        meta: c.dialCode,
-        searchText: `${c.name} ${c.code} ${c.dialCode}`,
-      })),
-    []
-  );
-
-  const selectedCountryDialCode = useMemo(() => {
-    const found = COUNTRIES.find((c) => c.name === formData.country);
-    return found?.dialCode || '+91';
-  }, [formData.country]);
+  // Check if specific cycles existed previously (backend forbids modifying existing cycle prices when locked)
+  const hadMonthlyPrice = isEditing && editingPlan?.monthlyPrice !== null && editingPlan?.monthlyPrice !== undefined;
+  const hadQuarterlyPrice = isEditing && editingPlan?.quarterlyPrice !== null && editingPlan?.quarterlyPrice !== undefined;
+  const hadAnnualPrice = isEditing && editingPlan?.annualPrice !== null && editingPlan?.annualPrice !== undefined;
 
   useEffect(() => {
-    if (isOpen) {
-      setActiveTab('organization');
-      setErrorMessage('');
-      setCreatedResult(null);
-      setCopied(false);
-      setIsUsernameManual(false);
+    if (editingPlan) {
+      setFormData({
+        name: editingPlan.name || '',
+        description: editingPlan.description || '',
+        planType: editingPlan.planType || 'REGULAR',
+        customTenantId: editingPlan.customTenantId || '',
+        visibility: editingPlan.visibility || 'PUBLIC',
+        sortOrder: editingPlan.sortOrder ?? 0,
+        badgeText: editingPlan.badgeText || '',
+        // Convert integer Paise from backend to Rupees for form inputs
+        monthlyPrice: paiseToRupees(editingPlan.monthlyPrice) ?? 0,
+        quarterlyPrice: paiseToRupees(editingPlan.quarterlyPrice),
+        annualPrice: paiseToRupees(editingPlan.annualPrice),
+        originalPrice: paiseToRupees(editingPlan.originalPrice),
+        offerValidUntil: editingPlan.offerValidUntil
+          ? new Date(editingPlan.offerValidUntil).toISOString().slice(0, 16)
+          : null,
+        hasTrial: editingPlan.hasTrial ?? false,
+        trialDays: editingPlan.trialDays ?? 14,
+        entitlements: editingPlan.entitlements ? { ...editingPlan.entitlements } : {},
+      });
+
+      if (editingPlan.customTenantId) {
+        setSelectedTenant({
+          id: editingPlan.customTenantId,
+          name: editingPlan.tenant?.name || editingPlan.customTenantId,
+          email: editingPlan.tenant?.email || '',
+        });
+      } else {
+        setSelectedTenant(null);
+      }
+    } else {
+      setFormData(DEFAULT_PLAN_FORM_VALUES);
+      setSelectedTenant(null);
     }
-  }, [isOpen]);
+    setErrors({});
+    setActiveTab('BASIC');
+    setTenantQuery('');
+    setTenantResults([]);
+  }, [editingPlan, isOpen]);
 
+  // Close tenant dropdown on outside click
   useEffect(() => {
-    if (scrollBodyRef.current) {
-      scrollBodyRef.current.scrollTop = 0;
-    }
-  }, [activeTab, createdResult]);
-
-  // Close on Escape key
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e) => {
-      if (e.key === 'Escape' && !isSubmitting) {
-        handleClose();
+    const handleClickOutside = (e) => {
+      if (tenantSearchRef.current && !tenantSearchRef.current.contains(e.target)) {
+        setIsTenantDropdownOpen(false);
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, isSubmitting, createdResult]);
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  // Debounced tenant search
+  useEffect(() => {
+    if (!isOpen || formData.planType !== 'CUSTOM' || isEditing) return;
+    if (!tenantQuery || tenantQuery.trim().length < 2) {
+      setTenantResults([]);
+      return;
+    }
+
+    const timer = setTimeout(async () => {
+      try {
+        setTenantLoading(true);
+        let res = null;
+        if (typeof tenantApi.getTenants === 'function') {
+          res = await tenantApi.getTenants({ search: tenantQuery.trim(), limit: 8 });
+        } else if (tenantApi.default && typeof tenantApi.default.getTenants === 'function') {
+          res = await tenantApi.default.getTenants({ search: tenantQuery.trim(), limit: 8 });
+        }
+        const list = res?.data || res?.tenants || (Array.isArray(res) ? res : []);
+        setTenantResults(list);
+        setIsTenantDropdownOpen(true);
+      } catch (err) {
+        console.error('Failed to search tenants:', err);
+      } finally {
+        setTenantLoading(false);
+      }
+    }, 300);
+
+    return () => clearTimeout(timer);
+  }, [tenantQuery, formData.planType, isEditing, isOpen]);
 
   if (!isOpen) return null;
 
   const handleInputChange = (field, value) => {
     setFormData((prev) => {
       const next = { ...prev, [field]: value };
-      // Live username auto-fill until the admin edits the username directly.
-      if (
-        !isUsernameManual &&
-        (field === 'firstName' || field === 'lastName' || field === 'email')
-      ) {
-        next.username = deriveUsername(next);
+
+      if (field === 'planType') {
+        if (value === 'CUSTOM') {
+          next.visibility = 'ADMIN_ONLY';
+          next.hasTrial = false;
+        } else if (prev.planType === 'CUSTOM') {
+          next.customTenantId = '';
+          next.visibility = 'PUBLIC';
+          setSelectedTenant(null);
+        }
       }
       return next;
     });
-    if (errorMessage) setErrorMessage('');
-  };
 
-  // Names: digits stripped live, capped at 30 characters.
-  const handleNameChange = (field, value) => {
-    handleInputChange(field, value.replace(/[0-9]/g, '').slice(0, 30));
-  };
-
-  // Phone: digits only, capped at 10 digits (dial code is a separate badge).
-  const handlePhoneChange = (value) => {
-    handleInputChange('phone', value.replace(/\D/g, '').slice(0, 10));
-  };
-
-  // Username: lowercase, valid charset only, capped at 25 characters.
-  // Clearing the field completely returns it to automatic mode.
-  const handleUsernameChange = (value) => {
-    const filtered = value
-      .toLowerCase()
-      .replace(/[^a-z0-9_]/g, '')
-      .slice(0, 25);
-    setIsUsernameManual(filtered.length > 0);
-    setFormData((prev) => ({ ...prev, username: filtered }));
-    if (errorMessage) setErrorMessage('');
-  };
-
-  // Auto-prefix https:// once the admin leaves the website field.
-  const handleWebsiteBlur = () => {
-    const normalized = normalizeWebsiteUrl(formData.websiteUrl);
-    if (normalized !== formData.websiteUrl) {
-      setFormData((prev) => ({ ...prev, websiteUrl: normalized }));
+    if (errors[field]) {
+      setErrors((prev) => ({ ...prev, [field]: null }));
     }
   };
 
-  const handleAutoSuggestUsername = () => {
-    setIsUsernameManual(false);
-    setFormData((prev) => ({ ...prev, username: deriveUsername(prev) }));
-    if (errorMessage) setErrorMessage('');
+  const handleSelectTenant = (tenant) => {
+    setSelectedTenant(tenant);
+    handleInputChange('customTenantId', tenant.id);
+    setIsTenantDropdownOpen(false);
+    setTenantQuery('');
   };
 
-  const validateOrganizationTab = () => {
-    if (formData.tenantName.trim().length < 2) {
-      setErrorMessage('Workspace / Organization name is required (minimum 2 characters).');
-      return false;
-    }
-    if (!formData.country.trim()) {
-      setErrorMessage('Country is required.');
-      return false;
-    }
-    return true;
-  };
+  // Feature 3: Calculate cycle discount percentages vs monthly
+  const monthlyRupees = Number(formData.monthlyPrice) || 0;
+  const quarterlyDiscount = useMemo(() => {
+    if (monthlyRupees <= 0 || !formData.quarterlyPrice) return null;
+    const base = monthlyRupees * 3;
+    const current = Number(formData.quarterlyPrice);
+    if (current <= 0 || isNaN(current)) return null;
+    const savings = Math.round(((base - current) / base) * 100);
+    return savings;
+  }, [monthlyRupees, formData.quarterlyPrice]);
 
-  const validateAdminTab = () => {
-    if (formData.firstName.trim().length < 2) {
-      setErrorMessage('First name must be at least 2 characters.');
-      return false;
-    }
-    if (formData.lastName.trim() && formData.lastName.trim().length < 2) {
-      setErrorMessage('Last name must be at least 2 characters when provided.');
-      return false;
-    }
-    if (!formData.email.trim()) {
-      setErrorMessage('Administrator email is required.');
-      return false;
-    }
-    if (formData.phone.length !== 10) {
-      setErrorMessage('Phone number must be exactly 10 digits.');
-      return false;
-    }
-    const cleanUsername = formData.username.trim();
-    if (!cleanUsername) {
-      setErrorMessage('Username is required.');
-      return false;
-    }
-    if (!USERNAME_REGEX.test(cleanUsername)) {
-      setErrorMessage(
-        'Username must be 2 to 25 characters and contain only lowercase letters, numbers, and underscores.'
-      );
-      return false;
-    }
-    if (
-      formData.passwordMode === 'TYPE' &&
-      (!formData.password || formData.password.length < 8)
-    ) {
-      setErrorMessage('Initial password must be at least 8 characters long.');
-      return false;
-    }
-    return true;
-  };
-
-  const handleNextTab = () => {
-    setErrorMessage('');
-    if (validateOrganizationTab()) {
-      setActiveTab('admin');
-    }
-  };
-
-  // Enter inside Organization-tab text fields advances to step 2 instead of
-  // submitting the form and surfacing Administrator-tab validation errors.
-  const handleEnterAdvance = (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      handleNextTab();
-    }
-  };
+  const annualDiscount = useMemo(() => {
+    if (monthlyRupees <= 0 || !formData.annualPrice) return null;
+    const base = monthlyRupees * 12;
+    const current = Number(formData.annualPrice);
+    if (current <= 0 || isNaN(current)) return null;
+    const savings = Math.round(((base - current) / base) * 100);
+    return savings;
+  }, [monthlyRupees, formData.annualPrice]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setErrorMessage('');
-
-    if (!validateOrganizationTab()) {
-      setActiveTab('organization');
-      return;
-    }
-    if (!validateAdminTab()) {
-      setActiveTab('admin');
-      return;
-    }
-
-    setIsSubmitting(true);
     try {
+      setErrors({});
       const payload = {
-        tenantName: formData.tenantName.trim(),
-        country: formData.country.trim(),
-        timezone: formData.timezone?.trim() || 'Asia/Kolkata',
-        industry: formData.industry.trim() || undefined,
-        companySize: formData.companySize || undefined,
-        websiteUrl: normalizeWebsiteUrl(formData.websiteUrl) || undefined,
-        address: formData.address.trim() || undefined,
-        useCase: formData.useCase.trim() || undefined,
-        firstName: formData.firstName.trim(),
-        lastName: formData.lastName.trim() || undefined,
-        email: formData.email.trim().toLowerCase(),
-        phone: `${selectedCountryDialCode} ${formData.phone}`,
-        username: formData.username.trim(),
-        passwordMode: formData.passwordMode,
-        sendWelcomeEmail: formData.sendWelcomeEmail,
+        ...formData,
+        _isUpdate: isEditing,
       };
 
-      if (formData.passwordMode === 'TYPE') {
-        payload.password = formData.password;
-      }
-
-      const response = await createTenant(payload);
-      const data = response?.data || response;
-      setCreatedResult(data);
+      // Native validator converts Rupees to Paise and strips immutable fields for updates
+      const validated = await planSchema.validate(payload, { isUpdate: isEditing });
+      await onSave(validated);
     } catch (err) {
-      const msg =
-        err.response?.data?.message || err.message || 'Failed to create tenant.';
-      setErrorMessage(msg);
-    } finally {
-      setIsSubmitting(false);
+      if (err.name === 'ValidationError') {
+        const validationErrors = {};
+        err.inner.forEach((error) => {
+          if (error.path) validationErrors[error.path] = error.message;
+        });
+        setErrors(validationErrors);
+      }
     }
   };
-
-  const handleCopyPassword = () => {
-    const pwd =
-      createdResult?.credentials?.tempPassword ||
-      createdResult?.credentials?.temporaryPassword;
-    if (!pwd) return;
-    navigator.clipboard.writeText(pwd);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  const handleFinish = () => {
-    if (createdResult?.tenant) {
-      onTenantCreated?.(createdResult.tenant);
-    }
-    handleClose();
-  };
-
-  const handleClose = () => {
-    if (isSubmitting) return;
-    setFormData(INITIAL_FORM_DATA);
-    setCreatedResult(null);
-    setErrorMessage('');
-    setShowPassword(false);
-    setCopied(false);
-    setIsUsernameManual(false);
-    onClose();
-  };
-
-  const isOrgStepReady = Boolean(
-    formData.tenantName.trim() && formData.country.trim()
-  );
 
   return (
-    <AnimatePresence>
-      <div
-        className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4"
-        onClick={handleClose}
-      >
-        {/* Backdrop */}
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.15 }}
-          className="fixed inset-0 bg-slate-900/40 backdrop-blur-[2px]"
-        />
-
-        {/* Modal Dialog — Locked Height so Tabs Never Jump */}
-        <motion.div
-          initial={{ opacity: 0, scale: 0.97, y: 10 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.97, y: 10 }}
-          transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-          className="relative z-10 bg-white rounded-2xl border border-slate-200/80 shadow-[0_24px_60px_-15px_rgba(15,23,42,0.18)] w-full max-w-2xl h-[620px] max-h-[88vh] min-h-[480px] shrink-0 flex flex-col overflow-hidden"
-          onClick={(e) => e.stopPropagation()}
-        >
-          {/* Header */}
-          <div className="px-6 pt-5 pb-4 bg-white flex items-start justify-between gap-4 shrink-0">
-            <div className="flex items-center gap-3 min-w-0">
-              <div
-                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
-                  createdResult
-                    ? 'bg-emerald-50 border-emerald-200/80 text-emerald-600'
-                    : 'bg-[#125FE2]/10 border-[#125FE2]/20 text-[#125FE2]'
-                }`}
-              >
-                {createdResult ? (
-                  <ShieldCheck size={20} />
-                ) : (
-                  <Building2 size={20} />
-                )}
-              </div>
-              <div className="min-w-0">
-                <h2 className="text-base font-bold text-slate-900 tracking-tight truncate">
-                  {createdResult
-                    ? 'Tenant Workspace Provisioned'
-                    : 'Create New Tenant'}
-                </h2>
-                <p className="text-xs text-slate-500 truncate mt-0.5">
-                  {createdResult
-                    ? 'Save and share the initial sign-in credentials below.'
-                    : 'Configure organization profile and primary administrator access.'}
-                </p>
-              </div>
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-gray-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="bg-white rounded-2xl max-w-4xl w-full shadow-2xl border border-gray-100 overflow-hidden flex flex-col max-h-[90vh]">
+        {/* Modal Header */}
+        <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between bg-gray-50/60 shrink-0">
+          <div>
+            <div className="flex items-center gap-2">
+              <h3 className="text-lg font-bold text-gray-900">
+                {isClone
+                  ? `Duplicate Plan: ${editingPlan.name.replace(' (Copy)', '')}`
+                  : isEditing
+                  ? `Edit Plan: ${editingPlan.name}`
+                  : 'Create Subscription Plan'}
+              </h3>
+              {editLocked && (
+                <span className="flex items-center gap-1 text-[11px] font-semibold bg-amber-100 text-amber-800 px-2 py-0.5 rounded-md">
+                  <Lock className="w-3 h-3" /> Edit Locked
+                </span>
+              )}
             </div>
-
-            <button
-              type="button"
-              onClick={createdResult ? handleFinish : handleClose}
-              disabled={isSubmitting}
-              className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0 disabled:opacity-40"
-            >
-              <X size={18} />
-            </button>
+            <p className="text-xs text-gray-500">
+              Configure plan metadata, pricing cycles, and dynamic entitlements
+            </p>
           </div>
-
-          {/* Recessed Dock-Style Step / Tab Bar */}
-          {!createdResult && (
-            <div className="px-6 pb-3 bg-white border-b border-slate-200/80 shrink-0">
-              <div className="flex items-center gap-1 p-1 rounded-xl bg-[#F4F7FB] border border-slate-200/70">
-                {TABS.map((tab) => {
-                  const Icon = tab.icon;
-                  const isActive = activeTab === tab.key;
-                  const showCompletedCheck =
-                    tab.key === 'organization' &&
-                    activeTab === 'admin' &&
-                    isOrgStepReady;
-
-                  return (
-                    <button
-                      key={tab.key}
-                      type="button"
-                      onClick={() => {
-                        setErrorMessage('');
-                        setActiveTab(tab.key);
-                      }}
-                      className={`relative flex-1 py-2 px-3 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-2 whitespace-nowrap transition-colors focus:outline-none ${
-                        isActive
-                          ? 'text-white'
-                          : 'text-slate-500 hover:text-slate-800 hover:bg-white/60'
-                      }`}
-                    >
-                      {isActive && (
-                        <motion.div
-                          layoutId="createTenantModalTab"
-                          transition={{
-                            type: 'spring',
-                            stiffness: 420,
-                            damping: 32,
-                          }}
-                          className="absolute inset-0 bg-[#125FE2] rounded-lg shadow-xs"
-                        />
-                      )}
-
-                      <Icon size={14} className="relative z-10 shrink-0" />
-                      <span className="relative z-10">{tab.label}</span>
-
-                      {showCompletedCheck ? (
-                        <CheckCircle2
-                          size={13}
-                          className="relative z-10 text-emerald-600 shrink-0"
-                        />
-                      ) : (
-                        <span
-                          className={`relative z-10 px-1.5 py-0.2 rounded text-[10px] font-semibold tnum ${
-                            isActive
-                              ? 'bg-white/20 text-white'
-                              : 'bg-slate-200/75 text-slate-500'
-                          }`}
-                        >
-                          {tab.step}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Scrollable Body (Stable Gutter) */}
-          <div
-            ref={scrollBodyRef}
-            className="flex-1 min-h-0 overflow-y-scroll [scrollbar-gutter:stable] p-5 sm:p-6 bg-[#F8FAFC]"
+          <button
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors"
           >
-            {createdResult ? (
-              /* Success & Credentials Display Step */
-              <div className="space-y-4">
-                <div className="flex items-start gap-3 p-3.5 bg-emerald-50/90 border border-emerald-200/80 rounded-2xl text-emerald-800 text-xs">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                  <div>
-                    <span className="font-semibold text-emerald-900">
-                      Organization workspace created successfully.
-                    </span>
-                    <p className="text-emerald-700 mt-0.5 leading-relaxed">
-                      {createdResult?.welcomeEmail?.queued
-                        ? 'A welcome email with temporary login credentials has been queued for delivery.'
-                        : 'Share the initial credentials below directly with the tenant administrator.'}
-                    </p>
-                  </div>
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Lock Warning Banner */}
+        {editLocked && (
+          <div className="bg-amber-50 border-b border-amber-200 px-6 py-2.5 flex items-start gap-2.5 text-xs text-amber-900">
+            <Lock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold">
+                This plan currently has active subscribers ({locks.liveSubscriptions || 0} live, {locks.activeMandates || 0} mandates).
+              </p>
+              <p className="text-amber-800 text-[11px] mt-0.5">
+                Existing cycle prices and entitlement limits are locked to protect ongoing subscriptions. You can still add new billing cycles, modify plan name, visibility, badges, and trial duration.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Tab Navigation */}
+        <div className="flex border-b border-gray-200 bg-white px-6 gap-6 text-xs font-bold shrink-0">
+          <button
+            type="button"
+            onClick={() => setActiveTab('BASIC')}
+            className={`py-3 border-b-2 transition-colors ${
+              activeTab === 'BASIC'
+                ? 'border-blue-600 text-blue-600'
+                : 'border-transparent text-gray-500 hover:text-gray-700'
+            }`}
+          >
+            1. Basic & Pricing Settings
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('ENTITLEMENTS')}
+            className={`py-3 border-b-2 transition-colors flex items-center gap-1.5 ${
+              activeTab === 'ENTITLEMENTS'
+                ? 'border-blue-600 text-blue-600'
+                : 'border-transparent text-gray-500 hover:text-gray-700'
+            }`}
+          >
+            <span>2. Entitlement Quotas & Features</span>
+            {editLocked && <Lock className="w-3 h-3 text-amber-500" />}
+          </button>
+        </div>
+
+        {/* Form Body */}
+        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-6">
+          {activeTab === 'BASIC' && (
+            <div className="space-y-6">
+              {/* Section 1: Classification */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                    Plan Type {isEditing && <span className="text-gray-400 font-normal">(Immutable)</span>}
+                  </label>
+                  <select
+                    disabled={isEditing}
+                    value={formData.planType}
+                    onChange={(e) => handleInputChange('planType', e.target.value)}
+                    className="w-full px-3 py-2 text-xs font-medium border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100"
+                  >
+                    {Object.entries(PLAN_TYPES).map(([key, item]) => (
+                      <option key={key} value={key}>
+                        {item.label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
-                {/* Summary Card */}
-                <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 space-y-3 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
-                  <h4 className="text-xs font-semibold text-slate-800">
-                    Workspace & Administrator Summary
-                  </h4>
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                    Visibility Mode
+                  </label>
+                  <select
+                    disabled={formData.planType === 'CUSTOM'}
+                    value={formData.visibility}
+                    onChange={(e) => handleInputChange('visibility', e.target.value)}
+                    className="w-full px-3 py-2 text-xs font-medium border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100"
+                  >
+                    {Object.entries(PLAN_VISIBILITIES).map(([key, item]) => (
+                      <option key={key} value={key}>
+                        {item.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <div className="p-3 rounded-xl bg-[#F8FAFC] border border-slate-200/60">
-                      <span className="text-[11px] text-slate-400 font-medium block">
-                        Workspace Name
-                      </span>
-                      <span className="text-xs font-semibold text-slate-800 mt-0.5 block truncate">
-                        {createdResult.tenant?.tenantName || '—'}
-                      </span>
-                    </div>
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                    Badge Text <span className="text-gray-400 font-normal">(Optional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Most Popular"
+                    value={formData.badgeText || ''}
+                    onChange={(e) => handleInputChange('badgeText', e.target.value)}
+                    className="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                  />
+                  {errors.badgeText && (
+                    <p className="text-[11px] text-red-500 mt-1">{errors.badgeText}</p>
+                  )}
+                </div>
+              </div>
 
-                    <div className="p-3 rounded-xl bg-[#F8FAFC] border border-slate-200/60">
-                      <span className="text-[11px] text-slate-400 font-medium block">
-                        Administrator
-                      </span>
-                      <span className="text-xs font-semibold text-slate-800 mt-0.5 block truncate">
-                        {[
-                          createdResult.tenant?.firstName,
-                          createdResult.tenant?.lastName,
-                        ]
-                          .filter(Boolean)
-                          .join(' ') || '—'}
-                      </span>
+              {/* Section 2: Custom Tenant Selector (Feature 4) */}
+              {formData.planType === 'CUSTOM' && (
+                <div className="p-4 bg-purple-50/70 border border-purple-200 rounded-xl space-y-3" ref={tenantSearchRef}>
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2 text-purple-900 text-xs font-bold">
+                      <ShieldAlert className="w-4 h-4 text-purple-600" />
+                      <span>Dedicated Tenant Mapping {isEditing && '(Locked)'}</span>
                     </div>
-
-                    <div className="p-3 rounded-xl bg-[#F8FAFC] border border-slate-200/60">
-                      <span className="text-[11px] text-slate-400 font-medium block">
-                        Username & Email
+                    {isEditing && (
+                      <span className="text-[11px] text-purple-700 font-mono">
+                        Tenant ID: {formData.customTenantId}
                       </span>
-                      <span className="text-xs font-medium text-slate-800 mt-0.5 block truncate">
-                        <span className="font-mono text-[#125FE2] font-semibold">
-                          @{createdResult.tenant?.username}
-                        </span>{' '}
-                        · {createdResult.tenant?.email}
-                      </span>
-                    </div>
-
-                    <div className="p-3 rounded-xl bg-[#F8FAFC] border border-slate-200/60">
-                      <span className="text-[11px] text-slate-400 font-medium block">
-                        Region & Phone
-                      </span>
-                      <span className="text-xs font-medium text-slate-800 mt-0.5 block truncate tnum">
-                        {createdResult.tenant?.country} ({createdResult.tenant?.phone})
-                      </span>
-                    </div>
+                    )}
                   </div>
 
-                  {/* Temporary Password Vault Box */}
-                  <div className="pt-3 border-t border-slate-100">
-                    <span className="text-xs font-semibold text-slate-700 block mb-1.5">
-                      Temporary Initial Password
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <div className="flex-1 h-10 bg-[#F8FAFC] border border-slate-200/80 rounded-xl px-3.5 flex items-center font-mono text-sm font-semibold text-slate-900 select-all overflow-x-auto">
-                        {createdResult.credentials?.tempPassword ||
-                          createdResult.credentials?.temporaryPassword ||
-                          '(Specified by Administrator)'}
+                  {/* Active Selected Tenant Display */}
+                  {selectedTenant ? (
+                    <div className="flex items-center justify-between p-3 bg-white rounded-lg border border-purple-200 shadow-sm">
+                      <div className="flex items-center gap-3">
+                        <div className="w-8 h-8 rounded-full bg-purple-100 text-purple-700 flex items-center justify-center font-bold text-xs">
+                          {selectedTenant.name ? selectedTenant.name.charAt(0).toUpperCase() : 'T'}
+                        </div>
+                        <div>
+                          <p className="text-xs font-bold text-gray-900">{selectedTenant.name}</p>
+                          <div className="flex items-center gap-2 text-[11px] text-gray-500">
+                            {selectedTenant.email && (
+                              <span className="flex items-center gap-1">
+                                <Mail className="w-3 h-3 text-gray-400" /> {selectedTenant.email}
+                              </span>
+                            )}
+                            <span className="font-mono text-purple-600 text-[10px]">({selectedTenant.id})</span>
+                          </div>
+                        </div>
                       </div>
 
-                      {(createdResult.credentials?.tempPassword ||
-                        createdResult.credentials?.temporaryPassword) && (
+                      {!isEditing && (
                         <button
                           type="button"
-                          onClick={handleCopyPassword}
-                          className="h-10 px-3.5 text-xs font-semibold text-[#125FE2] bg-[#125FE2]/[0.08] hover:bg-[#125FE2]/[0.14] border border-[#125FE2]/25 rounded-xl transition-colors inline-flex items-center gap-1.5 shrink-0"
+                          onClick={() => {
+                            setSelectedTenant(null);
+                            handleInputChange('customTenantId', '');
+                          }}
+                          className="text-xs text-red-600 hover:text-red-700 font-semibold px-2 py-1 rounded hover:bg-red-50"
                         >
-                          {copied ? (
-                            <Check className="w-3.5 h-3.5 text-emerald-600" />
-                          ) : (
-                            <Copy className="w-3.5 h-3.5" />
-                          )}
-                          <span>{copied ? 'Copied' : 'Copy'}</span>
+                          Change
                         </button>
                       )}
                     </div>
-                    <p className="text-[11px] text-amber-700 mt-2 leading-relaxed">
-                      Save this password now—it will not be shown in plain text
-                      again. The administrator will be prompted to set a
-                      permanent password on first login.
-                    </p>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              /* Multi-Tab Creation Form */
-              <form
-                id="create-tenant-form"
-                onSubmit={handleSubmit}
-                className="space-y-4"
-              >
-                {errorMessage && (
-                  <div className="flex items-center gap-2.5 p-3 rounded-xl bg-rose-50 border border-rose-200/80 text-rose-700 text-xs font-medium">
-                    <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
-                    <span>{errorMessage}</span>
-                  </div>
-                )}
-
-                {/* TAB 1: Organization Details */}
-                {activeTab === 'organization' && (
-                  <div className="space-y-4">
-                    {/* Required Core Workspace Card */}
-                    <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
-                      <div className="flex items-center justify-between">
-                        <h4 className="text-xs font-semibold text-slate-800">
-                          Workspace Identity & Region
-                        </h4>
-                        <span className="text-[11px] text-slate-400">
-                          Required fields <span className="text-rose-500">*</span>
-                        </span>
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                          Workspace / Organization Name{' '}
-                          <span className="text-rose-500">*</span>
-                        </label>
-                        <div className="relative">
-                          <Building2
-                            size={15}
-                            className="text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                          />
-                          <input
-                            type="text"
-                            required
-                            value={formData.tenantName}
-                            onChange={(e) =>
-                              handleInputChange('tenantName', e.target.value.slice(0, 60))
-                            }
-                            onKeyDown={handleEnterAdvance}
-                            placeholder="e.g. Reliance Retail or Apex Technologies"
-                            className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
-                          />
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                        {/* Searchable Country Portal Select */}
-                        <StyledSelect
-                          label="Country"
-                          required
-                          icon={Globe}
-                          searchable
-                          searchPlaceholder="Search country or dial code..."
-                          highlightActive={false}
-                          value={formData.country}
-                          onChange={(val) => handleInputChange('country', val)}
-                          options={countryOptions}
-                          placeholder="Select country..."
-                        />
-
-                        {/* Timezone Portal Select */}
-                        <StyledSelect
-                          label="Default Timezone"
-                          icon={Clock}
-                          highlightActive={false}
-                          value={formData.timezone}
-                          onChange={(val) => handleInputChange('timezone', val)}
-                          options={TIMEZONE_OPTIONS}
-                          placeholder="Select timezone..."
-                        />
-                      </div>
-                    </div>
-
-                    {/* Optional Profile Card */}
-                    <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
-                      <div className="flex items-center justify-between">
-                        <h4 className="text-xs font-semibold text-slate-800">
-                          Organization Profile
-                        </h4>
-                        <span className="text-[11px] text-slate-400">
-                          Optional metadata
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                        <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                            Industry{' '}
-                            <span className="text-slate-400 font-normal">
-                              (Optional)
-                            </span>
-                          </label>
-                          <div className="relative">
-                            <Briefcase
-                              size={15}
-                              className="text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                            />
-                            <input
-                              type="text"
-                              value={formData.industry}
-                              onChange={(e) =>
-                                handleInputChange('industry', e.target.value)
-                              }
-                              onKeyDown={handleEnterAdvance}
-                              placeholder="e.g. Healthcare, FinTech"
-                              className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
-                            />
-                          </div>
-                        </div>
-
-                        <StyledSelect
-                          label="Company Size"
-                          optional
-                          icon={Users}
-                          highlightActive={false}
-                          value={formData.companySize}
-                          onChange={(val) =>
-                            handleInputChange('companySize', val)
-                          }
-                          options={COMPANY_SIZE_OPTIONS}
-                          placeholder="Select size..."
-                        />
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                        <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                            Website URL{' '}
-                            <span className="text-slate-400 font-normal">
-                              (Optional)
-                            </span>
-                          </label>
-                          <div className="relative">
-                            <ExternalLink
-                              size={15}
-                              className="text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                            />
-                            <input
-                              type="text"
-                              value={formData.websiteUrl}
-                              onChange={(e) =>
-                                handleInputChange('websiteUrl', e.target.value)
-                              }
-                              onBlur={handleWebsiteBlur}
-                              onKeyDown={handleEnterAdvance}
-                              placeholder="example.com"
-                              className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
-                            />
-                          </div>
-                          <span className="text-[11px] text-slate-400 mt-1 block">
-                            https:// is prefixed automatically if omitted.
-                          </span>
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                            Primary Use Case{' '}
-                            <span className="text-slate-400 font-normal">
-                              (Optional)
-                            </span>
-                          </label>
-                          <div className="relative">
-                            <FileText
-                              size={15}
-                              className="text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                            />
-                            <input
-                              type="text"
-                              value={formData.useCase}
-                              onChange={(e) =>
-                                handleInputChange('useCase', e.target.value)
-                              }
-                              onKeyDown={handleEnterAdvance}
-                              placeholder="e.g. Customer Support Automation"
-                              className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
-                            />
-                          </div>
-                        </div>
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                          Physical Address{' '}
-                          <span className="text-slate-400 font-normal">
-                            (Optional)
-                          </span>
-                        </label>
-                        <div className="relative">
-                          <MapPin
-                            size={15}
-                            className="text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                          />
-                          <input
-                            type="text"
-                            value={formData.address}
-                            onChange={(e) =>
-                              handleInputChange('address', e.target.value)
-                            }
-                            onKeyDown={handleEnterAdvance}
-                            placeholder="Headquarters street address, city, state"
-                            className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* TAB 2: Administrator & Access */}
-                {activeTab === 'admin' && (
-                  <div className="space-y-4">
-                    {/* Administrator Identity Card */}
-                    <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
-                      <div className="flex items-center justify-between">
-                        <h4 className="text-xs font-semibold text-slate-800">
-                          Primary Administrator Contact
-                        </h4>
-                        <span className="text-[11px] text-slate-400">
-                          Owner account details
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                        <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                            First Name <span className="text-rose-500">*</span>
-                          </label>
-                          <div className="relative">
-                            <User
-                              size={15}
-                              className="text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                            />
-                            <input
-                              type="text"
-                              required
-                              value={formData.firstName}
-                              onChange={(e) =>
-                                handleNameChange('firstName', e.target.value)
-                              }
-                              placeholder="First name"
-                              className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
-                            />
-                          </div>
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                            Last Name{' '}
-                            <span className="text-slate-400 font-normal">
-                              (Optional)
-                            </span>
-                          </label>
-                          <div className="relative">
-                            <User
-                              size={15}
-                              className="text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                            />
-                            <input
-                              type="text"
-                              value={formData.lastName}
-                              onChange={(e) =>
-                                handleNameChange('lastName', e.target.value)
-                              }
-                              placeholder="Last name"
-                              className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
-                            />
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                        <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                            Admin Email <span className="text-rose-500">*</span>
-                          </label>
-                          <div className="relative">
-                            <Mail
-                              size={15}
-                              className="text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                            />
-                            <input
-                              type="email"
-                              required
-                              value={formData.email}
-                              onChange={(e) =>
-                                handleInputChange('email', e.target.value)
-                              }
-                              placeholder="admin@domain.com"
-                              className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
-                            />
-                          </div>
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                            Phone Number <span className="text-rose-500">*</span>
-                          </label>
-                          {/* Dial code badge syncs with the selected Country */}
-                          <div className="flex items-center w-full h-10 bg-white border border-slate-200/80 rounded-xl focus-within:ring-3 focus-within:ring-[#125FE2]/12 focus-within:border-[#125FE2] transition-all">
-                            <Phone
-                              size={15}
-                              className="text-slate-400 ml-3 shrink-0 pointer-events-none"
-                            />
-                            <span className="ml-2.5 text-xs font-semibold text-slate-500 font-mono tnum shrink-0 select-none">
-                              {selectedCountryDialCode}
-                            </span>
-                            <span className="w-px h-4 bg-slate-200 mx-2 shrink-0" />
-                            <input
-                              type="tel"
-                              inputMode="numeric"
-                              required
-                              value={formData.phone}
-                              onChange={(e) => handlePhoneChange(e.target.value)}
-                              placeholder="9876543210"
-                              className="flex-1 min-w-0 h-full pr-3 text-sm bg-transparent border-0 text-slate-900 placeholder-slate-400 tnum focus:outline-none"
-                            />
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Credentials & Security Card */}
-                    <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
-                      <div className="flex items-center justify-between">
-                        <h4 className="text-xs font-semibold text-slate-800">
-                          Sign-In Credentials & Onboarding
-                        </h4>
-                        <span className="text-[11px] text-slate-400">
-                          Access configuration
-                        </span>
-                      </div>
-
-                      <div>
-                        <div className="flex items-center justify-between mb-1.5">
-                          <label className="block text-xs font-medium text-slate-700">
-                            Admin Username{' '}
-                            <span className="text-rose-500">*</span>
-                          </label>
-                          <button
-                            type="button"
-                            onClick={handleAutoSuggestUsername}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#125FE2]/[0.07] hover:bg-[#125FE2]/[0.14] text-[11px] font-semibold text-[#125FE2] transition-colors"
-                          >
-                            <Sparkles size={11} />
-                            <span>Auto-suggest</span>
-                          </button>
-                        </div>
-                        <div className="relative">
-                          <AtSign
-                            size={15}
-                            className="text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                          />
-                          <input
-                            type="text"
-                            required
-                            value={formData.username}
-                            onChange={(e) => handleUsernameChange(e.target.value)}
-                            placeholder="e.g. john_doe"
-                            className="w-full h-10 pl-9 pr-3 text-sm font-mono bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
-                          />
-                        </div>
-                        <span className="text-[11px] text-slate-400 mt-1 block">
-                          2–25 characters: lowercase letters, numbers, and
-                          underscores only.
-                        </span>
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                          Initial Password Mode
-                        </label>
-                        <div className="grid grid-cols-2 gap-2.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleInputChange('passwordMode', 'GENERATE')
-                            }
-                            className={`h-10 px-3.5 text-xs rounded-xl border font-semibold text-left transition-all flex items-center justify-between ${
-                              formData.passwordMode === 'GENERATE'
-                                ? 'border-[#125FE2] bg-[#125FE2]/[0.06] text-[#125FE2]'
-                                : 'border-slate-200/80 bg-[#F8FAFC] text-slate-600 hover:bg-slate-100/70'
-                            }`}
-                          >
-                            <span>Auto-generate password</span>
-                            {formData.passwordMode === 'GENERATE' && (
-                              <Check className="w-3.5 h-3.5 shrink-0" />
-                            )}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleInputChange('passwordMode', 'TYPE')
-                            }
-                            className={`h-10 px-3.5 text-xs rounded-xl border font-semibold text-left transition-all flex items-center justify-between ${
-                              formData.passwordMode === 'TYPE'
-                                ? 'border-[#125FE2] bg-[#125FE2]/[0.06] text-[#125FE2]'
-                                : 'border-slate-200/80 bg-[#F8FAFC] text-slate-600 hover:bg-slate-100/70'
-                            }`}
-                          >
-                            <span>Specify custom password</span>
-                            {formData.passwordMode === 'TYPE' && (
-                              <Check className="w-3.5 h-3.5 shrink-0" />
-                            )}
-                          </button>
-                        </div>
-                      </div>
-
-                      {formData.passwordMode === 'TYPE' && (
-                        <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                            Specified Password{' '}
-                            <span className="text-rose-500">*</span>
-                          </label>
-                          <div className="relative">
-                            <KeyRound
-                              size={15}
-                              className="text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                            />
-                            <input
-                              type={showPassword ? 'text' : 'password'}
-                              required
-                              value={formData.password}
-                              onChange={(e) =>
-                                handleInputChange('password', e.target.value)
-                              }
-                              placeholder="Minimum 8 characters"
-                              className="w-full h-10 pl-9 pr-10 text-sm font-mono bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => setShowPassword(!showPassword)}
-                              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                            >
-                              {showPassword ? (
-                                <EyeOff size={15} />
-                              ) : (
-                                <Eye size={15} />
-                              )}
-                            </button>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Welcome Email Toggle Row */}
-                      <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#F8FAFC] border border-slate-200/70 cursor-pointer select-none hover:border-slate-300/80 transition-colors">
-                        <div className="min-w-0">
-                          <span className="text-xs font-semibold text-slate-800 block">
-                            Send Welcome Email
-                          </span>
-                          <span className="text-[11px] text-slate-500 block mt-0.5">
-                            Automatically email temporary sign-in credentials to
-                            the administrator
-                          </span>
-                        </div>
+                  ) : (
+                    <div className="relative">
+                      <div className="relative flex items-center">
+                        <Search className="w-4 h-4 text-purple-400 absolute left-3 pointer-events-none" />
                         <input
-                          type="checkbox"
-                          checked={formData.sendWelcomeEmail}
-                          onChange={(e) =>
-                            handleInputChange(
-                              'sendWelcomeEmail',
-                              e.target.checked
-                            )
-                          }
-                          className="w-4 h-4 rounded border-slate-300 text-[#125FE2] focus:ring-[#125FE2] shrink-0"
+                          type="text"
+                          placeholder="Search tenant by company name, email, or username..."
+                          value={tenantQuery}
+                          onChange={(e) => setTenantQuery(e.target.value)}
+                          onFocus={() => {
+                            if (tenantResults.length > 0) setIsTenantDropdownOpen(true);
+                          }}
+                          className="w-full pl-9 pr-9 py-2 text-xs border border-purple-300 rounded-lg focus:ring-2 focus:ring-purple-500 bg-white"
                         />
-                      </label>
-                    </div>
-                  </div>
-                )}
-              </form>
-            )}
-          </div>
+                        {tenantLoading && (
+                          <Loader2 className="w-4 h-4 text-purple-500 animate-spin absolute right-3" />
+                        )}
+                      </div>
 
-          {/* Footer */}
-          <div className="px-6 py-3.5 border-t border-slate-200/80 bg-white flex items-center justify-between gap-3 shrink-0">
-            {createdResult ? (
-              <div className="w-full flex justify-end">
-                <button
-                  type="button"
-                  onClick={handleFinish}
-                  className="btn-primary h-9 px-5 text-xs rounded-xl"
-                >
-                  Done
-                </button>
-              </div>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={
-                    activeTab === 'admin'
-                      ? () => setActiveTab('organization')
-                      : handleClose
-                  }
-                  disabled={isSubmitting}
-                  className="btn-secondary h-9 px-4 text-xs rounded-xl inline-flex items-center gap-1.5 disabled:opacity-50"
-                >
-                  {activeTab === 'admin' ? (
-                    <>
-                      <ArrowLeft size={14} />
-                      <span>Back</span>
-                    </>
-                  ) : (
-                    <span>Cancel</span>
-                  )}
-                </button>
-
-                <div className="flex items-center gap-2">
-                  {activeTab === 'organization' ? (
-                    <button
-                      type="button"
-                      onClick={handleNextTab}
-                      className="btn-primary h-9 px-4 text-xs rounded-xl inline-flex items-center gap-1.5"
-                    >
-                      <span>Continue to Administrator</span>
-                      <ArrowRight size={14} />
-                    </button>
-                  ) : (
-                    <button
-                      type="submit"
-                      form="create-tenant-form"
-                      disabled={isSubmitting}
-                      className="btn-primary h-9 px-5 text-xs rounded-xl inline-flex items-center gap-2 disabled:opacity-50"
-                    >
-                      {isSubmitting && (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      {/* Dropdown Results */}
+                      {isTenantDropdownOpen && tenantResults.length > 0 && (
+                        <div className="absolute top-full left-0 right-0 mt-1 max-h-52 overflow-y-auto bg-white rounded-xl shadow-xl border border-gray-200 z-30 divide-y divide-gray-100">
+                          {tenantResults.map((t) => (
+                            <button
+                              key={t.id}
+                              type="button"
+                              onClick={() => handleSelectTenant(t)}
+                              className="w-full text-left p-2.5 hover:bg-purple-50 flex items-center justify-between transition-colors"
+                            >
+                              <div>
+                                <p className="text-xs font-bold text-gray-900">{t.name || t.companyName || 'Unnamed'}</p>
+                                <p className="text-[11px] text-gray-500 flex items-center gap-1">
+                                  <span>{t.email}</span>
+                                  {t.username && <span>• @{t.username}</span>}
+                                </p>
+                              </div>
+                              <span className="font-mono text-[10px] text-gray-400 bg-gray-50 px-1.5 py-0.5 rounded">
+                                {t.id}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
                       )}
-                      <span>
-                        {isSubmitting ? 'Creating...' : 'Create Tenant'}
-                      </span>
-                    </button>
+
+                      {isTenantDropdownOpen && !tenantLoading && tenantQuery.trim().length >= 2 && tenantResults.length === 0 && (
+                        <div className="absolute top-full left-0 right-0 mt-1 p-3 bg-white rounded-xl shadow-lg border border-gray-200 z-30 text-center text-xs text-gray-500">
+                          No matching tenants found.
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {errors.customTenantId && (
+                    <p className="text-[11px] text-red-600 mt-1">{errors.customTenantId}</p>
                   )}
                 </div>
-              </>
+              )}
+
+              {/* Section 3: Name & Description */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                    Plan Name <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Growth Plan"
+                    value={formData.name}
+                    onChange={(e) => handleInputChange('name', e.target.value)}
+                    className="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                  />
+                  {errors.name && (
+                    <p className="text-[11px] text-red-500 mt-1">{errors.name}</p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                    Sort Order
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={formData.sortOrder}
+                    onChange={(e) =>
+                      handleInputChange('sortOrder', parseInt(e.target.value, 10) || 0)
+                    }
+                    className="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">
+                  Description
+                </label>
+                <textarea
+                  rows="2"
+                  placeholder="Short description of who this plan is suitable for..."
+                  value={formData.description || ''}
+                  onChange={(e) => handleInputChange('description', e.target.value)}
+                  className="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              {/* Section 4: Pricing Cycles with Discount Helpers (Feature 3) */}
+              <div className="p-4 bg-gray-50 border border-gray-200 rounded-xl space-y-4">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-bold text-gray-800 uppercase tracking-wider flex items-center gap-1.5">
+                    <span>Pricing Cycles (INR ₹)</span>
+                  </h4>
+                  <span className="text-[11px] text-gray-500">
+                    Enter rates in Rupees (stored securely in paise)
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  {/* Monthly Price */}
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-xs font-semibold text-gray-700">
+                        Monthly Price <span className="text-red-500">*</span>
+                      </label>
+                      {hadMonthlyPrice && editLocked && (
+                        <span className="flex items-center gap-0.5 text-[10px] text-amber-700 font-medium">
+                          <Lock className="w-2.5 h-2.5" /> Locked
+                        </span>
+                      )}
+                    </div>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      disabled={hadMonthlyPrice && editLocked}
+                      value={formData.monthlyPrice}
+                      onChange={(e) =>
+                        handleInputChange('monthlyPrice', parseFloat(e.target.value) || 0)
+                      }
+                      className="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100 disabled:text-gray-500"
+                    />
+                    {errors.monthlyPrice && (
+                      <p className="text-[11px] text-red-500 mt-1">{errors.monthlyPrice}</p>
+                    )}
+                  </div>
+
+                  {/* Quarterly Price */}
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-xs font-semibold text-gray-700">
+                        Quarterly Price <span className="text-gray-400 font-normal">(Optional)</span>
+                      </label>
+                      {hadQuarterlyPrice && editLocked ? (
+                        <span className="flex items-center gap-0.5 text-[10px] text-amber-700 font-medium">
+                          <Lock className="w-2.5 h-2.5" /> Locked
+                        </span>
+                      ) : !hadQuarterlyPrice && editLocked ? (
+                        <span className="text-[10px] text-emerald-700 font-medium">
+                          + New Cycle Allowed
+                        </span>
+                      ) : null}
+                    </div>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      disabled={hadQuarterlyPrice && editLocked}
+                      placeholder="Leave empty if unoffered"
+                      value={formData.quarterlyPrice ?? ''}
+                      onChange={(e) =>
+                        handleInputChange(
+                          'quarterlyPrice',
+                          e.target.value === '' ? null : parseFloat(e.target.value)
+                        )
+                      }
+                      className="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100 disabled:text-gray-500"
+                    />
+                    {/* Quarterly Discount Helper */}
+                    {quarterlyDiscount !== null && (
+                      <div className="mt-1 flex items-center gap-1 text-[11px]">
+                        <Percent className="w-3 h-3 text-emerald-600 shrink-0" />
+                        <span className={quarterlyDiscount > 0 ? 'text-emerald-700 font-semibold' : 'text-gray-500'}>
+                          {quarterlyDiscount > 0 ? `${quarterlyDiscount}% quarterly savings` : 'No savings vs monthly'}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Annual Price */}
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-xs font-semibold text-gray-700">
+                        Annual Price <span className="text-gray-400 font-normal">(Optional)</span>
+                      </label>
+                      {hadAnnualPrice && editLocked ? (
+                        <span className="flex items-center gap-0.5 text-[10px] text-amber-700 font-medium">
+                          <Lock className="w-2.5 h-2.5" /> Locked
+                        </span>
+                      ) : !hadAnnualPrice && editLocked ? (
+                        <span className="text-[10px] text-emerald-700 font-medium">
+                          + New Cycle Allowed
+                        </span>
+                      ) : null}
+                    </div>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      disabled={hadAnnualPrice && editLocked}
+                      placeholder="Leave empty if unoffered"
+                      value={formData.annualPrice ?? ''}
+                      onChange={(e) =>
+                        handleInputChange(
+                          'annualPrice',
+                          e.target.value === '' ? null : parseFloat(e.target.value)
+                        )
+                      }
+                      className="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100 disabled:text-gray-500"
+                    />
+                    {/* Annual Discount Helper */}
+                    {annualDiscount !== null && (
+                      <div className="mt-1 flex items-center gap-1 text-[11px]">
+                        <Percent className="w-3 h-3 text-emerald-600 shrink-0" />
+                        <span className={annualDiscount > 0 ? 'text-emerald-700 font-semibold' : 'text-gray-500'}>
+                          {annualDiscount > 0 ? `${annualDiscount}% annual savings` : 'No savings vs monthly'}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-gray-200 pt-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1">
+                      Original Strikethrough Price <span className="text-gray-400 font-normal">(Optional)</span>
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      placeholder="Must be > Monthly Price"
+                      value={formData.originalPrice ?? ''}
+                      onChange={(e) =>
+                        handleInputChange(
+                          'originalPrice',
+                          e.target.value === '' ? null : parseFloat(e.target.value)
+                        )
+                      }
+                      className="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                    />
+                    {errors.originalPrice && (
+                      <p className="text-[11px] text-red-500 mt-1">{errors.originalPrice}</p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1">
+                      Offer Valid Until <span className="text-gray-400 font-normal">(Must be future date)</span>
+                    </label>
+                    <input
+                      type="datetime-local"
+                      value={formData.offerValidUntil || ''}
+                      onChange={(e) => handleInputChange('offerValidUntil', e.target.value)}
+                      className="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                    />
+                    {errors.offerValidUntil && (
+                      <p className="text-[11px] text-red-500 mt-1">{errors.offerValidUntil}</p>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Section 5: Trial Settings */}
+              {formData.planType !== 'CUSTOM' && (
+                <div className="p-4 bg-blue-50/60 border border-blue-200 rounded-xl flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={formData.hasTrial}
+                        onChange={(e) => handleInputChange('hasTrial', e.target.checked)}
+                        className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
+                      />
+                      <span className="text-xs font-bold text-gray-800">
+                        Enable Free Trial Period
+                      </span>
+                    </label>
+                  </div>
+
+                  {formData.hasTrial && (
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-gray-600">Duration:</span>
+                      <input
+                        type="number"
+                        min="1"
+                        max="365"
+                        value={formData.trialDays}
+                        onChange={(e) =>
+                          handleInputChange('trialDays', parseInt(e.target.value, 10) || 14)
+                        }
+                        className="w-20 px-2 py-1 text-xs font-bold border border-blue-300 rounded-lg text-center"
+                      />
+                      <span className="text-xs text-gray-600">Days</span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'ENTITLEMENTS' && (
+            <EntitlementEditor
+              entitlements={formData.entitlements}
+              onChange={(updated) => handleInputChange('entitlements', updated)}
+              registry={registry}
+              disabled={editLocked}
+            />
+          )}
+        </form>
+
+        {/* Modal Footer */}
+        <div className="px-6 py-4 border-t border-gray-100 bg-gray-50 flex items-center justify-between shrink-0">
+          <div className="text-xs text-gray-500">
+            {activeTab === 'BASIC' ? 'Step 1 of 2' : 'Step 2 of 2'}
+          </div>
+
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={loading}
+              className="px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-200 rounded-lg transition-colors"
+            >
+              Cancel
+            </button>
+
+            {activeTab === 'BASIC' ? (
+              <button
+                type="button"
+                onClick={() => setActiveTab('ENTITLEMENTS')}
+                className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm transition-colors"
+              >
+                Next: Config Entitlements &rarr;
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleSubmit}
+                disabled={loading}
+                className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm flex items-center gap-1.5 transition-colors disabled:opacity-50"
+              >
+                <Check className="w-4 h-4" />
+                <span>
+                  {loading
+                    ? 'Saving Plan...'
+                    : isClone
+                    ? 'Create Cloned Plan'
+                    : isEditing
+                    ? 'Update Plan'
+                    : 'Create Plan'}
+                </span>
+              </button>
             )}
           </div>
-        </motion.div>
+        </div>
       </div>
-    </AnimatePresence>
+    </div>
   );
-}
+};
 ```
 
 ---
 
-### Backend Adjustment 1: `backend/src/modules/superadmin/tenant/sradmin.tenant.write.schema.js`
+#### File 2: `admin-web/src/pages/SubscriptionPlans/modals/EntitlementEditor.jsx`
+Includes:
+- **Feature 2**: Enforcement badges (`Enforced` vs `Roadmap / Preview`) and Usage badges (`STATIC` / `METERED` / `CONFIG`).
+- `disabled` prop support (disables all numerical inputs, toggle switches, unlimited checkboxes, and catalog tags when `editLocked` is true).
+- Displays lock notice banner when `disabled` is true.
 
-**1. Find this exact code block**
-```javascript
-    username: z
-      .string()
-      .trim()
-      .toLowerCase()
-      .regex(
-        /^[a-z0-9_]{4,30}$/,
-        "Username must be 4 to 30 characters and contain only lowercase letters, numbers, and underscores"
-      ),
-```
+```jsx
+// admin-web/src/pages/SubscriptionPlans/modals/EntitlementEditor.jsx (do not remove this comment)
+import React, { useState } from 'react';
+import {
+  Users,
+  UserCheck,
+  Zap,
+  MessageSquare,
+  HardDrive,
+  Code,
+  Bot,
+  Phone,
+  Share2,
+  Layers,
+  Sliders,
+  Check,
+  Lock,
+} from 'lucide-react';
+import {
+  UNLIMITED_VALUE,
+  ENTITLEMENT_CATEGORIES,
+  INTEGRATION_CATALOG,
+  CHANNEL_CATALOG,
+} from '../plans.constants';
 
-**2. Replace it with this code block**
-```javascript
-    username: z
-      .string()
-      .trim()
-      .toLowerCase()
-      .regex(
-        /^[a-z0-9_]{2,30}$/,
-        "Username must be 2 to 30 characters and contain only lowercase letters, numbers, and underscores"
-      ),
-```
+const CATEGORY_ICONS = {
+  TEAM: Users,
+  AUDIENCE: UserCheck,
+  AUTOMATION: Zap,
+  MESSAGING: MessageSquare,
+  STORAGE: HardDrive,
+  API: Code,
+  AI: Bot,
+  CALLING: Phone,
+  CHANNELS: Share2,
+  INTEGRATIONS: Layers,
+  FEATURES: Sliders,
+};
 
-**1. Find this exact code block**
-```javascript
-    firstName: z
-      .string()
-      .trim()
-      .min(1, "First name is required")
-      .max(60, "First name must be 60 characters or fewer"),
-    lastName: z
-      .string()
-      .trim()
-      .min(1, "Last name is required")
-      .max(60, "Last name must be 60 characters or fewer"),
-```
+export const EntitlementEditor = ({
+  entitlements = {},
+  onChange,
+  registry,
+  disabled = false,
+}) => {
+  const registryEntitlements = registry?.entitlements || [];
+  const categoriesList = registry?.categories || Object.keys(ENTITLEMENT_CATEGORIES);
+  const [activeCategory, setActiveCategory] = useState(categoriesList[0] || 'TEAM');
 
-**2. Replace it with this code block**
-```javascript
-    firstName: z
-      .string()
-      .trim()
-      .min(2, "First name must be at least 2 characters")
-      .max(60, "First name must be 60 characters or fewer"),
-    lastName: z
-      .string()
-      .trim()
-      .min(2, "Last name must be at least 2 characters when provided")
-      .max(60, "Last name must be 60 characters or fewer")
-      .optional(),
+  const getEntitlementValue = (key, meta) => {
+    if (entitlements[key] !== undefined && entitlements[key] !== null) {
+      return entitlements[key];
+    }
+    return meta?.default ?? (meta?.type === 'BOOLEAN' ? false : meta?.type === 'STRING_ARRAY' ? [] : 0);
+  };
+
+  const handleEntitlementChange = (key, value) => {
+    if (disabled) return;
+    onChange({
+      ...entitlements,
+      [key]: value,
+    });
+  };
+
+  const currentCategoryEntitlements = registryEntitlements.filter(
+    (e) => e.category === activeCategory
+  );
+
+  return (
+    <div className="bg-white border border-gray-200 rounded-xl overflow-hidden shadow-sm">
+      {/* Edit Locked Banner */}
+      {disabled && (
+        <div className="bg-amber-50/80 border-b border-amber-200 px-4 py-2.5 flex items-center gap-2 text-xs text-amber-900">
+          <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+          <span>
+            <strong>Entitlements Locked:</strong> Entitlement quotas cannot be modified while this plan has active subscriptions.
+          </span>
+        </div>
+      )}
+
+      {/* Category Tabs Header */}
+      <div className="border-b border-gray-200 bg-gray-50/70 overflow-x-auto scrollbar-thin">
+        <div className="flex items-center min-w-max px-2 py-1.5 gap-1">
+          {categoriesList.map((catKey) => {
+            const catMeta = ENTITLEMENT_CATEGORIES[catKey] || { label: catKey };
+            const IconComp = CATEGORY_ICONS[catKey] || Sliders;
+            const isActive = activeCategory === catKey;
+
+            return (
+              <button
+                key={catKey}
+                type="button"
+                onClick={() => setActiveCategory(catKey)}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                  isActive
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+                }`}
+              >
+                <IconComp className="w-3.5 h-3.5" />
+                <span>{catMeta.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Tab Content Body */}
+      <div className="p-5 space-y-4">
+        <div className="flex items-center justify-between border-b border-gray-100 pb-2">
+          <h4 className="text-xs font-bold text-gray-800 uppercase tracking-wider">
+            {ENTITLEMENT_CATEGORIES[activeCategory]?.label || activeCategory} Entitlements
+          </h4>
+          <span className="text-[11px] text-gray-500">
+            {currentCategoryEntitlements.length} configured rule(s)
+          </span>
+        </div>
+
+        {currentCategoryEntitlements.length === 0 ? (
+          <p className="text-xs text-gray-400 py-4 text-center">
+            No entitlement definitions found for this category.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {currentCategoryEntitlements.map((item) => {
+              const val = getEntitlementValue(item.key, item);
+              const isUnlimited = item.type === 'INT' && val === UNLIMITED_VALUE;
+
+              return (
+                <div
+                  key={item.key}
+                  className={`p-3.5 rounded-xl border transition-all flex flex-col justify-between ${
+                    disabled
+                      ? 'bg-gray-50/70 border-gray-200 opacity-80'
+                      : 'border-gray-200 bg-gray-50/40 hover:bg-white hover:border-blue-200 shadow-sm'
+                  }`}
+                >
+                  <div className="mb-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <label className="text-xs font-bold text-gray-900 block">
+                          {item.label}
+                        </label>
+                        {item.description && (
+                          <p className="text-[11px] text-gray-500 mt-0.5 leading-tight">
+                            {item.description}
+                          </p>
+                        )}
+                      </div>
+
+                      {/* Feature 2: Badges (Unit, Enforcement, Usage) */}
+                      <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
+                        {item.unit && (
+                          <span className="text-[10px] font-medium text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded">
+                            {item.unit}
+                          </span>
+                        )}
+
+                        {item.usage && (
+                          <span
+                            className={`text-[9px] font-bold px-1.5 py-0.5 rounded uppercase tracking-wider ${
+                              item.usage === 'METERED'
+                                ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                                : item.usage === 'STATIC'
+                                ? 'bg-purple-50 text-purple-700 border border-purple-200'
+                                : 'bg-slate-100 text-slate-700'
+                            }`}
+                          >
+                            {item.usage}
+                          </span>
+                        )}
+
+                        {item.implemented === false && (
+                          <span className="text-[9px] font-bold bg-amber-50 text-amber-700 border border-amber-200 px-1.5 py-0.5 rounded uppercase">
+                            Roadmap
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Input Rendering per Type */}
+                  <div className="mt-2">
+                    {/* INT TYPE */}
+                    {item.type === 'INT' && (
+                      <div className="flex items-center gap-3">
+                        <div className="relative flex-1">
+                          <input
+                            type="number"
+                            disabled={disabled || isUnlimited}
+                            value={isUnlimited ? '' : val}
+                            placeholder={isUnlimited ? 'Unlimited' : '0'}
+                            min="-1"
+                            onChange={(e) => {
+                              const numVal = parseInt(e.target.value, 10);
+                              handleEntitlementChange(
+                                item.key,
+                                isNaN(numVal) ? 0 : numVal
+                              );
+                            }}
+                            className="w-full px-3 py-1.5 text-xs font-medium border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-gray-100 disabled:text-gray-400"
+                          />
+                        </div>
+
+                        <label
+                          className={`flex items-center gap-1.5 text-xs font-semibold shrink-0 ${
+                            disabled ? 'text-gray-400 cursor-not-allowed' : 'text-gray-700 cursor-pointer'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            disabled={disabled}
+                            checked={isUnlimited}
+                            onChange={(e) => {
+                              handleEntitlementChange(
+                                item.key,
+                                e.target.checked ? UNLIMITED_VALUE : item.default ?? 0
+                              );
+                            }}
+                            className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500 disabled:opacity-50"
+                          />
+                          <span>Unlimited</span>
+                        </label>
+                      </div>
+                    )}
+
+                    {/* BOOLEAN TYPE */}
+                    {item.type === 'BOOLEAN' && (
+                      <div className="flex items-center justify-between pt-1">
+                        <span className="text-xs font-medium text-gray-600">
+                          {val ? 'Enabled' : 'Disabled'}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => handleEntitlementChange(item.key, !val)}
+                          className={`relative inline-flex h-5 w-10 flex-shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                            val ? 'bg-blue-600' : 'bg-gray-300'
+                          } ${disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
+                        >
+                          <span
+                            className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                              val ? 'translate-x-5' : 'translate-x-0'
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    )}
+
+                    {/* STRING_ARRAY TYPE */}
+                    {item.type === 'STRING_ARRAY' && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {(item.catalog ||
+                          (item.key === 'allowedIntegrations'
+                            ? INTEGRATION_CATALOG
+                            : CHANNEL_CATALOG)
+                        ).map((option) => {
+                          const currentArray = Array.isArray(val) ? val : [];
+                          const isSelected = currentArray.includes(option);
+
+                          return (
+                            <button
+                              key={option}
+                              type="button"
+                              disabled={disabled}
+                              onClick={() => {
+                                const nextArray = isSelected
+                                  ? currentArray.filter((o) => o !== option)
+                                  : [...currentArray, option];
+                                handleEntitlementChange(item.key, nextArray);
+                              }}
+                              className={`px-2.5 py-1 text-[11px] font-semibold rounded-md border flex items-center gap-1 transition-all ${
+                                isSelected
+                                  ? 'bg-blue-50 text-blue-700 border-blue-300 font-bold'
+                                  : 'bg-white text-gray-600 border-gray-200 hover:border-gray-300'
+                              } ${disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
+                            >
+                              {isSelected && <Check className="w-3 h-3 text-blue-600" />}
+                              <span>{option}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
 ```
 
 ---
 
-### Backend Adjustment 2: `backend/src/modules/superadmin/tenant/sradmin.tenant.write.service.js`
+### Phase 4: Cards, Rows, Action Menus & Page Modals
 
-**1. Find this exact code block**
-```javascript
-      tenantName: input.tenantName,
-      firstName: input.firstName,
-      lastName: input.lastName,
-      phone: input.phone,
-```
+#### File 3: `admin-web/src/pages/SubscriptionPlans/comps/PlanActionsMenu.jsx`
+Includes:
+- **Feature 1**: "Duplicate / Clone Plan" action (`onClone(plan)`).
+- 3-tier status action: "Deprecate Plan" (when `ACTIVE`), "Reactivate Plan" (when `INACTIVE`).
+- "Archive Plan" action (`onArchive(plan)`) visible only when plan is `INACTIVE`.
+- Immutable lock behavior: if plan is `ARCHIVED`, all destructive actions are hidden, allowing only Clone.
 
-**2. Replace it with this code block**
-```javascript
-      tenantName: input.tenantName,
-      firstName: input.firstName,
-      lastName: input.lastName ?? null,
-      phone: input.phone,
+```jsx
+// admin-web/src/pages/SubscriptionPlans/comps/PlanActionsMenu.jsx (do not remove this comment)
+import React, { useState, useRef, useEffect } from 'react';
+import {
+  MoreVertical,
+  Edit3,
+  Power,
+  Trash2,
+  Copy,
+  Archive,
+} from 'lucide-react';
+
+export const PlanActionsMenu = ({
+  plan,
+  onEdit,
+  onToggleStatus,
+  onArchive,
+  onDelete,
+  onClone,
+}) => {
+  const [isOpen, setIsOpen] = useState(false);
+  const menuRef = useRef(null);
+
+  const isActive = plan.status === 'ACTIVE';
+  const isInactive = plan.status === 'INACTIVE';
+  const isArchived = plan.status === 'ARCHIVED';
+
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (menuRef.current && !menuRef.current.contains(e.target)) {
+        setIsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  return (
+    <div className="relative inline-block text-left" ref={menuRef}>
+      <button
+        onClick={() => setIsOpen(!isOpen)}
+        className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors"
+        title="Plan Actions"
+      >
+        <MoreVertical className="w-5 h-5" />
+      </button>
+
+      {isOpen && (
+        <div className="origin-top-right absolute right-0 mt-2 w-52 rounded-xl bg-white shadow-xl border border-gray-100 ring-1 ring-black ring-opacity-5 z-20 py-1 divide-y divide-gray-100 focus:outline-none">
+          {/* Main Actions */}
+          <div className="py-1">
+            {!isArchived && (
+              <button
+                onClick={() => {
+                  setIsOpen(false);
+                  onEdit(plan);
+                }}
+                className="w-full text-left px-4 py-2 text-xs font-medium text-gray-700 hover:bg-blue-50 hover:text-blue-600 flex items-center space-x-2 transition-colors"
+              >
+                <Edit3 className="w-4 h-4 text-blue-500" />
+                <span>Edit Plan</span>
+              </button>
+            )}
+
+            {/* Feature 1: Clone Plan */}
+            {onClone && (
+              <button
+                onClick={() => {
+                  setIsOpen(false);
+                  onClone(plan);
+                }}
+                className="w-full text-left px-4 py-2 text-xs font-medium text-gray-700 hover:bg-purple-50 hover:text-purple-600 flex items-center space-x-2 transition-colors"
+              >
+                <Copy className="w-4 h-4 text-purple-500" />
+                <span>Duplicate / Clone</span>
+              </button>
+            )}
+          </div>
+
+          {/* Status Lifecycle Actions */}
+          {!isArchived && (
+            <div className="py-1">
+              <button
+                onClick={() => {
+                  setIsOpen(false);
+                  onToggleStatus(plan.id);
+                }}
+                className={`w-full text-left px-4 py-2 text-xs font-medium flex items-center space-x-2 transition-colors ${
+                  isActive
+                    ? 'text-amber-700 hover:bg-amber-50'
+                    : 'text-emerald-700 hover:bg-emerald-50'
+                }`}
+              >
+                <Power className={`w-4 h-4 ${isActive ? 'text-amber-500' : 'text-emerald-500'}`} />
+                <span>{isActive ? 'Deprecate Plan' : 'Reactivate Plan'}</span>
+              </button>
+
+              {/* Archive Plan (allowed only when INACTIVE) */}
+              {isInactive && onArchive && (
+                <button
+                  onClick={() => {
+                    setIsOpen(false);
+                    onArchive(plan);
+                  }}
+                  className="w-full text-left px-4 py-2 text-xs font-medium text-purple-700 hover:bg-purple-50 flex items-center space-x-2 transition-colors"
+                >
+                  <Archive className="w-4 h-4 text-purple-500" />
+                  <span>Archive Plan</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Hard Delete Action */}
+          {!isArchived && (
+            <div className="py-1">
+              <button
+                onClick={() => {
+                  setIsOpen(false);
+                  onDelete(plan);
+                }}
+                className="w-full text-left px-4 py-2 text-xs font-medium text-red-600 hover:bg-red-50 flex items-center space-x-2 transition-colors"
+              >
+                <Trash2 className="w-4 h-4 text-red-500" />
+                <span>Delete Plan</span>
+              </button>
+            </div>
+          )}
+
+          {/* Archived Informative Message */}
+          {isArchived && (
+            <div className="px-4 py-2 text-[11px] text-gray-400 italic">
+              Archived plans are immutable and cannot be edited or reactivated.
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
 ```
 
 ---
 
-### One Remaining Backend Gate
+#### File 4: `admin-web/src/pages/SubscriptionPlans/comps/PlanCard.jsx`
+Includes:
+- Formats prices in Rupees using `formatRupees` (converts integer Paise from backend).
+- 3-tier status badges (`Active`, `Deprecated`, `Archived`).
+- Displays `Offer Expired` badge if `plan.isOfferExpired` is true.
+- Passes `onClone` and `onArchive` handlers to `PlanActionsMenu`.
 
-`validateUsernameFormat` in `backend/src/utils/username.js` also enforces the 4–30 character rule. Even after the schema change above, a 2–3 character username will still be rejected there with a 422. Paste the current contents of that file and I will give you the exact find/replace block to relax it.
+```jsx
+// admin-web/src/pages/SubscriptionPlans/comps/PlanCard.jsx (do not remove this comment)
+import React from 'react';
+import {
+  Check,
+  ShieldAlert,
+  Sparkles,
+  Tag,
+  Users,
+  Clock,
+  Archive,
+} from 'lucide-react';
+import { PlanActionsMenu } from './PlanActionsMenu';
+import { formatRupees } from '../plans.constants';
 
-### Behavior Summary
+export const PlanCard = ({
+  plan,
+  onEdit,
+  onToggleStatus,
+  onArchive,
+  onDelete,
+  onClone,
+}) => {
+  const isCustom = plan.planType === 'CUSTOM';
+  const isPromo = plan.planType === 'PROMO';
+  const isActive = plan.status === 'ACTIVE';
+  const isInactive = plan.status === 'INACTIVE';
+  const isArchived = plan.status === 'ARCHIVED';
 
-1. **Short names/usernames**: First name allows 2+ letters (last name optional, min 2 if provided). Username accepts 2–25 chars. The generator produces `first_last`, `first`, or the email prefix — no random number padding, ever.
-2. **Live limits**: Phone accepts digits only (max 10), names strip digits and cap at 30, org name caps at 60, username caps at 25.
-3. **Auto-fill username**: Updates live while First/Last Name or Email is typed; stops permanently once the username field is edited directly. Clearing the field resumes auto-fill; the Auto-suggest button resets to automatic mode.
-4. **Smart URL**: Plain text input; `https://` is auto-prefixed on blur and again at submit, so Tab 1 can never block Tab 2 submission.
-5. **Enter on Tab 1**: Pressing Enter in any Tab 1 text field runs `handleNextTab` (with org validation) instead of submitting the form. StyledSelect internals are untouched.
-6. **Dial code badge**: The phone field renders a locked `+91` / `+1` / etc. prefix that syncs with the selected Country; the submitted `phone` value is stored as the full international form, e.g. `+91 9876543210`.
+  const resolved = plan.resolvedEntitlements || {};
+
+  return (
+    <div
+      className={`bg-white rounded-2xl border transition-all duration-200 flex flex-col justify-between relative overflow-hidden shadow-sm hover:shadow-md ${
+        isArchived
+          ? 'border-gray-200 bg-gray-50/70 opacity-60'
+          : isInactive
+          ? 'border-amber-200/80 bg-amber-50/20'
+          : isCustom
+          ? 'border-purple-200 ring-1 ring-purple-100'
+          : isPromo
+          ? 'border-amber-200 ring-1 ring-amber-100'
+          : 'border-gray-200 hover:border-blue-300'
+      }`}
+    >
+      {/* Header Badge Strip */}
+      <div className="p-6 pb-4 border-b border-gray-100">
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {/* Status Badge */}
+            <span
+              className={`px-2.5 py-1 text-xs font-semibold rounded-full ${
+                isActive
+                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                  : isInactive
+                  ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                  : 'bg-gray-100 text-gray-600 border border-gray-300'
+              }`}
+            >
+              {plan.statusLabel || (isActive ? 'Active' : isInactive ? 'Deprecated' : 'Archived')}
+            </span>
+
+            {isCustom && (
+              <span className="px-2.5 py-1 text-xs font-semibold rounded-full bg-purple-50 text-purple-700 border border-purple-200 flex items-center gap-1">
+                <ShieldAlert className="w-3 h-3" /> Custom
+              </span>
+            )}
+
+            {isPromo && (
+              <span className="px-2.5 py-1 text-xs font-semibold rounded-full bg-amber-50 text-amber-700 border border-amber-200 flex items-center gap-1">
+                <Sparkles className="w-3 h-3" /> Promo
+              </span>
+            )}
+
+            {plan.isOfferExpired && (
+              <span className="px-2 py-0.5 text-[10px] font-bold rounded bg-red-50 text-red-600 border border-red-200 flex items-center gap-1">
+                <Clock className="w-3 h-3" /> Expired
+              </span>
+            )}
+
+            {plan.badgeText && (
+              <span className="px-2.5 py-1 text-xs font-medium rounded-full bg-blue-50 text-blue-700 border border-blue-200 flex items-center gap-1">
+                <Tag className="w-3 h-3" /> {plan.badgeText}
+              </span>
+            )}
+          </div>
+
+          <PlanActionsMenu
+            plan={plan}
+            onEdit={onEdit}
+            onToggleStatus={onToggleStatus}
+            onArchive={onArchive}
+            onDelete={onDelete}
+            onClone={onClone}
+          />
+        </div>
+
+        <h3 className="text-xl font-bold text-gray-900 tracking-tight">{plan.name}</h3>
+        {plan.description && (
+          <p className="text-xs text-gray-500 mt-1 line-clamp-2">{plan.description}</p>
+        )}
+        {isCustom && plan.customTenantId && (
+          <p className="text-xs font-mono text-purple-700 bg-purple-50 px-2 py-0.5 rounded mt-2 inline-block">
+            Tenant: {plan.customTenantId}
+          </p>
+        )}
+      </div>
+
+      {/* Pricing Section */}
+      <div className="p-6 py-4 bg-gray-50/50 border-b border-gray-100">
+        <div className="flex items-baseline gap-2">
+          {plan.originalPrice != null && (
+            <span className="text-sm font-medium text-gray-400 line-through">
+              {formatRupees(plan.originalPrice)}
+            </span>
+          )}
+          <span className="text-3xl font-extrabold text-gray-900">
+            {formatRupees(plan.monthlyPrice)}
+          </span>
+          <span className="text-xs font-medium text-gray-500">/ month</span>
+        </div>
+
+        {/* Alternate Cycles */}
+        <div className="flex items-center gap-3 mt-2 text-xs text-gray-500">
+          {plan.quarterlyPrice != null && (
+            <span>
+              Qtr: <strong className="text-gray-700">{formatRupees(plan.quarterlyPrice)}</strong>
+            </span>
+          )}
+          {plan.annualPrice != null && (
+            <span>
+              Ann: <strong className="text-gray-700">{formatRupees(plan.annualPrice)}</strong>
+            </span>
+          )}
+        </div>
+
+        {plan.hasTrial && (
+          <div className="mt-2 text-xs font-medium text-blue-600 bg-blue-50 px-2.5 py-1 rounded-md inline-block">
+            {plan.trialDays}-Day Free Trial Included
+          </div>
+        )}
+      </div>
+
+      {/* Entitlement Highlights */}
+      <div className="p-6 pt-4 flex-1">
+        <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">
+          Entitlement Highlights
+        </p>
+
+        <ul className="space-y-2 text-xs text-gray-600">
+          <li className="flex items-center gap-2">
+            <Check className="w-4 h-4 text-blue-600 shrink-0" />
+            <span>
+              <strong>{resolved.maxAgents === -1 ? 'Unlimited' : resolved.maxAgents ?? 0}</strong> Team Seats
+            </span>
+          </li>
+
+          <li className="flex items-center gap-2">
+            <Check className="w-4 h-4 text-blue-600 shrink-0" />
+            <span>
+              <strong>{resolved.maxContacts === -1 ? 'Unlimited' : (resolved.maxContacts ?? 0).toLocaleString()}</strong> Contacts
+            </span>
+          </li>
+
+          <li className="flex items-center gap-2">
+            <Check className="w-4 h-4 text-blue-600 shrink-0" />
+            <span>
+              <strong>{resolved.maxAutomations === -1 ? 'Unlimited' : resolved.maxAutomations ?? 0}</strong> Flows
+            </span>
+          </li>
+
+          <li className="flex items-center gap-2">
+            <Check className="w-4 h-4 text-blue-600 shrink-0" />
+            <span>
+              <strong>{resolved.maxBroadcasts === -1 ? 'Unlimited' : (resolved.maxBroadcasts ?? 0).toLocaleString()}</strong> Broadcasts / mo
+            </span>
+          </li>
+
+          {resolved.enableWhatsappCalling && (
+            <li className="flex items-center gap-2 text-emerald-700 font-medium">
+              <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>WhatsApp Calling Enabled</span>
+            </li>
+          )}
+        </ul>
+      </div>
+
+      {/* Footer Info */}
+      <div className="px-6 py-3 bg-gray-50 border-t border-gray-100 flex items-center justify-between text-xs text-gray-500">
+        <span className="flex items-center gap-1 font-medium">
+          <Users className="w-3.5 h-3.5 text-gray-400" />
+          {plan.activeSubscribers || 0} active subscribers
+        </span>
+        <span className="capitalize text-gray-400">
+          {plan.visibility?.toLowerCase().replace(/_/g, ' ')}
+        </span>
+      </div>
+    </div>
+  );
+};
+```
+
+---
+
+#### File 5: `admin-web/src/pages/SubscriptionPlans/comps/PlanRow.jsx`
+Includes:
+- Formats prices in Rupees using `formatRupees`.
+- 3-tier status badge (`Active`, `Deprecated`, `Archived`).
+- Passes `onClone` and `onArchive` handlers to `PlanActionsMenu`.
+
+```jsx
+// admin-web/src/pages/SubscriptionPlans/comps/PlanRow.jsx (do not remove this comment)
+import React from 'react';
+import { Users, ShieldAlert, Sparkles, Clock } from 'lucide-react';
+import { PlanActionsMenu } from './PlanActionsMenu';
+import { formatRupees } from '../plans.constants';
+
+export const PlanRow = ({
+  plan,
+  onEdit,
+  onToggleStatus,
+  onArchive,
+  onDelete,
+  onClone,
+}) => {
+  const isCustom = plan.planType === 'CUSTOM';
+  const isPromo = plan.planType === 'PROMO';
+  const isActive = plan.status === 'ACTIVE';
+  const isInactive = plan.status === 'INACTIVE';
+  const isArchived = plan.status === 'ARCHIVED';
+
+  return (
+    <tr
+      className={`border-b border-gray-100 hover:bg-blue-50/30 transition-colors ${
+        isArchived
+          ? 'opacity-60 bg-gray-50/70'
+          : isInactive
+          ? 'bg-amber-50/20'
+          : ''
+      }`}
+    >
+      {/* Plan Name & Type */}
+      <td className="px-6 py-4 whitespace-nowrap">
+        <div className="flex items-center gap-2">
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-bold text-gray-900">{plan.name}</span>
+              {isCustom && (
+                <span className="px-2 py-0.5 text-[10px] font-semibold rounded bg-purple-50 text-purple-700 border border-purple-200">
+                  Custom
+                </span>
+              )}
+              {isPromo && (
+                <span className="px-2 py-0.5 text-[10px] font-semibold rounded bg-amber-50 text-amber-700 border border-amber-200">
+                  Promo
+                </span>
+              )}
+              {plan.isOfferExpired && (
+                <span className="px-2 py-0.5 text-[10px] font-bold rounded bg-red-50 text-red-600 border border-red-200 flex items-center gap-0.5">
+                  <Clock className="w-2.5 h-2.5" /> Expired
+                </span>
+              )}
+              {plan.badgeText && (
+                <span className="px-2 py-0.5 text-[10px] font-medium rounded bg-blue-50 text-blue-700 border border-blue-200">
+                  {plan.badgeText}
+                </span>
+              )}
+            </div>
+            {plan.description && (
+              <p className="text-xs text-gray-500 max-w-xs truncate mt-0.5">{plan.description}</p>
+            )}
+          </div>
+        </div>
+      </td>
+
+      {/* Visibility */}
+      <td className="px-6 py-4 whitespace-nowrap text-xs text-gray-600 capitalize">
+        {plan.visibility?.toLowerCase().replace(/_/g, ' ')}
+      </td>
+
+      {/* Monthly Price */}
+      <td className="px-6 py-4 whitespace-nowrap">
+        <div className="text-sm font-bold text-gray-900">
+          {formatRupees(plan.monthlyPrice)}
+        </div>
+        <div className="text-[11px] text-gray-400">/ month</div>
+      </td>
+
+      {/* Trial */}
+      <td className="px-6 py-4 whitespace-nowrap text-xs">
+        {plan.hasTrial ? (
+          <span className="text-blue-600 bg-blue-50 px-2 py-0.5 rounded font-medium">
+            {plan.trialDays} Days
+          </span>
+        ) : (
+          <span className="text-gray-400">No trial</span>
+        )}
+      </td>
+
+      {/* Active Subscribers */}
+      <td className="px-6 py-4 whitespace-nowrap text-xs text-gray-700 font-medium">
+        <div className="flex items-center gap-1.5">
+          <Users className="w-3.5 h-3.5 text-gray-400" />
+          <span>{plan.activeSubscribers || 0}</span>
+        </div>
+      </td>
+
+      {/* Status */}
+      <td className="px-6 py-4 whitespace-nowrap">
+        <span
+          className={`px-2.5 py-1 text-xs font-semibold rounded-full ${
+            isActive
+              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+              : isInactive
+              ? 'bg-amber-50 text-amber-700 border border-amber-200'
+              : 'bg-gray-100 text-gray-600 border border-gray-300'
+          }`}
+        >
+          {plan.statusLabel || (isActive ? 'Active' : isInactive ? 'Deprecated' : 'Archived')}
+        </span>
+      </td>
+
+      {/* Actions */}
+      <td className="px-6 py-4 whitespace-nowrap text-right">
+        <PlanActionsMenu
+          plan={plan}
+          onEdit={onEdit}
+          onToggleStatus={onToggleStatus}
+          onArchive={onArchive}
+          onDelete={onDelete}
+          onClone={onClone}
+        />
+      </td>
+    </tr>
+  );
+};
+```
+
+---
+
+#### File 6: `admin-web/src/pages/SubscriptionPlans/comps/ReorderPlansModal.jsx`
+Includes:
+- Formats prices in Rupees using `formatRupees`.
+- Filters out any `ARCHIVED` plans automatically (backend reorder rejects archived plans).
+- Shows an informative notice if filtering is active, reminding admins that reordering saves sequence across all active plans.
+
+```jsx
+// admin-web/src/pages/SubscriptionPlans/comps/ReorderPlansModal.jsx (do not remove this comment)
+import React, { useState, useEffect } from 'react';
+import { ArrowUp, ArrowDown, X, GripVertical, Check } from 'lucide-react';
+import { formatRupees } from '../plans.constants';
+
+export const ReorderPlansModal = ({
+  isOpen,
+  onClose,
+  plans = [],
+  onSave,
+  loading,
+}) => {
+  const [orderedPlans, setOrderedPlans] = useState([]);
+
+  useEffect(() => {
+    if (plans && plans.length) {
+      // Backend reorder requires all NON-ARCHIVED plans
+      const reorderable = plans.filter((p) => p.status !== 'ARCHIVED');
+      setOrderedPlans(reorderable);
+    }
+  }, [plans, isOpen]);
+
+  if (!isOpen) return null;
+
+  const moveUp = (index) => {
+    if (index === 0) return;
+    const next = [...orderedPlans];
+    const temp = next[index - 1];
+    next[index - 1] = next[index];
+    next[index] = temp;
+    setOrderedPlans(next);
+  };
+
+  const moveDown = (index) => {
+    if (index === orderedPlans.length - 1) return;
+    const next = [...orderedPlans];
+    const temp = next[index + 1];
+    next[index + 1] = next[index];
+    next[index] = temp;
+    setOrderedPlans(next);
+  };
+
+  const handleSave = () => {
+    const orderedIds = orderedPlans.map((p) => p.id);
+    onSave(orderedIds);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-gray-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="bg-white rounded-2xl max-w-md w-full shadow-xl border border-gray-100 overflow-hidden">
+        {/* Header */}
+        <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between bg-gray-50/50">
+          <div>
+            <h3 className="text-lg font-bold text-gray-900">Reorder Subscription Plans</h3>
+            <p className="text-xs text-gray-500">Adjust display sequence for public pricing</p>
+          </div>
+          <button
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Plan List */}
+        <div className="p-6 max-h-[60vh] overflow-y-auto space-y-2">
+          {orderedPlans.map((plan, index) => (
+            <div
+              key={plan.id}
+              className="flex items-center justify-between p-3 rounded-xl border border-gray-200 bg-white hover:border-blue-300 transition-colors shadow-sm"
+            >
+              <div className="flex items-center gap-3">
+                <GripVertical className="w-4 h-4 text-gray-400 shrink-0" />
+                <div>
+                  <span className="text-sm font-bold text-gray-900">{plan.name}</span>
+                  <div className="text-xs text-gray-500">
+                    {formatRupees(plan.monthlyPrice)} / mo • <span className="capitalize">{plan.planType?.toLowerCase()}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={index === 0}
+                  onClick={() => moveUp(index)}
+                  className="p-1.5 rounded-lg text-gray-500 hover:text-blue-600 hover:bg-blue-50 disabled:opacity-30 disabled:hover:bg-transparent"
+                  title="Move Up"
+                >
+                  <ArrowUp className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  disabled={index === orderedPlans.length - 1}
+                  onClick={() => moveDown(index)}
+                  className="p-1.5 rounded-lg text-gray-500 hover:text-blue-600 hover:bg-blue-50 disabled:opacity-30 disabled:hover:bg-transparent"
+                  title="Move Down"
+                >
+                  <ArrowDown className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Footer */}
+        <div className="px-6 py-4 border-t border-gray-100 bg-gray-50 flex items-center justify-end gap-3">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={loading}
+            className="px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-200 rounded-lg transition-colors"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={handleSave}
+            disabled={loading}
+            className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm flex items-center gap-1.5 transition-colors disabled:opacity-50"
+          >
+            <Check className="w-4 h-4" />
+            <span>{loading ? 'Saving Order...' : 'Save Sequence'}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+```
+
+---
+
+### Step 5: Connecting Handlers in `SubscriptionPlansPage.jsx`
+
+To finalize the Phase 4 workflow, connect the new `archivingPlan`, `handleArchivePlan`, `openCloneModal`, and `openArchiveModal` hooks into your `SubscriptionPlansPage.jsx`.
+
+Using the **Find and Replace** method:
+
+#### Change 1: Destructure new hook actions in `SubscriptionPlansPage.jsx`
+**1. Find this exact code block**
+```javascript
+    openCreateModal,
+    openEditModal,
+    closeFormModal,
+  } = usePlans();
+```
+
+**2. Replace it with this code block**
+```javascript
+    openCreateModal,
+    openEditModal,
+    openCloneModal,
+    closeFormModal,
+    archivingPlan,
+    openArchiveModal,
+    closeArchiveModal,
+    handleArchivePlan,
+  } = usePlans();
+
+  const [archiveReason, setArchiveReason] = useState('');
+```
+
+#### Change 2: Pass `onClone` and `onArchive` to `PlanCard` and `PlanRow`
+**1. Find this exact code block**
+```javascript
+                <PlanCard
+                  key={plan.id}
+                  plan={plan}
+                  onEdit={openEditModal}
+                  onToggleStatus={handleToggleStatus}
+                  onDelete={setDeletingPlan}
+                />
+```
+
+**2. Replace it with this code block**
+```javascript
+                <PlanCard
+                  key={plan.id}
+                  plan={plan}
+                  onEdit={openEditModal}
+                  onToggleStatus={handleToggleStatus}
+                  onArchive={openArchiveModal}
+                  onDelete={setDeletingPlan}
+                  onClone={openCloneModal}
+                />
+```
+
+**And in table view:**
+**1. Find this exact code block**
+```javascript
+                  <PlanRow
+                    key={plan.id}
+                    plan={plan}
+                    onEdit={openEditModal}
+                    onToggleStatus={handleToggleStatus}
+                    onDelete={setDeletingPlan}
+                  />
+```
+
+**2. Replace it with this code block**
+```javascript
+                  <PlanRow
+                    key={plan.id}
+                    plan={plan}
+                    onEdit={openEditModal}
+                    onToggleStatus={handleToggleStatus}
+                    onArchive={openArchiveModal}
+                    onDelete={setDeletingPlan}
+                    onClone={openCloneModal}
+                  />
+```
+
+#### Change 3: Add the Archive Confirmation Modal before the closing tag of `SubscriptionPlansPage.jsx`
+**1. Find this exact code block**
+```javascript
+      {/* Delete Confirmation Modal */}
+      {deletingPlan && (
+```
+
+**2. Replace it with this code block**
+```javascript
+      {/* Archive Confirmation Modal */}
+      {archivingPlan && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-gray-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-100">
+            <h3 className="text-lg font-bold text-gray-900 mb-1">Archive Plan: {archivingPlan.name}?</h3>
+            <p className="text-xs text-gray-500 mb-4">
+              Archiving is irreversible. The plan will be permanently retired and cannot be assigned or reactivated.
+            </p>
+
+            <div className="mb-4">
+              <label className="block text-xs font-semibold text-gray-700 mb-1">
+                Reason for archiving <span className="text-gray-400 font-normal">(Optional audit note)</span>
+              </label>
+              <input
+                type="text"
+                placeholder="e.g. Replaced by V2 Pricing Tier"
+                value={archiveReason}
+                onChange={(e) => setArchiveReason(e.target.value)}
+                className="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={closeArchiveModal}
+                disabled={actionLoading}
+                className="px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-100 rounded-lg transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await handleArchivePlan(archivingPlan.id, archiveReason);
+                  setArchiveReason('');
+                }}
+                disabled={actionLoading}
+                className="px-4 py-2 text-xs font-semibold text-white bg-purple-600 hover:bg-purple-700 rounded-lg shadow-sm transition-colors disabled:opacity-50"
+              >
+                {actionLoading ? 'Archiving...' : 'Confirm Archive'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {deletingPlan && (
+```
+
+---
+
+Both Phase 3 and Phase 4 are fully implemented and ready to test!

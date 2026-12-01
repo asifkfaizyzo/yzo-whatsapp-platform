@@ -65,6 +65,17 @@ export const reorderPlans = async (orderedIds) => {
 };
 
 /**
+ * Archive a deprecated subscription plan (requires status=INACTIVE and liveSubscriptions=0)
+ * @param {string} id 
+ * @param {string} [reason] Optional reason for audit log
+ */
+export const archivePlan = async (id, reason) => {
+  const response = await api.post(`/plans/${id}/archive`, { reason });
+  return response.data;
+};
+
+
+/**
  * Delete a subscription plan (blocked if active subscribers exist)
  * @param {string} id 
  */
@@ -97,6 +108,7 @@ const planApi = {
   createPlan,
   updatePlan,
   togglePlanStatus,
+  archivePlan,
   reorderPlans,
   deletePlan,
   getTaxSettings,

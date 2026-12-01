@@ -1,5 +1,5 @@
 // admin-web/src/pages/SubscriptionPlans/SubscriptionPlansPage.jsx (do not remove this comment)
-import React, { useState } from 'react';
+import React, { useState } from "react";
 import {
   Plus,
   Search,
@@ -11,13 +11,13 @@ import {
   Trash2,
   X,
   RefreshCw,
-} from 'lucide-react';
-import { usePlans } from './hooks/usePlans';
-import { PlanStatsCards } from './comps/PlanStatsCards';
-import { PlanCard } from './comps/PlanCard';
-import { PlanRow } from './comps/PlanRow';
-import { ReorderPlansModal } from './comps/ReorderPlansModal';
-import { PlanFormModal } from './modals/PlanFormModal';
+} from "lucide-react";
+import { usePlans } from "./hooks/usePlans";
+import { PlanStatsCards } from "./comps/PlanStatsCards";
+import { PlanCard } from "./comps/PlanCard";
+import { PlanRow } from "./comps/PlanRow";
+import { ReorderPlansModal } from "./comps/ReorderPlansModal";
+import { PlanFormModal } from "./modals/PlanFormModal";
 
 export const SubscriptionPlansPage = () => {
   const {
@@ -45,10 +45,17 @@ export const SubscriptionPlansPage = () => {
     handleReorderPlans,
     openCreateModal,
     openEditModal,
+    openCloneModal,
     closeFormModal,
+    archivingPlan,
+    openArchiveModal,
+    closeArchiveModal,
+    handleArchivePlan,
   } = usePlans();
 
-  const [viewMode, setViewMode] = useState('grid'); // 'grid' | 'table'
+  const [archiveReason, setArchiveReason] = useState("");
+
+  const [viewMode, setViewMode] = useState("grid"); // 'grid' | 'table'
   const [toast, setToast] = useState(null); // { type: 'success' | 'error', message }
 
   const showToast = (type, message) => {
@@ -66,9 +73,9 @@ export const SubscriptionPlansPage = () => {
     }
 
     if (result.success) {
-      showToast('success', result.message);
+      showToast("success", result.message);
     } else {
-      showToast('error', result.message);
+      showToast("error", result.message);
     }
   };
 
@@ -76,9 +83,9 @@ export const SubscriptionPlansPage = () => {
   const onToggleStatus = async (id) => {
     const result = await handleToggleStatus(id);
     if (result.success) {
-      showToast('success', result.message);
+      showToast("success", result.message);
     } else {
-      showToast('error', result.message);
+      showToast("error", result.message);
     }
   };
 
@@ -87,9 +94,9 @@ export const SubscriptionPlansPage = () => {
     if (!deletingPlan) return;
     const result = await handleDeletePlan(deletingPlan.id);
     if (result.success) {
-      showToast('success', result.message);
+      showToast("success", result.message);
     } else {
-      showToast('error', result.message);
+      showToast("error", result.message);
     }
   };
 
@@ -97,9 +104,9 @@ export const SubscriptionPlansPage = () => {
   const onSaveReorder = async (orderedIds) => {
     const result = await handleReorderPlans(orderedIds);
     if (result.success) {
-      showToast('success', result.message);
+      showToast("success", result.message);
     } else {
-      showToast('error', result.message);
+      showToast("error", result.message);
     }
   };
 
@@ -109,9 +116,9 @@ export const SubscriptionPlansPage = () => {
       {toast && (
         <div
           className={`p-4 rounded-xl border flex items-center justify-between shadow-sm transition-all ${
-            toast.type === 'success'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-              : 'bg-red-50 border-red-200 text-red-800'
+            toast.type === "success"
+              ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+              : "bg-red-50 border-red-200 text-red-800"
           }`}
         >
           <div className="flex items-center gap-2 text-xs font-semibold">
@@ -134,7 +141,8 @@ export const SubscriptionPlansPage = () => {
             Subscription Plans
           </h1>
           <p className="text-xs text-gray-500 mt-1">
-            Manage dynamic entitlement plans, pricing cycles, and tenant visibility
+            Manage dynamic entitlement plans, pricing cycles, and tenant
+            visibility
           </p>
         </div>
 
@@ -169,7 +177,9 @@ export const SubscriptionPlansPage = () => {
             type="text"
             placeholder="Search plans by name..."
             value={filters.search}
-            onChange={(e) => setFilters((prev) => ({ ...prev, search: e.target.value }))}
+            onChange={(e) =>
+              setFilters((prev) => ({ ...prev, search: e.target.value }))
+            }
             className="w-full pl-9 pr-4 py-2 text-xs border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-gray-50/50"
           />
         </div>
@@ -180,18 +190,23 @@ export const SubscriptionPlansPage = () => {
             <Filter className="w-3.5 h-3.5 text-gray-400" />
             <select
               value={filters.status}
-              onChange={(e) => setFilters((prev) => ({ ...prev, status: e.target.value }))}
+              onChange={(e) =>
+                setFilters((prev) => ({ ...prev, status: e.target.value }))
+              }
               className="px-3 py-1.5 text-xs font-medium border border-gray-200 rounded-xl bg-gray-50/50 focus:ring-2 focus:ring-blue-500"
             >
               <option value="">All Statuses</option>
               <option value="ACTIVE">Active Only</option>
-              <option value="INACTIVE">Inactive Only</option>
+              <option value="INACTIVE">Deprecated Only</option>
+              <option value="ARCHIVED">Archived Only</option>
             </select>
           </div>
 
           <select
             value={filters.planType}
-            onChange={(e) => setFilters((prev) => ({ ...prev, planType: e.target.value }))}
+            onChange={(e) =>
+              setFilters((prev) => ({ ...prev, planType: e.target.value }))
+            }
             className="px-3 py-1.5 text-xs font-medium border border-gray-200 rounded-xl bg-gray-50/50 focus:ring-2 focus:ring-blue-500"
           >
             <option value="">All Types</option>
@@ -205,28 +220,30 @@ export const SubscriptionPlansPage = () => {
             className="p-2 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-xl transition-colors"
             title="Refresh list"
           >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-blue-600' : ''}`} />
+            <RefreshCw
+              className={`w-4 h-4 ${loading ? "animate-spin text-blue-600" : ""}`}
+            />
           </button>
 
           {/* View Mode Toggle */}
           <div className="border-l border-gray-200 pl-3 flex items-center gap-1">
             <button
-              onClick={() => setViewMode('grid')}
+              onClick={() => setViewMode("grid")}
               className={`p-1.5 rounded-lg transition-colors ${
-                viewMode === 'grid'
-                  ? 'bg-blue-50 text-blue-600'
-                  : 'text-gray-400 hover:text-gray-600 hover:bg-gray-100'
+                viewMode === "grid"
+                  ? "bg-blue-50 text-blue-600"
+                  : "text-gray-400 hover:text-gray-600 hover:bg-gray-100"
               }`}
               title="Grid View"
             >
               <Grid className="w-4 h-4" />
             </button>
             <button
-              onClick={() => setViewMode('table')}
+              onClick={() => setViewMode("table")}
               className={`p-1.5 rounded-lg transition-colors ${
-                viewMode === 'table'
-                  ? 'bg-blue-50 text-blue-600'
-                  : 'text-gray-400 hover:text-gray-600 hover:bg-gray-100'
+                viewMode === "table"
+                  ? "bg-blue-50 text-blue-600"
+                  : "text-gray-400 hover:text-gray-600 hover:bg-gray-100"
               }`}
               title="Table View"
             >
@@ -240,7 +257,9 @@ export const SubscriptionPlansPage = () => {
       {loading ? (
         <div className="py-20 text-center bg-white border border-gray-200 rounded-2xl">
           <RefreshCw className="w-8 h-8 text-blue-600 animate-spin mx-auto mb-2" />
-          <p className="text-xs text-gray-500 font-medium">Loading subscription plans...</p>
+          <p className="text-xs text-gray-500 font-medium">
+            Loading subscription plans...
+          </p>
         </div>
       ) : error ? (
         <div className="p-8 text-center bg-white border border-red-200 rounded-2xl text-red-600">
@@ -258,9 +277,12 @@ export const SubscriptionPlansPage = () => {
           <div className="w-12 h-12 bg-blue-50 text-blue-600 rounded-full flex items-center justify-center mx-auto mb-3">
             <Plus className="w-6 h-6" />
           </div>
-          <h3 className="text-base font-bold text-gray-900">No subscription plans found</h3>
+          <h3 className="text-base font-bold text-gray-900">
+            No subscription plans found
+          </h3>
           <p className="text-xs text-gray-500 mt-1 max-w-sm mx-auto">
-            Get started by creating your first subscription plan with customized entitlement limits.
+            Get started by creating your first subscription plan with customized
+            entitlement limits.
           </p>
           <button
             onClick={openCreateModal}
@@ -270,15 +292,17 @@ export const SubscriptionPlansPage = () => {
             <span>Create Plan</span>
           </button>
         </div>
-      ) : viewMode === 'grid' ? (
+      ) : viewMode === "grid" ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {plans.map((plan) => (
             <PlanCard
               key={plan.id}
               plan={plan}
               onEdit={openEditModal}
-              onToggleStatus={onToggleStatus}
+              onToggleStatus={handleToggleStatus}
+              onArchive={openArchiveModal}
               onDelete={setDeletingPlan}
+              onClone={openCloneModal}
             />
           ))}
         </div>
@@ -303,8 +327,10 @@ export const SubscriptionPlansPage = () => {
                     key={plan.id}
                     plan={plan}
                     onEdit={openEditModal}
-                    onToggleStatus={onToggleStatus}
+                    onToggleStatus={handleToggleStatus}
+                    onArchive={openArchiveModal}
                     onDelete={setDeletingPlan}
+                    onClone={openCloneModal}
                   />
                 ))}
               </tbody>
@@ -332,6 +358,53 @@ export const SubscriptionPlansPage = () => {
         loading={actionLoading}
       />
 
+      {/* Archive Confirmation Modal */}
+      {archivingPlan && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-gray-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-100">
+            <h3 className="text-lg font-bold text-gray-900 mb-1">Archive Plan: {archivingPlan.name}?</h3>
+            <p className="text-xs text-gray-500 mb-4">
+              Archiving is irreversible. The plan will be permanently retired and cannot be assigned or reactivated.
+            </p>
+
+            <div className="mb-4">
+              <label className="block text-xs font-semibold text-gray-700 mb-1">
+                Reason for archiving <span className="text-gray-400 font-normal">(Optional audit note)</span>
+              </label>
+              <input
+                type="text"
+                placeholder="e.g. Replaced by V2 Pricing Tier"
+                value={archiveReason}
+                onChange={(e) => setArchiveReason(e.target.value)}
+                className="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={closeArchiveModal}
+                disabled={actionLoading}
+                className="px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-100 rounded-lg transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await handleArchivePlan(archivingPlan.id, archiveReason);
+                  setArchiveReason('');
+                }}
+                disabled={actionLoading}
+                className="px-4 py-2 text-xs font-semibold text-white bg-purple-600 hover:bg-purple-700 rounded-lg shadow-sm transition-colors disabled:opacity-50"
+              >
+                {actionLoading ? 'Archiving...' : 'Confirm Archive'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Delete Confirmation Modal */}
       {deletingPlan && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-gray-900/50 backdrop-blur-sm flex items-center justify-center p-4">
@@ -341,17 +414,21 @@ export const SubscriptionPlansPage = () => {
                 <Trash2 className="w-6 h-6" />
               </div>
               <div>
-                <h3 className="text-base font-bold text-gray-900">Delete Plan?</h3>
+                <h3 className="text-base font-bold text-gray-900">
+                  Delete Plan?
+                </h3>
                 <p className="text-xs text-gray-500">
-                  Are you sure you want to delete <strong>{deletingPlan.name}</strong>?
+                  Are you sure you want to delete{" "}
+                  <strong>{deletingPlan.name}</strong>?
                 </p>
               </div>
             </div>
 
             {deletingPlan.activeSubscribers > 0 && (
               <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-800 text-xs font-medium">
-                Warning: This plan has {deletingPlan.activeSubscribers} active subscriber(s).
-                The backend will block deletion. Deactivate it instead.
+                Warning: This plan has {deletingPlan.activeSubscribers} active
+                subscriber(s). The backend will block deletion. Deactivate it
+                instead.
               </div>
             )}
 
@@ -369,7 +446,7 @@ export const SubscriptionPlansPage = () => {
                 disabled={actionLoading}
                 className="px-4 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-xl shadow-sm transition-colors disabled:opacity-50"
               >
-                {actionLoading ? 'Deleting...' : 'Confirm Delete'}
+                {actionLoading ? "Deleting..." : "Confirm Delete"}
               </button>
             </div>
           </div>

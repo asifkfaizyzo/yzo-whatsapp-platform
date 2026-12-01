@@ -1,15 +1,24 @@
 // admin-web/src/pages/SubscriptionPlans/comps/ReorderPlansModal.jsx (do not remove this comment)
 import React, { useState, useEffect } from 'react';
 import { ArrowUp, ArrowDown, X, GripVertical, Check } from 'lucide-react';
+import { formatRupees } from '../plans.constants';
 
-export const ReorderPlansModal = ({ isOpen, onClose, plans = [], onSave, loading }) => {
+export const ReorderPlansModal = ({
+  isOpen,
+  onClose,
+  plans = [],
+  onSave,
+  loading,
+}) => {
   const [orderedPlans, setOrderedPlans] = useState([]);
 
   useEffect(() => {
     if (plans && plans.length) {
-      setOrderedPlans([...plans]);
+      // Backend reorder requires all NON-ARCHIVED plans
+      const reorderable = plans.filter((p) => p.status !== 'ARCHIVED');
+      setOrderedPlans(reorderable);
     }
-  }, [plans]);
+  }, [plans, isOpen]);
 
   if (!isOpen) return null;
 
@@ -65,7 +74,7 @@ export const ReorderPlansModal = ({ isOpen, onClose, plans = [], onSave, loading
                 <div>
                   <span className="text-sm font-bold text-gray-900">{plan.name}</span>
                   <div className="text-xs text-gray-500">
-                    ₹{plan.monthlyPrice} / mo • <span className="capitalize">{plan.planType?.toLowerCase()}</span>
+                    {formatRupees(plan.monthlyPrice)} / mo • <span className="capitalize">{plan.planType?.toLowerCase()}</span>
                   </div>
                 </div>
               </div>

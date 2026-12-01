@@ -3,9 +3,11 @@ import { useState, useEffect, useCallback } from 'react';
 import {
   getRegistry,
   getPlans,
+  getPlan,
   createPlan,
   updatePlan,
   togglePlanStatus,
+  archivePlan,
   reorderPlans,
   deletePlan,
 } from '../../../api/plan';
@@ -17,9 +19,10 @@ export const usePlans = () => {
   const [loading, setLoading] = useState(true);
   const [registryLoading, setRegistryLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
+  const [planDetailsLoading, setPlanDetailsLoading] = useState(false);
   const [error, setError] = useState(null);
 
-  // Filters state
+  // Filters state (status: ACTIVE | INACTIVE | ARCHIVED | '')
   const [filters, setFilters] = useState({
     status: '',
     planType: '',
@@ -32,6 +35,7 @@ export const usePlans = () => {
   const [editingPlan, setEditingPlan] = useState(null);
   const [isReorderModalOpen, setIsReorderModalOpen] = useState(false);
   const [deletingPlan, setDeletingPlan] = useState(null);
+  const [archivingPlan, setArchivingPlan] = useState(null);
 
   // Load entitlement registry metadata on mount
   const fetchRegistry = useCallback(async () => {
@@ -55,7 +59,9 @@ export const usePlans = () => {
       setLoading(true);
       setError(null);
       const activeFilters = {};
-      if (filters.status) activeFilters.status = filters.status;
+      if (filters.status) {
+        activeFilters.status = filters.status;
+      }
       if (filters.planType) activeFilters.planType = filters.planType;
       if (filters.visibility) activeFilters.visibility = filters.visibility;
       if (filters.search) activeFilters.search = filters.search.trim();
@@ -120,7 +126,7 @@ export const usePlans = () => {
     }
   };
 
-  // Handle toggle status
+  // Handle toggle active/deprecated status
   const handleToggleStatus = async (id) => {
     try {
       setActionLoading(true);
@@ -132,6 +138,25 @@ export const usePlans = () => {
       return { success: false, message: res?.message || 'Failed to toggle plan status' };
     } catch (err) {
       const msg = err?.response?.data?.message || 'Error toggling plan status';
+      return { success: false, message: msg };
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  // Handle plan archive (permanent transition from INACTIVE)
+  const handleArchivePlan = async (id, reason) => {
+    try {
+      setActionLoading(true);
+      const res = await archivePlan(id, reason);
+      if (res?.success) {
+        await fetchPlans();
+        setArchivingPlan(null);
+        return { success: true, message: res.message || 'Plan archived successfully' };
+      }
+      return { success: false, message: res?.message || 'Failed to archive plan' };
+    } catch (err) {
+      const msg = err?.response?.data?.message || 'Error archiving plan';
       return { success: false, message: msg };
     } finally {
       setActionLoading(false);
@@ -182,15 +207,70 @@ export const usePlans = () => {
     setIsFormModalOpen(true);
   };
 
-  const openEditModal = (plan) => {
-    setEditingPlan(plan);
+  // Open edit modal and fetch full plan details (including locks and live subscriber counts)
+  const openEditModal = async (plan) => {
+    setEditingPlan({ ...plan, _loadingLocks: true });
     setIsFormModalOpen(true);
+    try {
+      setPlanDetailsLoading(true);
+      const res = await getPlan(plan.id);
+      if (res?.success && res.data) {
+        setEditingPlan(res.data);
+      }
+    } catch (err) {
+      console.error('Failed to fetch full plan details with locks:', err);
+    } finally {
+      setPlanDetailsLoading(false);
+    }
+  };
+
+  // Open modal pre-filled with cloned plan data
+  const openCloneModal = async (plan) => {
+    try {
+      setActionLoading(true);
+      const res = await getPlan(plan.id);
+      const source = res?.success && res.data ? res.data : plan;
+
+      const clonedData = {
+        name: `${source.name} (Copy)`,
+        description: source.description || '',
+        planType: source.planType || 'REGULAR',
+        customTenantId: source.customTenantId || '',
+        visibility: source.visibility || 'PUBLIC',
+        sortOrder: (source.sortOrder || 0) + 1,
+        badgeText: source.badgeText || '',
+        monthlyPrice: source.monthlyPrice,
+        quarterlyPrice: source.quarterlyPrice,
+        annualPrice: source.annualPrice,
+        originalPrice: source.originalPrice,
+        offerValidUntil: null,
+        hasTrial: Boolean(source.hasTrial),
+        trialDays: source.trialDays || 14,
+        entitlements: source.entitlements ? { ...source.entitlements } : {},
+        _isClone: true,
+      };
+
+      setEditingPlan(clonedData);
+      setIsFormModalOpen(true);
+    } catch (err) {
+      console.error('Failed to load plan details for cloning:', err);
+      setError('Failed to load plan details for cloning');
+    } finally {
+      setActionLoading(false);
+    }
   };
 
   const closeFormModal = () => {
     setIsFormModalOpen(false);
     setEditingPlan(null);
+    setPlanDetailsLoading(false);
   };
+
+  const openArchiveModal = (plan) => setArchivingPlan(plan);
+  const closeArchiveModal = () => setArchivingPlan(null);
+
+  const openDeleteModal = (plan) => setDeletingPlan(plan);
+  const closeDeleteModal = () => setDeletingPlan(null);
 
   return {
     plans,
@@ -198,6 +278,7 @@ export const usePlans = () => {
     loading,
     registryLoading,
     actionLoading,
+    planDetailsLoading,
     error,
     filters,
     setFilters,
@@ -208,15 +289,23 @@ export const usePlans = () => {
     setIsReorderModalOpen,
     deletingPlan,
     setDeletingPlan,
+    archivingPlan,
+    setArchivingPlan,
     // Actions
     fetchPlans,
     handleCreatePlan,
     handleUpdatePlan,
     handleToggleStatus,
+    handleArchivePlan,
     handleDeletePlan,
     handleReorderPlans,
     openCreateModal,
     openEditModal,
+    openCloneModal,
     closeFormModal,
+    openArchiveModal,
+    closeArchiveModal,
+    openDeleteModal,
+    closeDeleteModal,
   };
 };

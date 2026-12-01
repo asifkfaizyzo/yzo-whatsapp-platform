@@ -13,6 +13,7 @@ import {
   Layers,
   Sliders,
   Check,
+  Lock,
 } from 'lucide-react';
 import {
   UNLIMITED_VALUE,
@@ -35,7 +36,12 @@ const CATEGORY_ICONS = {
   FEATURES: Sliders,
 };
 
-export const EntitlementEditor = ({ entitlements = {}, onChange, registry }) => {
+export const EntitlementEditor = ({
+  entitlements = {},
+  onChange,
+  registry,
+  disabled = false,
+}) => {
   const registryEntitlements = registry?.entitlements || [];
   const categoriesList = registry?.categories || Object.keys(ENTITLEMENT_CATEGORIES);
   const [activeCategory, setActiveCategory] = useState(categoriesList[0] || 'TEAM');
@@ -48,6 +54,7 @@ export const EntitlementEditor = ({ entitlements = {}, onChange, registry }) => 
   };
 
   const handleEntitlementChange = (key, value) => {
+    if (disabled) return;
     onChange({
       ...entitlements,
       [key]: value,
@@ -60,6 +67,16 @@ export const EntitlementEditor = ({ entitlements = {}, onChange, registry }) => 
 
   return (
     <div className="bg-white border border-gray-200 rounded-xl overflow-hidden shadow-sm">
+      {/* Edit Locked Banner */}
+      {disabled && (
+        <div className="bg-amber-50/80 border-b border-amber-200 px-4 py-2.5 flex items-center gap-2 text-xs text-amber-900">
+          <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+          <span>
+            <strong>Entitlements Locked:</strong> Entitlement quotas cannot be modified while this plan has active subscriptions.
+          </span>
+        </div>
+      )}
+
       {/* Category Tabs Header */}
       <div className="border-b border-gray-200 bg-gray-50/70 overflow-x-auto scrollbar-thin">
         <div className="flex items-center min-w-max px-2 py-1.5 gap-1">
@@ -111,20 +128,54 @@ export const EntitlementEditor = ({ entitlements = {}, onChange, registry }) => 
               return (
                 <div
                   key={item.key}
-                  className="p-3.5 rounded-xl border border-gray-200 bg-gray-50/40 hover:bg-white hover:border-blue-200 transition-all flex flex-col justify-between"
+                  className={`p-3.5 rounded-xl border transition-all flex flex-col justify-between ${
+                    disabled
+                      ? 'bg-gray-50/70 border-gray-200 opacity-80'
+                      : 'border-gray-200 bg-gray-50/40 hover:bg-white hover:border-blue-200 shadow-sm'
+                  }`}
                 >
                   <div className="mb-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <label className="text-xs font-bold text-gray-900">{item.label}</label>
-                      {item.unit && (
-                        <span className="text-[10px] font-medium text-gray-400 bg-gray-100 px-1.5 py-0.5 rounded">
-                          {item.unit}
-                        </span>
-                      )}
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <label className="text-xs font-bold text-gray-900 block">
+                          {item.label}
+                        </label>
+                        {item.description && (
+                          <p className="text-[11px] text-gray-500 mt-0.5 leading-tight">
+                            {item.description}
+                          </p>
+                        )}
+                      </div>
+
+                      {/* Feature 2: Badges (Unit, Enforcement, Usage) */}
+                      <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
+                        {item.unit && (
+                          <span className="text-[10px] font-medium text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded">
+                            {item.unit}
+                          </span>
+                        )}
+
+                        {item.usage && (
+                          <span
+                            className={`text-[9px] font-bold px-1.5 py-0.5 rounded uppercase tracking-wider ${
+                              item.usage === 'METERED'
+                                ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                                : item.usage === 'STATIC'
+                                ? 'bg-purple-50 text-purple-700 border border-purple-200'
+                                : 'bg-slate-100 text-slate-700'
+                            }`}
+                          >
+                            {item.usage}
+                          </span>
+                        )}
+
+                        {item.implemented === false && (
+                          <span className="text-[9px] font-bold bg-amber-50 text-amber-700 border border-amber-200 px-1.5 py-0.5 rounded uppercase">
+                            Roadmap
+                          </span>
+                        )}
+                      </div>
                     </div>
-                    {item.description && (
-                      <p className="text-[11px] text-gray-500 mt-0.5">{item.description}</p>
-                    )}
                   </div>
 
                   {/* Input Rendering per Type */}
@@ -135,7 +186,7 @@ export const EntitlementEditor = ({ entitlements = {}, onChange, registry }) => 
                         <div className="relative flex-1">
                           <input
                             type="number"
-                            disabled={isUnlimited}
+                            disabled={disabled || isUnlimited}
                             value={isUnlimited ? '' : val}
                             placeholder={isUnlimited ? 'Unlimited' : '0'}
                             min="-1"
@@ -150,9 +201,14 @@ export const EntitlementEditor = ({ entitlements = {}, onChange, registry }) => 
                           />
                         </div>
 
-                        <label className="flex items-center gap-1.5 cursor-pointer text-xs font-semibold text-gray-700 shrink-0">
+                        <label
+                          className={`flex items-center gap-1.5 text-xs font-semibold shrink-0 ${
+                            disabled ? 'text-gray-400 cursor-not-allowed' : 'text-gray-700 cursor-pointer'
+                          }`}
+                        >
                           <input
                             type="checkbox"
+                            disabled={disabled}
                             checked={isUnlimited}
                             onChange={(e) => {
                               handleEntitlementChange(
@@ -160,7 +216,7 @@ export const EntitlementEditor = ({ entitlements = {}, onChange, registry }) => 
                                 e.target.checked ? UNLIMITED_VALUE : item.default ?? 0
                               );
                             }}
-                            className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
+                            className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500 disabled:opacity-50"
                           />
                           <span>Unlimited</span>
                         </label>
@@ -175,10 +231,11 @@ export const EntitlementEditor = ({ entitlements = {}, onChange, registry }) => 
                         </span>
                         <button
                           type="button"
+                          disabled={disabled}
                           onClick={() => handleEntitlementChange(item.key, !val)}
-                          className={`relative inline-flex h-5 w-10 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                          className={`relative inline-flex h-5 w-10 flex-shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
                             val ? 'bg-blue-600' : 'bg-gray-300'
-                          }`}
+                          } ${disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
                         >
                           <span
                             className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
@@ -204,6 +261,7 @@ export const EntitlementEditor = ({ entitlements = {}, onChange, registry }) => 
                             <button
                               key={option}
                               type="button"
+                              disabled={disabled}
                               onClick={() => {
                                 const nextArray = isSelected
                                   ? currentArray.filter((o) => o !== option)
@@ -214,7 +272,7 @@ export const EntitlementEditor = ({ entitlements = {}, onChange, registry }) => 
                                 isSelected
                                   ? 'bg-blue-50 text-blue-700 border-blue-300 font-bold'
                                   : 'bg-white text-gray-600 border-gray-200 hover:border-gray-300'
-                              }`}
+                              } ${disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
                             >
                               {isSelected && <Check className="w-3 h-3 text-blue-600" />}
                               <span>{option}</span>
