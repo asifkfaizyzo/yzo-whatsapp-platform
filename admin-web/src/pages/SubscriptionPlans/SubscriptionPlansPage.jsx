@@ -3,14 +3,19 @@ import React, { useState } from "react";
 import {
   Plus,
   Search,
-  Filter,
   ArrowUpDown,
-  Grid,
+  LayoutGrid,
   List,
   AlertCircle,
+  CheckCircle2,
   Trash2,
+  Archive,
   X,
-  RefreshCw,
+  RotateCw,
+  RotateCcw,
+  Layers,
+  Activity,
+  Tag,
 } from "lucide-react";
 import { usePlans } from "./hooks/usePlans";
 import { PlanStatsCards } from "./comps/PlanStatsCards";
@@ -18,13 +23,27 @@ import { PlanCard } from "./comps/PlanCard";
 import { PlanRow } from "./comps/PlanRow";
 import { ReorderPlansModal } from "./comps/ReorderPlansModal";
 import { PlanFormModal } from "./modals/PlanFormModal";
+import StyledSelect from "../../components/common/StyledSelect";
+
+const STATUS_OPTIONS = [
+  { value: "", label: "All Statuses" },
+  { value: "ACTIVE", label: "Active Only" },
+  { value: "INACTIVE", label: "Deprecated Only" },
+  { value: "ARCHIVED", label: "Archived Only" },
+];
+
+const PLAN_TYPE_OPTIONS = [
+  { value: "", label: "All Plan Types" },
+  { value: "REGULAR", label: "Regular Plans" },
+  { value: "CUSTOM", label: "Custom Tenant" },
+  { value: "PROMO", label: "Promotional" },
+];
 
 export const SubscriptionPlansPage = () => {
   const {
     plans,
     registry,
     loading,
-    registryLoading,
     actionLoading,
     error,
     filters,
@@ -54,13 +73,46 @@ export const SubscriptionPlansPage = () => {
   } = usePlans();
 
   const [archiveReason, setArchiveReason] = useState("");
-
   const [viewMode, setViewMode] = useState("grid"); // 'grid' | 'table'
   const [toast, setToast] = useState(null); // { type: 'success' | 'error', message }
+  const [activeQuickStat, setActiveQuickStat] = useState("ALL");
 
   const showToast = (type, message) => {
     setToast({ type, message });
     setTimeout(() => setToast(null), 5000);
+  };
+
+  // Interactive KPI card quick filtering
+  const handleStatClick = (statKey) => {
+    setActiveQuickStat(statKey);
+    switch (statKey) {
+      case "ALL":
+        setFilters({ search: "", status: "", planType: "" });
+        break;
+      case "ACTIVE":
+        setFilters((prev) => ({ ...prev, status: "ACTIVE", planType: "" }));
+        break;
+      case "CUSTOM":
+        setFilters((prev) => ({ ...prev, status: "", planType: "CUSTOM" }));
+        break;
+      default:
+        break;
+    }
+  };
+
+  const hasActiveFilters = Boolean(
+    filters.search || filters.status || filters.planType,
+  );
+
+  const activeFiltersCount = [
+    filters.search,
+    filters.status,
+    filters.planType,
+  ].filter(Boolean).length;
+
+  const handleClearFilters = () => {
+    setActiveQuickStat("ALL");
+    setFilters({ search: "", status: "", planType: "" });
   };
 
   // Create or Update Form submission
@@ -110,224 +162,315 @@ export const SubscriptionPlansPage = () => {
     }
   };
 
-  return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
-      {/* Toast Notification Banner */}
-      {toast && (
-        <div
-          className={`p-4 rounded-xl border flex items-center justify-between shadow-sm transition-all ${
-            toast.type === "success"
-              ? "bg-emerald-50 border-emerald-200 text-emerald-800"
-              : "bg-red-50 border-red-200 text-red-800"
-          }`}
-        >
-          <div className="flex items-center gap-2 text-xs font-semibold">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>{toast.message}</span>
+    return (
+    <div className="flex flex-col min-h-full bg-[#F4F7FB]">
+      {/* Top Header Bar (Sticky & Edge-to-Edge) */}
+      <div className="sticky top-0 z-20 bg-[#F4F7FB] border-b border-slate-200/60 px-2 sm:px-4 lg:px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 shrink-0">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#125FE2] to-[#0B43A6] text-white flex items-center justify-center shadow-[0_4px_12px_-2px_rgba(18,95,226,0.35)] shrink-0">
+            <Layers className="w-5 h-5" />
           </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2.5">
+              <h1 className="font-display text-xl font-bold text-slate-900 tracking-tight">
+                Subscription Plans
+              </h1>
+              {!loading && (
+                <span className="px-2 py-0.5 text-[11px] font-semibold bg-[#125FE2]/10 text-[#125FE2] border border-[#125FE2]/20 rounded-full tabular-nums">
+                  {plans.length} {plans.length === 1 ? "plan" : "plans"}
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5 truncate">
+              Manage dynamic entitlement plans, pricing cycles, and tenant
+              visibility.
+            </p>
+          </div>
+        </div>
+
+                <div className="flex items-center gap-2.5 shrink-0">
           <button
-            onClick={() => setToast(null)}
-            className="p-1 rounded-lg hover:bg-black/5"
+            type="button"
+            onClick={fetchPlans}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 px-3 h-9 text-xs font-medium text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-50 border border-slate-200/90 rounded-lg transition-all shadow-2xs disabled:opacity-50"
+            title="Refresh plans"
           >
-            <X className="w-4 h-4" />
+            <RotateCw
+              className={`w-3.5 h-3.5 ${
+                loading ? 'animate-spin text-[#125FE2]' : 'text-slate-400'
+              }`}
+            />
+            <span className="hidden sm:inline">Sync</span>
           </button>
-        </div>
-      )}
 
-      {/* Main Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-extrabold text-gray-900 tracking-tight">
-            Subscription Plans
-          </h1>
-          <p className="text-xs text-gray-500 mt-1">
-            Manage dynamic entitlement plans, pricing cycles, and tenant
-            visibility
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
           <button
+            type="button"
             onClick={() => setIsReorderModalOpen(true)}
-            className="px-3.5 py-2 text-xs font-semibold text-gray-700 bg-white border border-gray-200 rounded-xl hover:bg-gray-50 shadow-sm flex items-center gap-1.5 transition-colors"
+            disabled={loading || plans.length < 2}
+            className="inline-flex items-center gap-1.5 px-3.5 h-9 text-xs font-semibold text-slate-700 hover:text-slate-900 bg-white hover:bg-slate-50 border border-slate-200/90 rounded-lg transition-all shadow-2xs disabled:opacity-50"
           >
-            <ArrowUpDown className="w-4 h-4 text-gray-500" />
+            <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
             <span>Reorder Plans</span>
           </button>
 
           <button
+            type="button"
             onClick={openCreateModal}
-            className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 rounded-xl hover:bg-blue-700 shadow-sm flex items-center gap-1.5 transition-colors"
+            className="inline-flex items-center gap-1.5 px-4 h-9 text-xs font-semibold text-white bg-gradient-to-b from-[#1A68EC] to-[#125FE2] hover:from-[#125FE2] hover:to-[#0E4FC3] rounded-lg transition-all shadow-[0_3px_10px_-2px_rgba(18,95,226,0.45)] hover:shadow-[0_6px_16px_-3px_rgba(18,95,226,0.55)] active:scale-[0.99]"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-4 h-4 stroke-[2.2]" />
             <span>Create New Plan</span>
           </button>
         </div>
       </div>
 
-      {/* Quick Metric Stats Cards */}
-      <PlanStatsCards plans={plans} />
 
-      {/* Filters & View Switcher Bar */}
-      <div className="bg-white border border-gray-200 rounded-2xl p-4 shadow-sm flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        {/* Search Bar */}
+      {/* Page Content Body (Padded) */}
+      <div className="flex flex-col gap-4 px-2 sm:px-4 lg:px-4 py-3 flex-1">
+        {/* Interactive KPI Cards */}
+      <div className="shrink-0">
+        <PlanStatsCards
+          plans={plans}
+          loading={loading}
+          activeStat={activeQuickStat}
+          onStatClick={handleStatClick}
+        />
+      </div>
+
+      {/* Search, Filters & View Switcher Toolbar */}
+      <div className="shrink-0 bg-white rounded-xl border border-slate-200/85 px-3.5 py-2.5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.04)] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+        {/* Search Input */}
         <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
           <input
             type="text"
-            placeholder="Search plans by name..."
+            placeholder="Search plans by name, code, or description..."
             value={filters.search}
-            onChange={(e) =>
-              setFilters((prev) => ({ ...prev, search: e.target.value }))
-            }
-            className="w-full pl-9 pr-4 py-2 text-xs border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-gray-50/50"
+            onChange={(e) => {
+              setActiveQuickStat(null);
+              setFilters((prev) => ({ ...prev, search: e.target.value }));
+            }}
+            className="w-full pl-9 pr-8 h-9 text-xs font-medium text-slate-800 placeholder:text-slate-400 bg-[#F8FAFC] focus:bg-white border border-slate-200/90 rounded-lg focus:outline-none focus:border-[#125FE2] focus:ring-2 focus:ring-[#125FE2]/15 transition-all"
           />
+          {filters.search && (
+            <button
+              type="button"
+              onClick={() => setFilters((prev) => ({ ...prev, search: "" }))}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-600 rounded"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
-        {/* Dropdown Filters */}
-        <div className="flex items-center gap-3 flex-wrap">
-          <div className="flex items-center gap-2">
-            <Filter className="w-3.5 h-3.5 text-gray-400" />
-            <select
+        {/* Right Controls: Dropdowns + Reset + Recessed View Toggle */}
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <div className="w-44">
+            <StyledSelect
+              icon={Activity}
               value={filters.status}
-              onChange={(e) =>
-                setFilters((prev) => ({ ...prev, status: e.target.value }))
-              }
-              className="px-3 py-1.5 text-xs font-medium border border-gray-200 rounded-xl bg-gray-50/50 focus:ring-2 focus:ring-blue-500"
-            >
-              <option value="">All Statuses</option>
-              <option value="ACTIVE">Active Only</option>
-              <option value="INACTIVE">Deprecated Only</option>
-              <option value="ARCHIVED">Archived Only</option>
-            </select>
+              onChange={(val) => {
+                setActiveQuickStat(null);
+                setFilters((prev) => ({ ...prev, status: val }));
+              }}
+              options={STATUS_OPTIONS}
+              placeholder="All Statuses"
+              highlightActive
+            />
           </div>
 
-          <select
-            value={filters.planType}
-            onChange={(e) =>
-              setFilters((prev) => ({ ...prev, planType: e.target.value }))
-            }
-            className="px-3 py-1.5 text-xs font-medium border border-gray-200 rounded-xl bg-gray-50/50 focus:ring-2 focus:ring-blue-500"
-          >
-            <option value="">All Types</option>
-            <option value="REGULAR">Regular</option>
-            <option value="CUSTOM">Custom Tenant</option>
-            <option value="PROMO">Promo</option>
-          </select>
-
-          <button
-            onClick={fetchPlans}
-            className="p-2 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-xl transition-colors"
-            title="Refresh list"
-          >
-            <RefreshCw
-              className={`w-4 h-4 ${loading ? "animate-spin text-blue-600" : ""}`}
+          <div className="w-44">
+            <StyledSelect
+              icon={Tag}
+              value={filters.planType}
+              onChange={(val) => {
+                setActiveQuickStat(null);
+                setFilters((prev) => ({ ...prev, planType: val }));
+              }}
+              options={PLAN_TYPE_OPTIONS}
+              placeholder="All Plan Types"
+              highlightActive
             />
-          </button>
+          </div>
 
-          {/* View Mode Toggle */}
-          <div className="border-l border-gray-200 pl-3 flex items-center gap-1">
+          {hasActiveFilters && (
             <button
+              type="button"
+              onClick={handleClearFilters}
+              className="inline-flex items-center gap-1.5 px-3 h-9 text-xs font-semibold text-rose-600 hover:text-rose-700 bg-rose-50/80 hover:bg-rose-100/80 border border-rose-200/70 rounded-lg transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset</span>
+              <span className="px-1.5 py-0.2 bg-rose-600 text-white rounded-full text-[10px] font-bold">
+                {activeFiltersCount}
+              </span>
+            </button>
+          )}
+
+          {/* Recessed View Mode Switcher */}
+          <div className="p-1 bg-[#F4F7FB] border border-slate-200/80 rounded-lg flex items-center gap-1 ml-auto sm:ml-1">
+            <button
+              type="button"
               onClick={() => setViewMode("grid")}
-              className={`p-1.5 rounded-lg transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition-all ${
                 viewMode === "grid"
-                  ? "bg-blue-50 text-blue-600"
-                  : "text-gray-400 hover:text-gray-600 hover:bg-gray-100"
+                  ? "bg-[#125FE2] text-white shadow-xs"
+                  : "text-slate-500 hover:text-slate-800 hover:bg-white/60"
               }`}
               title="Grid View"
             >
-              <Grid className="w-4 h-4" />
+              <LayoutGrid className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Cards</span>
             </button>
             <button
+              type="button"
               onClick={() => setViewMode("table")}
-              className={`p-1.5 rounded-lg transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition-all ${
                 viewMode === "table"
-                  ? "bg-blue-50 text-blue-600"
-                  : "text-gray-400 hover:text-gray-600 hover:bg-gray-100"
+                  ? "bg-[#125FE2] text-white shadow-xs"
+                  : "text-slate-500 hover:text-slate-800 hover:bg-white/60"
               }`}
               title="Table View"
             >
-              <List className="w-4 h-4" />
+              <List className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Table</span>
             </button>
           </div>
         </div>
       </div>
 
-      {/* Content Area */}
-      {loading ? (
-        <div className="py-20 text-center bg-white border border-gray-200 rounded-2xl">
-          <RefreshCw className="w-8 h-8 text-blue-600 animate-spin mx-auto mb-2" />
-          <p className="text-xs text-gray-500 font-medium">
-            Loading subscription plans...
-          </p>
-        </div>
-      ) : error ? (
-        <div className="p-8 text-center bg-white border border-red-200 rounded-2xl text-red-600">
-          <AlertCircle className="w-8 h-8 mx-auto mb-2 text-red-500" />
-          <p className="text-sm font-bold">{error}</p>
-          <button
-            onClick={fetchPlans}
-            className="mt-4 px-4 py-2 text-xs font-semibold bg-red-50 hover:bg-red-100 text-red-700 rounded-xl transition-colors"
-          >
-            Try Again
-          </button>
-        </div>
-      ) : plans.length === 0 ? (
-        <div className="py-16 text-center bg-white border border-gray-200 rounded-2xl p-6">
-          <div className="w-12 h-12 bg-blue-50 text-blue-600 rounded-full flex items-center justify-center mx-auto mb-3">
-            <Plus className="w-6 h-6" />
+      {/* Toast Notification Banner */}
+      {toast && (
+        <div
+          className={`shrink-0 flex items-center justify-between px-4 py-2.5 rounded-xl text-xs border shadow-sm transition-all ${
+            toast.type === "error"
+              ? "bg-rose-50/95 border-rose-200 text-rose-800"
+              : "bg-emerald-50/95 border-emerald-200 text-emerald-800"
+          }`}
+        >
+          <div className="flex items-center gap-2.5">
+            {toast.type === "error" ? (
+              <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+            )}
+            <span className="font-semibold">{toast.message}</span>
           </div>
-          <h3 className="text-base font-bold text-gray-900">
-            No subscription plans found
-          </h3>
-          <p className="text-xs text-gray-500 mt-1 max-w-sm mx-auto">
-            Get started by creating your first subscription plan with customized
-            entitlement limits.
-          </p>
           <button
-            onClick={openCreateModal}
-            className="mt-4 px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-sm inline-flex items-center gap-1.5 transition-colors"
+            type="button"
+            onClick={() => setToast(null)}
+            className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-black/5 transition-colors"
           >
-            <Plus className="w-4 h-4" />
-            <span>Create Plan</span>
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
-      ) : viewMode === "grid" ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {plans.map((plan) => (
-            <PlanCard
-              key={plan.id}
-              plan={plan}
-              onEdit={openEditModal}
-              onToggleStatus={handleToggleStatus}
-              onArchive={openArchiveModal}
-              onDelete={setDeletingPlan}
-              onClone={openCloneModal}
-            />
-          ))}
-        </div>
-      ) : (
-        <div className="bg-white border border-gray-200 rounded-2xl overflow-hidden shadow-sm">
-          <div className="overflow-x-auto">
+      )}
+
+      {/* Main Content Area */}
+      <div className="flex-1 flex flex-col">
+        {loading ? (
+          <div className="flex-1 min-h-[360px] bg-white border border-slate-200/85 rounded-xl flex flex-col items-center justify-center p-12 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)]">
+            <div className="w-11 h-11 rounded-xl bg-[#125FE2]/10 border border-[#125FE2]/20 flex items-center justify-center mb-3">
+              <RotateCw className="w-5 h-5 text-[#125FE2] animate-spin" />
+            </div>
+            <p className="text-sm font-bold text-slate-800">
+              Loading subscription plans...
+            </p>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Fetching pricing tiers and entitlement configurations
+            </p>
+          </div>
+        ) : error ? (
+          <div className="flex-1 min-h-[360px] bg-white border border-rose-200 rounded-xl flex flex-col items-center justify-center p-12 text-center shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)]">
+            <div className="w-12 h-12 rounded-xl bg-rose-50 border border-rose-200/80 flex items-center justify-center text-rose-600 mb-3">
+              <AlertCircle className="w-6 h-6" />
+            </div>
+            <p className="text-sm font-bold text-slate-900">{error}</p>
+            <p className="text-xs text-slate-500 mt-1 max-w-sm">
+              We encountered an issue while loading your subscription plans.
+            </p>
+            <button
+              type="button"
+              onClick={fetchPlans}
+              className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white rounded-lg transition-colors shadow-xs"
+            >
+              <RotateCw className="w-3.5 h-3.5" />
+              <span>Try Again</span>
+            </button>
+          </div>
+        ) : plans.length === 0 ? (
+          <div className="flex-1 min-h-[360px] bg-white border border-slate-200/85 rounded-xl flex flex-col items-center justify-center p-12 text-center shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)]">
+            <div className="w-12 h-12 bg-[#125FE2]/10 border border-[#125FE2]/20 text-[#125FE2] rounded-xl flex items-center justify-center mb-3">
+              <Layers className="w-6 h-6" />
+            </div>
+            <h3 className="text-base font-bold text-slate-900">
+              {hasActiveFilters
+                ? "No matching subscription plans"
+                : "No subscription plans found"}
+            </h3>
+            <p className="text-xs text-slate-500 mt-1 max-w-sm">
+              {hasActiveFilters
+                ? "No plans matched your active search or filter criteria. Try resetting your filters."
+                : "Get started by creating your first subscription plan with customized entitlement limits."}
+            </p>
+            {hasActiveFilters ? (
+              <button
+                type="button"
+                onClick={handleClearFilters}
+                className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200/80 rounded-lg transition-colors"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Clear Filters</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={openCreateModal}
+                className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#125FE2] hover:bg-[#0E4FC3] rounded-lg shadow-sm transition-colors"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Create Plan</span>
+              </button>
+            )}
+          </div>
+        ) : viewMode === "grid" ? (
+          <div className="pr-1 pb-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+              {plans.map((plan) => (
+                <PlanCard
+                  key={plan.id}
+                  plan={plan}
+                  onEdit={openEditModal}
+                  onToggleStatus={onToggleStatus}
+                  onArchive={openArchiveModal}
+                  onDelete={setDeletingPlan}
+                  onClone={openCloneModal}
+                />
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="bg-white rounded-xl border border-slate-200/85 overflow-x-auto shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)]">
             <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-gray-50/70 border-b border-gray-200 text-[11px] font-bold text-gray-500 uppercase tracking-wider">
-                  <th className="px-6 py-3">Plan Name</th>
-                  <th className="px-6 py-3">Visibility</th>
-                  <th className="px-6 py-3">Monthly Price</th>
-                  <th className="px-6 py-3">Trial</th>
-                  <th className="px-6 py-3">Subscribers</th>
-                  <th className="px-6 py-3">Status</th>
-                  <th className="px-6 py-3 text-right">Actions</th>
+              <thead className="bg-[#F8FAFC] border-b border-slate-200/85">
+                <tr className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                  <th className="px-5 py-3">Plan Name</th>
+                  <th className="px-5 py-3">Visibility</th>
+                  <th className="px-5 py-3">Monthly Price</th>
+                  <th className="px-5 py-3">Trial</th>
+                  <th className="px-5 py-3">Subscribers</th>
+                  <th className="px-5 py-3">Status</th>
+                  <th className="px-5 py-3 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
+              <tbody className="divide-y divide-slate-100">
                 {plans.map((plan) => (
                   <PlanRow
                     key={plan.id}
                     plan={plan}
                     onEdit={openEditModal}
-                    onToggleStatus={handleToggleStatus}
+                    onToggleStatus={onToggleStatus}
                     onArchive={openArchiveModal}
                     onDelete={setDeletingPlan}
                     onClone={openCloneModal}
@@ -336,8 +479,10 @@ export const SubscriptionPlansPage = () => {
               </tbody>
             </table>
           </div>
-        </div>
-      )}
+        )}
+      </div>
+      </div>
+
 
       {/* Plan Form Modal (Create / Edit) */}
       <PlanFormModal
@@ -360,32 +505,45 @@ export const SubscriptionPlansPage = () => {
 
       {/* Archive Confirmation Modal */}
       {archivingPlan && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-gray-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-100">
-            <h3 className="text-lg font-bold text-gray-900 mb-1">Archive Plan: {archivingPlan.name}?</h3>
-            <p className="text-xs text-gray-500 mb-4">
-              Archiving is irreversible. The plan will be permanently retired and cannot be assigned or reactivated.
-            </p>
+        <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-[0_24px_60px_-15px_rgba(15,23,42,0.2)] border border-slate-200/80 space-y-4">
+            <div className="flex items-start gap-3.5">
+              <div className="w-10 h-10 rounded-xl bg-violet-50 border border-violet-200/80 text-violet-600 flex items-center justify-center shrink-0">
+                <Archive className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-slate-900">
+                  Archive Plan: {archivingPlan.name}?
+                </h3>
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                  Archiving is irreversible. The plan will be permanently
+                  retired and cannot be assigned or reactivated.
+                </p>
+              </div>
+            </div>
 
-            <div className="mb-4">
-              <label className="block text-xs font-semibold text-gray-700 mb-1">
-                Reason for archiving <span className="text-gray-400 font-normal">(Optional audit note)</span>
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                Reason for archiving{" "}
+                <span className="text-slate-400 font-normal normal-case">
+                  (Optional audit note)
+                </span>
               </label>
               <input
                 type="text"
                 placeholder="e.g. Replaced by V2 Pricing Tier"
                 value={archiveReason}
                 onChange={(e) => setArchiveReason(e.target.value)}
-                className="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500"
+                className="w-full px-3.5 py-2 text-xs font-medium bg-[#F8FAFC] focus:bg-white border border-slate-200/90 rounded-xl focus:outline-none focus:border-[#125FE2] focus:ring-2 focus:ring-[#125FE2]/15 transition-all"
               />
             </div>
 
-            <div className="flex items-center justify-end gap-3">
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
               <button
                 type="button"
                 onClick={closeArchiveModal}
                 disabled={actionLoading}
-                className="px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-100 rounded-lg transition-colors"
+                className="px-4 py-2 text-xs font-bold text-slate-700 bg-white border border-slate-200/90 hover:bg-slate-50 rounded-xl transition-colors"
               >
                 Cancel
               </button>
@@ -393,12 +551,12 @@ export const SubscriptionPlansPage = () => {
                 type="button"
                 onClick={async () => {
                   await handleArchivePlan(archivingPlan.id, archiveReason);
-                  setArchiveReason('');
+                  setArchiveReason("");
                 }}
                 disabled={actionLoading}
-                className="px-4 py-2 text-xs font-semibold text-white bg-purple-600 hover:bg-purple-700 rounded-lg shadow-sm transition-colors disabled:opacity-50"
+                className="px-4 py-2 text-xs font-bold text-white bg-violet-600 hover:bg-violet-700 rounded-xl shadow-sm transition-colors disabled:opacity-50"
               >
-                {actionLoading ? 'Archiving...' : 'Confirm Archive'}
+                {actionLoading ? "Archiving..." : "Confirm Archive"}
               </button>
             </div>
           </div>
@@ -407,36 +565,40 @@ export const SubscriptionPlansPage = () => {
 
       {/* Delete Confirmation Modal */}
       {deletingPlan && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-gray-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-gray-100 space-y-4">
-            <div className="flex items-center gap-3 text-red-600">
-              <div className="p-3 bg-red-50 rounded-xl">
-                <Trash2 className="w-6 h-6" />
+        <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-[0_24px_60px_-15px_rgba(15,23,42,0.2)] border border-slate-200/80 space-y-4">
+            <div className="flex items-start gap-3.5">
+              <div className="w-10 h-10 bg-rose-50 border border-rose-200/80 text-rose-600 rounded-xl flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-base font-bold text-gray-900">
+                <h3 className="text-base font-bold text-slate-900">
                   Delete Plan?
                 </h3>
-                <p className="text-xs text-gray-500">
-                  Are you sure you want to delete{" "}
-                  <strong>{deletingPlan.name}</strong>?
+                <p className="text-xs text-slate-500 mt-1">
+                  Are you sure you want to permanently delete{" "}
+                  <strong className="text-slate-800">
+                    {deletingPlan.name}
+                  </strong>
+                  ?
                 </p>
               </div>
             </div>
 
             {deletingPlan.activeSubscribers > 0 && (
-              <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-800 text-xs font-medium">
-                Warning: This plan has {deletingPlan.activeSubscribers} active
+              <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-800 text-xs font-medium leading-relaxed">
+                Warning: This plan has{" "}
+                <strong>{deletingPlan.activeSubscribers}</strong> active
                 subscriber(s). The backend will block deletion. Deactivate it
                 instead.
               </div>
             )}
 
-            <div className="flex items-center justify-end gap-3 pt-2">
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
               <button
                 type="button"
                 onClick={() => setDeletingPlan(null)}
-                className="px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-100 rounded-xl transition-colors"
+                className="px-4 py-2 text-xs font-bold text-slate-700 bg-white border border-slate-200/90 hover:bg-slate-50 rounded-xl transition-colors"
               >
                 Cancel
               </button>
@@ -444,7 +606,7 @@ export const SubscriptionPlansPage = () => {
                 type="button"
                 onClick={confirmDelete}
                 disabled={actionLoading}
-                className="px-4 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-xl shadow-sm transition-colors disabled:opacity-50"
+                className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-sm transition-colors disabled:opacity-50"
               >
                 {actionLoading ? "Deleting..." : "Confirm Delete"}
               </button>

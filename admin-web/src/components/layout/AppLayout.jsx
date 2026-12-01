@@ -17,19 +17,23 @@ export const AppLayout = () => {
         <AdminSidebar />
 
         {/* Dynamic Route Content Body */}
-        <main className="flex-1 min-w-0 overflow-y-auto px-2 sm:px-4 lg:px-4 py-3">
-          <div className="h-full flex flex-col mx-auto gap-3">
-            {/* Breadcrumb at top of every page */}
-            <div className="shrink-0">
-              <Breadcrumb />
-            </div>
-
-            {/* Route Page Content stretches to full remaining height */}
-            <div className="flex-1 min-h-0 flex flex-col">
-              <Outlet />
-            </div>
+        <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+          {/* Sticky Breadcrumb Bar pinned at top of workspace */}
+          <div className="shrink-0 px-2 sm:px-4 lg:px-4 py-2 bg-[#F4F7FB] border-b border-slate-200/60 z-10">
+            <Breadcrumb />
           </div>
-        </main>
+
+
+          {/* Dynamic Route Content Body (Scrollable) */}
+          <main className="flex-1 min-w-0 overflow-y-auto">
+            <div className="min-h-full flex flex-col">
+              {/* Route Page Content */}
+              <div className="flex-1 flex flex-col">
+                <Outlet />
+              </div>
+            </div>
+          </main>
+        </div>
       </div>
     </div>
   );

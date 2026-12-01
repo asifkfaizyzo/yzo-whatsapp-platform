@@ -84,10 +84,10 @@ export default function TenantsPage() {
     clearFilters();
   };
 
-  return (
-    <div className="flex flex-col h-full overflow-hidden px-1 py-2 bg-[#F4F7FB] gap-4">
-      {/* Top Header Bar */}
-      <div className="flex items-center justify-between gap-4 shrink-0">
+    return (
+    <div className="flex flex-col min-h-full bg-[#F4F7FB]">
+      {/* Top Header Bar (Sticky & Edge-to-Edge) */}
+      <div className="sticky top-0 z-20 bg-[#F4F7FB] border-b border-slate-200/60 px-2 sm:px-4 lg:px-4 py-3 flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-3.5 min-w-0">
           <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#125FE2] to-[#0B43A6] text-white flex items-center justify-center shadow-[0_4px_12px_-2px_rgba(18,95,226,0.35)] shrink-0">
             <Building2 className="w-5 h-5" />
@@ -109,7 +109,7 @@ export default function TenantsPage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+                <div className="flex items-center gap-2.5 shrink-0">
           <button
             type="button"
             onClick={refreshAll}
@@ -136,7 +136,10 @@ export default function TenantsPage() {
         </div>
       </div>
 
-      {/* Interactive KPI Cards */}
+
+      {/* Page Content Body (Padded) */}
+      <div className="flex flex-col gap-4 px-2 sm:px-4 lg:px-4 py-3 flex-1">
+        {/* Interactive KPI Cards */}
       <div className="shrink-0">
         <TenantStatsStrip
           stats={stats}
@@ -201,7 +204,7 @@ export default function TenantsPage() {
       )}
 
       {/* Elevated Table Container */}
-      <div className="flex-1 min-h-0 bg-white rounded-xl border border-slate-200/85 flex flex-col overflow-hidden shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)]">
+      <div className="bg-white rounded-xl border border-slate-200/85 flex flex-col shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)]">
         <TenantsTable
           tenants={tenants}
           loading={loading}
@@ -221,6 +224,8 @@ export default function TenantsPage() {
           onClearFilters={handleResetAll}
         />
       </div>
+      </div>
+
 
       {/* Modals */}
       <CreateTenantModal
