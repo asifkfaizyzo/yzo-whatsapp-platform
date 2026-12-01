@@ -152,6 +152,7 @@ const sanitizeTenant = (tenant) => {
   for (const key of Object.keys(SAFE_TENANT_SELECT)) {
     if (key in tenant) safe[key] = tenant[key];
   }
+  safe.onboardingCompleted = tenant.onboardingStatus === ONBOARDING.COMPLETED;
 
   const sub = tenant.subscription || null;
   const eff = effectiveSubscription(sub || NO_SUBSCRIPTION, now);
@@ -289,11 +290,11 @@ const completeCredentialsIfReady = async (tx, tenantId) => {
 
 // -- Onboarding wizard order (V2) --
 // onboardingStep is the next step the user should be shown:
-// 1 account, 2 verify email, 3 credentials/profile, 4 company, 5 workspace.
+// 1 account, 2 verify email, 3 credentials/profile, 4 company, 5 workspace, 6 plan selection.
 // A submit for step N is accepted only once the pointer has reached N, and
 // the pointer never moves backwards. COMPLETED tenants re-running the setup
 // wizard (SETUP_GATE) are not bound by it.
-const MAX_WIZARD_STEP = 5;
+const MAX_WIZARD_STEP = 6;
 
 const assertStepReached = (tenant, step) => {
   if (tenant.onboardingStatus === ONBOARDING.COMPLETED) return;
@@ -513,7 +514,7 @@ export const signupService = async ({
   } catch (err) {
     if (isDev) {
       console.error("[signup] OTP email send failed:", err.message);
-      console.log(`[DEV] 🔑 Signup OTP for ${normalizedEmail}: ${plainOtp}`);
+      console.log(`[DEV] Signup OTP for ${normalizedEmail}: ${plainOtp}`);
     } else {
       console.error("[signup] OTP email send failed:", err.message);
     }
@@ -1245,7 +1246,7 @@ export const updateProfileService = async ({
   if (formatError) {
     throw new AuthError(formatError, 422);
   }
-  const wanted = username.toLowerCase().trim();
+  const wanted = (username || "").toLowerCase().trim();
 
   const available = await isUsernameAvailable(username, {
     excludeTenantId: tenantId,
@@ -1256,6 +1257,9 @@ export const updateProfileService = async ({
 
   // -- Update tenant: step guard, username freeze and PENDING -> ONBOARDING
   // all decided under the tenant row lock --
+  const safeFirstName = (firstName || "").trim();
+  const safeLastName = (lastName || "").trim();
+
   const updated = await runInTx(async (tx) => {
     await lockTenant(tx, tenantId);
 
@@ -1295,8 +1299,8 @@ export const updateProfileService = async ({
       Boolean(current.password);
 
     const data = {
-      firstName: firstName.trim(),
-      lastName: lastName.trim(),
+      firstName: safeFirstName,
+      lastName: safeLastName,
     };
     if (!current.username || changing) data.username = wanted;
     if (credentialsDone && (current.onboardingStep || 1) < 4) {
@@ -1323,7 +1327,7 @@ export const updateProfileService = async ({
   logAuth({
     actorId: tenantId,
     actorType: "TENANT",
-    actorName: `${firstName} ${lastName}`.trim(),
+    actorName: `${safeFirstName} ${safeLastName}`.trim() || updated.email,
     actorEmail: updated.email,
     action: "PROFILE_UPDATED",
     description: "Onboarding profile: name and username set",
@@ -1478,7 +1482,7 @@ export const resendOtpService = async ({ tenantId }) => {
   } catch (err) {
     if (isDev) {
       console.error("[resendOtp] Email send failed (sandbox?):", err.message);
-      console.log(`[DEV] 🔑 Real OTP: ${plainOtp} | Fallback: 0000`);
+      console.log(`[DEV] Real OTP: ${plainOtp} | Fallback: 0000`);
       // Don't throw: user can enter 0000 or the real OTP from console
     } else {
       console.error("[resendOtp] Email send failed:", err.message);
@@ -1513,11 +1517,13 @@ export const updateOnboardingStepService = async ({
   if (!tenant) throw new AuthError("Tenant not found", 404);
 
   // -- Validate step progression --
+  // Only company (4) and workspace (5) forms post to this service.
+  // Submitting step 5 advances the pointer to step 6 (plan selection).
   const targetStep = Number(step);
   if (
     !Number.isInteger(targetStep) ||
     targetStep < 4 ||
-    targetStep > MAX_WIZARD_STEP
+    targetStep > 5
   ) {
     throw new AuthError("Invalid onboarding step", 422);
   }
@@ -1634,4 +1640,74 @@ export const setPasswordService = async ({ tenantId, newPassword }) => {
   });
 
   return { message: "Password set successfully" };
+};
+
+
+// -----------------------------------------------------------
+// 16. FIRST PASSWORD CHANGE (Admin-created tenants)
+// -----------------------------------------------------------
+export const firstPasswordChangeService = async ({
+  tenantId,
+  currentPassword,
+  newPassword,
+}) => {
+  const tenant = await prisma.tenant.findFirst({
+    where: { id: tenantId, deletedAt: null },
+    select: {
+      ...TENANT_SELECT,
+      ...SUBSCRIPTION_INCLUDE,
+    },
+  });
+
+  if (!tenant) throw new AuthError("Tenant not found", 404);
+
+  if (!tenant.mustChangePassword) {
+    throw new AuthError("Password change is not required for this account", 400);
+  }
+
+  assertTempPasswordUsable(tenant);
+
+  const passwordMatch = await comparePassword(currentPassword, tenant.password);
+  if (!passwordMatch) {
+    throw new AuthError("Current temporary password is incorrect", 400);
+  }
+
+  const isSamePassword = await comparePassword(newPassword, tenant.password);
+  if (isSamePassword) {
+    throw new AuthError("New password must be different from current password", 400);
+  }
+
+  const hashedPassword = await hashPassword(newPassword);
+  const now = new Date();
+
+  const updated = await prisma.tenant.update({
+    where: { id: tenantId },
+    data: {
+      password: hashedPassword,
+      passwordChangedAt: now,
+      mustChangePassword: false,
+      tempPasswordEnc: null,
+      tempPasswordExpiresAt: null,
+      resetToken: null,
+      resetTokenExpiry: null,
+    },
+    select: {
+      ...TENANT_SELECT,
+      ...SUBSCRIPTION_INCLUDE,
+    },
+  });
+
+  logAuth({
+    actorId: tenantId,
+    actorType: "TENANT",
+    actorEmail: tenant.email,
+    action: "PASSWORD_CHANGED",
+    description: "Initial temporary password changed successfully",
+    tenantId,
+  });
+
+  return {
+    tenant: sanitizeTenant(updated),
+    message: "Password changed successfully",
+  };
 };

@@ -1,5 +1,5 @@
-// admin-web/src/pages/Tenants/comps/modals/tabs/TenantSessionsTab.jsx
-import { useState, useEffect, useCallback } from 'react';
+// admin-web/src/pages/Tenants/comps/modals/tabs/TenantSessionsTab.jsx (do not remove this comment)
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Monitor,
   Smartphone,
@@ -53,7 +53,10 @@ const TenantSessionsTab = ({ tenant, onForceLogout }) => {
     const key = session.id || session.agentId || 'OWNER';
     setRevokingKey(key);
     const payload = session.agentId
-      ? { agentId: session.agentId, reason: 'Administrator revoked agent session' }
+      ? {
+          agentId: session.agentId,
+          reason: 'Administrator revoked agent session',
+        }
       : { reason: 'Administrator revoked owner session' };
 
     const res = await onForceLogout?.(tenant.id, payload);
@@ -67,11 +70,12 @@ const TenantSessionsTab = ({ tenant, onForceLogout }) => {
     <div className="space-y-4">
       <div className="flex items-center justify-between flex-wrap gap-2">
         <div>
-          <h4 className="text-sm font-semibold text-slate-900">
+          <h4 className="text-sm font-bold text-slate-900">
             Active Authentication Sessions
           </h4>
           <p className="text-xs text-slate-500">
-            Live refresh-token sessions for the organization owner and team agents.
+            Live refresh-token sessions for the organization owner and team
+            agents.
           </p>
         </div>
 
@@ -80,7 +84,7 @@ const TenantSessionsTab = ({ tenant, onForceLogout }) => {
             type="button"
             onClick={loadSessions}
             disabled={loading}
-            className="btn-secondary h-9 px-3 text-xs gap-1.5"
+            className="btn-secondary h-9 px-3 text-xs gap-1.5 rounded-xl"
           >
             <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
             <span>Refresh</span>
@@ -91,10 +95,14 @@ const TenantSessionsTab = ({ tenant, onForceLogout }) => {
               type="button"
               disabled={revokingKey === 'ALL'}
               onClick={handleRevokeAll}
-              className="h-9 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+              className="h-9 px-3.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
             >
               <LogOut size={13} />
-              <span>{revokingKey === 'ALL' ? 'Signing Out...' : 'Sign Out All Sessions'}</span>
+              <span>
+                {revokingKey === 'ALL'
+                  ? 'Signing Out...'
+                  : 'Sign Out All Sessions'}
+              </span>
             </button>
           )}
         </div>
@@ -105,18 +113,19 @@ const TenantSessionsTab = ({ tenant, onForceLogout }) => {
           {[1, 2, 3].map((i) => (
             <div
               key={i}
-              className="h-16 rounded-xl bg-slate-100 animate-pulse border border-[#EEF1F6]"
+              className="h-16 rounded-2xl bg-white animate-pulse border border-slate-200/70"
             />
           ))}
         </div>
       ) : sessions.length === 0 ? (
-        <div className="py-12 text-center bg-[#F8FAFD] rounded-xl border border-[#EEF1F6]">
-          <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto mb-3">
+        <div className="py-12 text-center bg-white rounded-2xl border border-slate-200/80 shadow-[0_2px_8px_-3px_rgba(15,23,42,0.04)]">
+          <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto mb-3">
             <ShieldCheck size={20} />
           </div>
-          <p className="text-sm font-semibold text-slate-800">No Active Sessions</p>
+          <p className="text-sm font-bold text-slate-800">No Active Sessions</p>
           <p className="text-xs text-slate-400 mt-1">
-            Neither the owner nor any team agent currently has an active login session.
+            Neither the owner nor any team agent currently has an active login
+            session.
           </p>
         </div>
       ) : (
@@ -135,15 +144,15 @@ const TenantSessionsTab = ({ tenant, onForceLogout }) => {
             return (
               <div
                 key={sessionKey}
-                className="p-3.5 rounded-xl bg-white border border-[#E5E9F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                className="p-3.5 rounded-2xl bg-white border border-slate-200/85 shadow-[0_2px_8px_-3px_rgba(15,23,42,0.04)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
               >
                 <div className="flex items-start gap-3 min-w-0">
-                  <div className="w-9 h-9 rounded-lg bg-[#125FE2]/[0.07] text-[#125FE2] flex items-center justify-center flex-shrink-0 mt-0.5">
+                  <div className="w-9 h-9 rounded-xl bg-[#125FE2]/10 text-[#125FE2] flex items-center justify-center shrink-0 mt-0.5">
                     <DeviceIcon size={17} />
                   </div>
                   <div className="min-w-0 space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-sm font-semibold text-slate-900">
+                      <span className="text-sm font-bold text-slate-900">
                         {session.userName ||
                           session.agentName ||
                           session.email ||
@@ -153,25 +162,31 @@ const TenantSessionsTab = ({ tenant, onForceLogout }) => {
                         {isOwner ? 'Owner' : 'Agent'}
                       </ToneBadge>
                       {session.platform && (
-                        <span className="text-xs text-slate-400">
+                        <span className="text-xs font-medium text-slate-400">
                           {session.platform}
                         </span>
                       )}
                     </div>
 
-                    <div className="flex items-center gap-3 flex-wrap text-xs text-slate-500 tnum">
-                      <span className="inline-flex items-center gap-1">
-                        <Globe size={12} className="text-slate-400" />
+                    <div className="flex items-center gap-2.5 flex-wrap text-xs text-slate-500 tnum">
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-50 border border-slate-200/70 font-mono text-[11px]">
+                        <Globe size={11} className="text-slate-400" />
                         {session.ipAddress || session.ip || 'IP unavailable'}
                       </span>
-                      <span>·</span>
                       <span>
-                        Last active: {getRelativeTime(session.lastUsedAt || session.createdAt)}
+                        Last active:{' '}
+                        <strong className="font-medium text-slate-700">
+                          {getRelativeTime(
+                            session.lastUsedAt || session.createdAt
+                          )}
+                        </strong>
                       </span>
                       {session.expiresAt && (
                         <>
-                          <span>·</span>
-                          <span>Expires: {formatDateTime(session.expiresAt)}</span>
+                          <span className="text-slate-300">·</span>
+                          <span>
+                            Expires: {formatDateTime(session.expiresAt)}
+                          </span>
                         </>
                       )}
                     </div>
@@ -188,10 +203,12 @@ const TenantSessionsTab = ({ tenant, onForceLogout }) => {
                   type="button"
                   disabled={revokingKey === sessionKey}
                   onClick={() => handleRevokeSession(session)}
-                  className="px-3 py-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-medium inline-flex items-center gap-1.5 self-end sm:self-center flex-shrink-0 transition-colors disabled:opacity-50"
+                  className="px-3 py-1.5 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-semibold inline-flex items-center gap-1.5 self-end sm:self-center shrink-0 transition-colors disabled:opacity-50"
                 >
                   <LogOut size={13} />
-                  <span>{revokingKey === sessionKey ? 'Revoking...' : 'Sign Out'}</span>
+                  <span>
+                    {revokingKey === sessionKey ? 'Revoking...' : 'Sign Out'}
+                  </span>
                 </button>
               </div>
             );

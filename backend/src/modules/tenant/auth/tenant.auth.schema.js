@@ -84,7 +84,7 @@ export const facebookSignupSchema = z.object({
 });
 
 // -----------------------------------------------------------
-// OAUTH LOGIN (Google / Facebook) � existing accounts only
+// OAUTH LOGIN (Google / Facebook) - existing accounts only
 // -----------------------------------------------------------
 export const googleLoginSchema = z.object({
   body: z.object({
@@ -181,7 +181,6 @@ export const usernameSuggestionsSchema = z.object({
   }),
 });
 
-
 // -----------------------------------------------------------
 // ONBOARDING
 // -----------------------------------------------------------
@@ -189,17 +188,22 @@ export const profileSchema = z.object({
   body: z.object({
     firstName: z
       .string({ required_error: "First name is required" })
+      .trim()
       .min(1, "First name is required")
       .max(50, "First name too long"),
     lastName: z
       .string({ required_error: "Last name is required" })
+      .trim()
       .min(1, "Last name is required")
       .max(50, "Last name too long"),
     username: z
       .string({ required_error: "Username is required" })
+      .trim()
+      .toLowerCase()
       .min(4, "Username must be at least 4 characters")
+      .max(25, "Username must be at most 25 characters")
       .regex(
-        /^[a-z0-9_]+$/,
+        /^[a-z0-9_]{4,25}$/,
         "Username can only contain lowercase letters, numbers, and underscores",
       ),
   }),
@@ -228,6 +232,16 @@ export const onboardingStepSchema = z.object({
 
 export const setPasswordSchema = z.object({
   body: z.object({
+    newPassword: passwordRule,
+  }),
+});
+
+
+export const firstPasswordChangeSchema = z.object({
+  body: z.object({
+    currentPassword: z
+      .string({ required_error: "Current password is required" })
+      .min(1, "Current password is required"),
     newPassword: passwordRule,
   }),
 });

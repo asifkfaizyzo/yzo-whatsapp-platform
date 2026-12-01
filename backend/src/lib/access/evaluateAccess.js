@@ -130,7 +130,11 @@ export function evaluateAccess(tenant, subscription, now = new Date(), actor = {
   }
 
   // 4. Signup not finished: setup-only token.
-  if (tenant.onboardingStatus === ONBOARDING.PENDING) {
+  // PENDING tenants, or ONBOARDING tenants who have not finished step 5 wizard yet (< 6)
+  if (
+    tenant.onboardingStatus === ONBOARDING.PENDING ||
+    (tenant.onboardingStatus === ONBOARDING.ONBOARDING && (tenant.onboardingStep || 1) < 6)
+  ) {
     return out("SETUP", {
       canLogin: true,
       canUseSetup: true,

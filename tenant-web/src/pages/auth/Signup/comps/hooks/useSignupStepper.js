@@ -139,6 +139,13 @@ export function useSignupStepper({
         return;
       }
 
+      // Resume directly at plan selection if wizard is completed
+      if (user.onboardingStep >= 6) {
+        navigate("/select-plan", { replace: true });
+        return;
+      }
+
+
       // Detect OAuth users from persisted authProvider
       const oauthProviders = ["GOOGLE", "FACEBOOK"];
       if (oauthProviders.includes(user.authProvider)) {
@@ -173,15 +180,16 @@ export function useSignupStepper({
           navigate("/dashboard", { replace: true });
           return;
         }
-        if (mockMode) {
-          const currentUser = useAuthStore.getState().user;
+        const currentUser = useAuthStore.getState().user;
+        const currentToken = useAuthStore.getState().accessToken;
+        if (currentUser && useAuthStore.getState().login) {
           useAuthStore.getState().login(
             {
               ...currentUser,
-              onboardingCompleted: true,
-              onboardingStep: totalSteps,
+              onboardingStep: 6,
+              onboardingCompleted: false,
             },
-            useAuthStore.getState().accessToken,
+            currentToken,
           );
         }
         navigate("/select-plan");

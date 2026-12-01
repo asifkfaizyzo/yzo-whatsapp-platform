@@ -31,6 +31,7 @@ import {
   verifyOtpSchema,
   onboardingStepSchema,
   setPasswordSchema,
+  firstPasswordChangeSchema,
 } from "./tenant.auth.schema.js";
 
 const router = Router();
@@ -187,6 +188,13 @@ router.put(
   requireSetupAccess,
   validate(setPasswordSchema),
   ctrl.setPassword,
+);
+
+router.post(
+  "/auth/first-password-change",
+  authenticate,
+  validate(firstPasswordChangeSchema),
+  ctrl.firstPasswordChange,
 );
 
 

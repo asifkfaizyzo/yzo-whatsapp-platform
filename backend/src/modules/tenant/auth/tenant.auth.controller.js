@@ -20,6 +20,7 @@ import {
   resendOtpService,
   updateOnboardingStepService,
   setPasswordService,
+  firstPasswordChangeService,
 } from "./tenant.auth.service.js";
 import { sendVerificationOtpEmail } from "../../email/index.js";
 import {
@@ -667,4 +668,21 @@ export const setPassword = handle(async (req, res) => {
   const result = await setPasswordService({ tenantId, newPassword });
 
   return success(res, null, result.message);
+});
+
+
+// -----------------------------------------------------------
+// 18. FIRST PASSWORD CHANGE (Admin-created tenants)
+// -----------------------------------------------------------
+export const firstPasswordChange = handle(async (req, res) => {
+  const { currentPassword, newPassword } = req.body;
+  const tenantId = req.actorId;
+
+  const result = await firstPasswordChangeService({
+    tenantId,
+    currentPassword,
+    newPassword,
+  });
+
+  return success(res, { tenant: buildUserPayload(result.tenant) }, result.message);
 });

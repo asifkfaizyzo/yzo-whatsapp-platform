@@ -88,6 +88,67 @@ export const COMPANY_SIZE_OPTIONS = [
   { value: '500+', label: '500+ employees' },
 ];
 
+
+export const TIMEZONE_OPTIONS = [
+  { value: 'Asia/Kolkata', label: 'Asia/Kolkata (IST +05:30)' },
+  { value: 'UTC', label: 'UTC (+00:00)' },
+  { value: 'America/New_York', label: 'America/New_York (EST/EDT)' },
+  { value: 'America/Chicago', label: 'America/Chicago (CST/CDT)' },
+  { value: 'America/Los_Angeles', label: 'America/Los_Angeles (PST/PDT)' },
+  { value: 'Europe/London', label: 'Europe/London (GMT/BST)' },
+  { value: 'Europe/Paris', label: 'Europe/Paris (CET/CEST)' },
+  { value: 'Asia/Dubai', label: 'Asia/Dubai (GST +04:00)' },
+  { value: 'Asia/Singapore', label: 'Asia/Singapore (SGT +08:00)' },
+  { value: 'Asia/Tokyo', label: 'Asia/Tokyo (JST +09:00)' },
+  { value: 'Australia/Sydney', label: 'Australia/Sydney (AEST/AEDT)' },
+];
+
+
+export const COUNTRIES = [
+  { name: 'India', code: 'IN', dialCode: '+91' },
+  { name: 'United States', code: 'US', dialCode: '+1' },
+  { name: 'United Kingdom', code: 'GB', dialCode: '+44' },
+  { name: 'Canada', code: 'CA', dialCode: '+1' },
+  { name: 'Australia', code: 'AU', dialCode: '+61' },
+  { name: 'United Arab Emirates', code: 'AE', dialCode: '+971' },
+  { name: 'Singapore', code: 'SG', dialCode: '+65' },
+  { name: 'Germany', code: 'DE', dialCode: '+49' },
+  { name: 'France', code: 'FR', dialCode: '+33' },
+  { name: 'Saudi Arabia', code: 'SA', dialCode: '+966' },
+  { name: 'Netherlands', code: 'NL', dialCode: '+31' },
+  { name: 'Spain', code: 'ES', dialCode: '+34' },
+  { name: 'Italy', code: 'IT', dialCode: '+39' },
+  { name: 'Switzerland', code: 'CH', dialCode: '+41' },
+  { name: 'Sweden', code: 'SE', dialCode: '+46' },
+  { name: 'Ireland', code: 'IE', dialCode: '+353' },
+  { name: 'New Zealand', code: 'NZ', dialCode: '+64' },
+  { name: 'Japan', code: 'JP', dialCode: '+81' },
+  { name: 'South Korea', code: 'KR', dialCode: '+82' },
+  { name: 'Brazil', code: 'BR', dialCode: '+55' },
+  { name: 'Mexico', code: 'MX', dialCode: '+52' },
+  { name: 'South Africa', code: 'ZA', dialCode: '+27' },
+  { name: 'Nigeria', code: 'NG', dialCode: '+234' },
+  { name: 'Kenya', code: 'KE', dialCode: '+254' },
+  { name: 'Indonesia', code: 'ID', dialCode: '+62' },
+  { name: 'Malaysia', code: 'MY', dialCode: '+60' },
+  { name: 'Philippines', code: 'PH', dialCode: '+63' },
+  { name: 'Thailand', code: 'TH', dialCode: '+66' },
+  { name: 'Vietnam', code: 'VN', dialCode: '+84' },
+  { name: 'Turkey', code: 'TR', dialCode: '+90' },
+  { name: 'Poland', code: 'PL', dialCode: '+48' },
+  { name: 'Israel', code: 'IL', dialCode: '+972' },
+  { name: 'Egypt', code: 'EG', dialCode: '+20' },
+  { name: 'Qatar', code: 'QA', dialCode: '+974' },
+  { name: 'Kuwait', code: 'KW', dialCode: '+965' },
+  { name: 'Oman', code: 'OM', dialCode: '+968' },
+  { name: 'Bahrain', code: 'BH', dialCode: '+973' },
+  { name: 'Bangladesh', code: 'BD', dialCode: '+880' },
+  { name: 'Pakistan', code: 'PK', dialCode: '+92' },
+  { name: 'Sri Lanka', code: 'LK', dialCode: '+94' },
+  { name: 'Nepal', code: 'NP', dialCode: '+977' },
+];
+
+
 export const formatDate = (dateStr) => {
   if (!dateStr) return '—';
   const d = new Date(dateStr);

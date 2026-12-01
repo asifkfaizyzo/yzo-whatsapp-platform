@@ -12,6 +12,7 @@ import {
   ArrowRight,
   Check,
   X,
+  User,
 } from "lucide-react";
 import FormError from "../../../../components/FormError";
 import {
@@ -19,14 +20,17 @@ import {
   setOAuthPassword,
   updateOnboardingProfile,
 } from "../../../../api/auth";
+import { useAuthStore } from "../../../../store/useAuthStore";
 
 const schema = z
   .object({
+    firstName: z.string().min(1, "First name is required").max(20, "First name must be under 20 characters"),
+    lastName: z.string().min(1, "Last name is required").max(20, "Last name must be under 20 characters"),
     username: z
       .string()
       .min(4, "Username must be at least 4 characters")
-      .max(30)
-      .regex(/^[a-z0-9_]+$/, "Lowercase, numbers, underscores only"),
+      .max(25, "Username must be under 25 characters")
+      .regex(/^[a-z0-9_]{4,25}$/, "Lowercase, numbers, underscores only"),
     password: z
       .string()
       .min(8, "Password must be at least 8 characters")
@@ -71,11 +75,11 @@ function PasswordRulePill({ valid, text }) {
 
 // ── Username suggestions from name ──
 function buildSuggestions(first = "", last = "") {
-  const f = first.toLowerCase().replace(/[^a-z0-9]/g, "");
-  const l = last.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const f = (first || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const l = (last || "").toLowerCase().replace(/[^a-z0-9]/g, "");
   if (!f && !l) return [];
-  if (!l) return [`${f}_01`, `${f}123`, `the_${f}`].filter((s) => s.length >= 4);
-  if (!f) return [`${l}_01`, `${l}123`].filter((s) => s.length >= 4);
+  if (!l) return [`${f}_01`, `${f}123`, `the_${f}`].map((s) => s.slice(0, 25)).filter((s) => s.length >= 4 && s.length <= 25);
+  if (!f) return [`${l}_01`, `${l}123`].map((s) => s.slice(0, 25)).filter((s) => s.length >= 4 && s.length <= 25);
   const candidates = [
     `${f}_${l}`,
     `${f}${l}`,
@@ -83,7 +87,7 @@ function buildSuggestions(first = "", last = "") {
     `${f[0]}_${l}`,
     `${f}${l}99`,
   ];
-  return [...new Set(candidates)].filter((s) => s.length >= 4);
+  return [...new Set(candidates)].map((s) => s.slice(0, 25)).filter((s) => s.length >= 4 && s.length <= 25);
 }
 
 export default function OAuthSetup({ mockMode, meta, userData, onContinue }) {
@@ -102,21 +106,29 @@ export default function OAuthSetup({ mockMode, meta, userData, onContinue }) {
     formState: { errors },
   } = useForm({
     resolver: zodResolver(schema),
-    defaultValues: { username: "", password: "", confirmPassword: "" },
+    defaultValues: {
+      firstName: userData.firstName || "",
+      lastName: userData.lastName || "",
+      username: "",
+      password: "",
+      confirmPassword: "",
+    },
   });
 
   const username = watch("username");
   const pw = watch("password");
+  const firstNameVal = watch("firstName");
+  const lastNameVal = watch("lastName");
 
   // ── Name-based suggestions (live from OAuth profile) ──
   const nameSuggestions = useMemo(
-    () => buildSuggestions(userData.firstName, userData.lastName),
-    [userData.firstName, userData.lastName],
+    () => buildSuggestions(firstNameVal || userData.firstName, lastNameVal || userData.lastName),
+    [firstNameVal, lastNameVal, userData.firstName, userData.lastName],
   );
 
   // ── Username duplication check ──
   useEffect(() => {
-    if (!username || username.length < 4 || !/^[a-z0-9_]+$/.test(username)) {
+    if (!username || username.length < 4 || username.length > 25 || !/^[a-z0-9_]+$/.test(username)) {
       setUsernameStatus(null);
       setBackendSuggestions([]);
       return;
@@ -161,8 +173,8 @@ export default function OAuthSetup({ mockMode, meta, userData, onContinue }) {
     }
     try {
       const profileResult = await updateOnboardingProfile({
-        firstName: userData.firstName || "",
-        lastName: userData.lastName || "",
+        firstName: data.firstName,
+        lastName: data.lastName,
         username: data.username,
       });
       if (!profileResult.success) {
@@ -172,6 +184,19 @@ export default function OAuthSetup({ mockMode, meta, userData, onContinue }) {
       }
       const pwResult = await setOAuthPassword(data.password);
       if (pwResult.success) {
+        if (profileResult.data?.tenant) {
+          const currentUser = useAuthStore.getState().user;
+          const token = useAuthStore.getState().accessToken;
+          if (currentUser) {
+            useAuthStore.getState().login(
+              {
+                ...currentUser,
+                ...profileResult.data.tenant,
+              },
+              token,
+            );
+          }
+        }
         onContinue(data);
       } else {
         setError(pwResult.message || "Failed to set password.");
@@ -220,6 +245,51 @@ export default function OAuthSetup({ mockMode, meta, userData, onContinue }) {
           ({userData.email})
         </div>
 
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label
+              className="block text-[0.78rem] font-medium text-slate-600"
+              style={{ marginBottom: tinyGap }}
+            >
+              First name <span className="text-red-500">*</span>
+            </label>
+            <div className="relative">
+              <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400 pointer-events-none">
+                <User className="h-4 w-4" />
+              </span>
+              <input
+                className={`sr-input pl-10 ${errors.firstName ? "sr-input-error" : ""}`}
+                type="text"
+                placeholder="Firstname"
+                maxLength={20}
+                {...register("firstName")}
+              />
+            </div>
+            <FormError message={errors.firstName?.message} />
+          </div>
+          <div>
+            <label
+              className="block text-[0.78rem] font-medium text-slate-600"
+              style={{ marginBottom: tinyGap }}
+            >
+              Last name <span className="text-red-500">*</span>
+            </label>
+            <div className="relative">
+              <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400 pointer-events-none">
+                <User className="h-4 w-4" />
+              </span>
+              <input
+                className={`sr-input pl-10 ${errors.lastName ? "sr-input-error" : ""}`}
+                type="text"
+                placeholder="Lastname"
+                maxLength={20}
+                {...register("lastName")}
+              />
+            </div>
+            <FormError message={errors.lastName?.message} />
+          </div>
+        </div>
+
         {/* ── Username ── */}
         <div>
           <label
@@ -236,6 +306,7 @@ export default function OAuthSetup({ mockMode, meta, userData, onContinue }) {
               className={`sr-input pl-10 pr-10 ${errors.username ? "sr-input-error" : ""}`}
               type="text"
               placeholder="jane_doe"
+              maxLength={25}
               {...register("username")}
             />
             {usernameStatus && (

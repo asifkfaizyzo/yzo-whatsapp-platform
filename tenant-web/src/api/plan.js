@@ -17,16 +17,69 @@ export const getPublicPlans = async () => {
   }
 };
 
-// Create Razorpay Recurring Subscription (Autopay with immediate Cycle 1 debit)
-export const createPaidSubscription = async (planId, billingType) => {
+// Get authenticated tenant plans catalog
+export const getTenantPlans = async () => {
   try {
-    const response = await api.post("/plans/create-paid-subscription", {
+    const response = await api.get("/plans");
+    return {
+      success: true,
+      data: response.data.data,
+    };
+  } catch (error) {
+    return {
+      success: false,
+      message: error.response?.data?.message || "Failed to fetch tenant plans",
+    };
+  }
+};
+
+// Get current subscription summary
+export const getCurrentSubscription = async () => {
+  try {
+    const response = await api.get("/plans/current");
+    return {
+      success: true,
+      data: response.data.data,
+    };
+  } catch (error) {
+    return {
+      success: false,
+      message:
+        error.response?.data?.message || "Failed to fetch current subscription",
+    };
+  }
+};
+
+// Start Cardless Free Trial
+export const startPlanTrial = async (planId) => {
+  try {
+    const response = await api.post("/plans/start-trial", { planId });
+    return {
+      success: true,
+      data: response.data.data,
+    };
+  } catch (error) {
+    return {
+      success: false,
+      message: error.response?.data?.message || "Failed to start free trial",
+    };
+  }
+};
+
+// Create Razorpay Recurring Subscription (Autopay)
+export const createPaidSubscription = async (
+  planId,
+  billingType = "monthly",
+) => {
+  try {
+    const billingCycle = (billingType || "monthly").toUpperCase();
+    const response = await api.post("/plans/create-subscription", {
       planId,
-      billingType,
+      billingCycle,
     });
     return {
       success: true,
-      data: response.data,
+      data: response.data.data || response.data,
     };
   } catch (error) {
     return {
@@ -40,7 +93,7 @@ export const createPaidSubscription = async (planId, billingType) => {
 export const verifyPaidSubscription = async (subscriptionData) => {
   try {
     const response = await api.post(
-      "/plans/verify-paid-subscription",
+      "/plans/verify-subscription",
       subscriptionData,
     );
     return {
@@ -58,15 +111,16 @@ export const verifyPaidSubscription = async (subscriptionData) => {
 };
 
 // Create Razorpay order (One-time fallback)
-export const createPaymentOrder = async (planId, billingType) => {
+export const createPaymentOrder = async (planId, billingType = "monthly") => {
   try {
+    const billingCycle = (billingType || "monthly").toUpperCase();
     const response = await api.post("/plans/create-order", {
       planId,
-      billingType,
+      billingCycle,
     });
     return {
       success: true,
-      data: response.data.data,
+      data: response.data.data || response.data,
     };
   } catch (error) {
     return {
@@ -79,7 +133,7 @@ export const createPaymentOrder = async (planId, billingType) => {
 // Verify payment and activate plan (One-time fallback)
 export const verifyPayment = async (paymentData) => {
   try {
-    const response = await api.post("/plans/verify-payment", paymentData);
+    const response = await api.post("/plans/verify-order", paymentData);
     return {
       success: true,
       data: response.data.data,

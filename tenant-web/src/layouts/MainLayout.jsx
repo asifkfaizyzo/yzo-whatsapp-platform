@@ -5,6 +5,7 @@ import { Outlet, useNavigate, useLocation } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
 import TopNavBar from "../components/TopNavBar";
 import ExpiredSubscriptionBanner from "../components/billing/ExpiredSubscriptionBanner";
+import SubscriptionStatusModal from "../components/SubscriptionStatusModal";
 import api from "../api/axios";
 import { useAuthStore } from "../store/useAuthStore";
 import { useWhatsAppStore } from "../store/useWhatsAppStore";
@@ -61,14 +62,13 @@ export default function MainLayout() {
             if (res.data?.success && res.data?.data) {
               const freshTenant = res.data.data;
 
-              // If tenant status became BLOCKED or de-activated, force logout immediately
-              if (freshTenant.status === "BLOCKED" || !freshTenant.isActive) {
-                console.warn(
-                  "Tenant account is blocked or inactive. Logging out.",
-                );
-                useAuthStore.getState().logout();
-                navigate("/login");
-                return;
+              // If tenant status became BLOCKED or de-activated, record status without silent kickout
+              if (
+                freshTenant.status === "BLOCKED" ||
+                freshTenant.accountStatus === "BLOCKED" ||
+                !freshTenant.isActive
+              ) {
+                setTenantStatus("BLOCKED");
               }
 
               if (freshTenant.status !== user.status) {
@@ -157,13 +157,39 @@ export default function MainLayout() {
         {/* Header */}
         <TopNavBar />
 
-        {/* Expired Subscription Banner (safely positioned inside main content column) */}
-        {user?.subscriptionStatus === "expired" && user?.planPeriodEnd && (
-          <ExpiredSubscriptionBanner
-            expiredDate={user.planPeriodEnd}
-            dataDeletionDate={user.dataDeletionDate}
+        {/* Blocked Account Modal (informs user and provides support contact without loop) */}
+        {(tenantStatus === "BLOCKED" ||
+          user?.accountStatus === "BLOCKED" ||
+          user?.access?.code === "ACCOUNT_BLOCKED") && (
+          <SubscriptionStatusModal
+            isOpen={true}
+            status="BLOCKED"
+            supportEmail="info@sudoreply.com"
+            onClose={() => {
+              useAuthStore.getState().logout();
+              navigate("/login");
+            }}
           />
         )}
+
+        {/* Expired / Grace Period Subscription Banner */}
+        {user?.subscriptionStatus?.toUpperCase() === "GRACE_PERIOD" && (
+          <SubscriptionStatusModal
+            variant="banner"
+            status="GRACE_PERIOD"
+            supportEmail="info@sudoreply.com"
+          />
+        )}
+
+        {/* Expired Subscription Banner (safely positioned inside main content column) */}
+        {(user?.subscriptionStatus === "expired" ||
+          user?.subscriptionStatus?.toUpperCase() === "EXPIRED") &&
+          user?.planPeriodEnd && (
+            <ExpiredSubscriptionBanner
+              expiredDate={user.planPeriodEnd}
+              dataDeletionDate={user.dataDeletionDate}
+            />
+          )}
 
         {/* Dynamic Content Panel */}
         <main className="flex-1 p-6 lg:p-8 overflow-y-auto">

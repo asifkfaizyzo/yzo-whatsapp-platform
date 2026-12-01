@@ -40,9 +40,11 @@ export const AdminSidebar = () => {
   };
 
   const renderNavContent = (scope) => (
-    <div className="flex flex-col h-full bg-[#F8FAFC] select-none py-2.5 px-1.5">
-      {/* Recessed Dock Track Container */}
-      <div className="flex-1 overflow-y-auto space-y-1.5 p-1.5 rounded-2xl bg-white border border-slate-200/80 shadow-[0_2px_8px_-2px_rgba(15,23,42,0.04),inset_0_1px_2px_rgba(15,23,42,0.02)] sidebar-nav [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
+    <div className="flex flex-col justify-center h-full min-h-0 bg-[#F4F7FB] select-none py-3 pl-2.5 pr-1">
+      {/* Recessed Dock Track Container:
+          - h-fit + my-auto: hugs the 9 items & centers vertically on large monitors
+          - max-h-full + overflow-y-auto: scrolls safely if screen height is small */}
+      <div className="h-fit max-h-full my-auto overflow-y-auto space-y-1.5 p-1.5 rounded-2xl bg-white border border-slate-200/80 shadow-[0_2px_10px_-2px_rgba(15,23,42,0.05),inset_0_1px_2px_rgba(15,23,42,0.02)] sidebar-nav [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = isItemActive(item.path);
@@ -62,7 +64,7 @@ export const AdminSidebar = () => {
                     : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100/80'
                 }`}
               >
-                {/* Your Original Flat Solid Blue Tile — Now Smoothly Gliding via layoutId */}
+                {/* Flat Solid Blue Tile — Smoothly Gliding via layoutId */}
                 {active && (
                   <motion.div
                     layoutId={`activeFlatTile-${scope}`}
@@ -102,7 +104,7 @@ export const AdminSidebar = () => {
   return (
     <>
       {/* Desktop Fixed Compact Dock Rail (~84px) below Header */}
-      <aside className="hidden md:flex flex-col w-[84px] flex-shrink-0  border-slate-200/80 h-full bg-[#F8FAFC]">
+      <aside className="hidden md:flex flex-col w-[84px] flex-shrink-0 h-full bg-[#F4F7FB]">
         {renderNavContent('desktop')}
       </aside>
 
@@ -126,10 +128,10 @@ export const AdminSidebar = () => {
               animate={{ x: 0 }}
               exit={{ x: '-100%' }}
               transition={{ type: 'spring', damping: 26, stiffness: 300 }}
-              className="relative w-24 bg-[#F8FAFC] h-full shadow-2xl flex flex-col z-10 border-r border-slate-200"
+              className="relative w-24 bg-[#F4F7FB] h-full shadow-2xl flex flex-col z-10 border-r border-slate-200"
             >
               {/* Mobile Close Button */}
-              <div className="flex justify-end p-2 border-b border-slate-200/60 bg-white">
+              <div className="flex justify-end p-2 border-b border-slate-200/60 bg-white shrink-0">
                 <button
                   type="button"
                   onClick={closeMobile}
@@ -139,7 +141,9 @@ export const AdminSidebar = () => {
                 </button>
               </div>
 
-              {renderNavContent('mobile')}
+              <div className="flex-1 min-h-0">
+                {renderNavContent('mobile')}
+              </div>
             </motion.aside>
           </div>
         )}

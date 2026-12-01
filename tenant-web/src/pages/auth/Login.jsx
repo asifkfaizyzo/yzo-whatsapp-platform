@@ -108,13 +108,69 @@ export default function Login({ onSwitchMode }) {
   }, []);
 
   const navigateAfterAuth = (tenant) => {
-    if (tenant?.type === "TENANT" && !tenant?.onboardingCompleted) {
-      navigate("/signup", { replace: true });
-    } else if (tenant?.type === "TENANT" && tenant?.setup?.isComplete === false) {
-      navigate("/signup", { state: { setupMode: true }, replace: true });
-    } else {
-      navigate("/dashboard", { replace: true });
+    if (!tenant) {
+      navigate("/login", { replace: true });
+      return;
     }
+
+    // 1. Password change required (Admin-created tenant or forced change)
+    if (
+      tenant.mustChangePassword ||
+      tenant.access?.passwordChangeOnly ||
+      tenant.access?.state === "PASSWORD_CHANGE"
+    ) {
+      navigate("/reset-password", { replace: true });
+      return;
+    }
+
+    if (tenant.type === "TENANT") {
+      const step = Number(tenant.onboardingStep || 1);
+
+      // 2. Mid-onboarding dropout (Steps 1 to 5)
+      const isMidOnboarding =
+        tenant.access?.state === "SETUP" ||
+        (!tenant.onboardingCompleted && step < 6);
+
+      if (isMidOnboarding) {
+        navigate("/signup", { replace: true });
+        return;
+      }
+
+      // 3. Wizard completed, needs plan selection (Step 6)
+      const needsPlan =
+        tenant.access?.code === "PLAN_REQUIRED" ||
+        tenant.access?.state === "PLAN_REQUIRED" ||
+        (!tenant.onboardingCompleted && step >= 6);
+
+      if (needsPlan) {
+        navigate("/select-plan", { replace: true });
+        return;
+      }
+
+      // 4. Setup gate: completed onboarding but missing newer fields
+      if (tenant.setup?.isComplete === false) {
+        navigate("/signup", { state: { setupMode: true }, replace: true });
+        return;
+      }
+
+      // 5. Enterprise pending
+      if (tenant.planStatus === "enterprise_pending") {
+        navigate("/enterprise-request", { replace: true });
+        return;
+      }
+
+      // 6. Subscription expired or blocked (Billing only)
+      if (
+        tenant.access?.billingOnly ||
+        tenant.access?.state === "BILLING_ONLY"
+      ) {
+        navigate("/dashboard/billing", { replace: true });
+        return;
+      }
+    }
+
+    // 7. Full access (active plan) or agent
+    navigate("/dashboard", { replace: true });
   };
 
   // ── Email login ──

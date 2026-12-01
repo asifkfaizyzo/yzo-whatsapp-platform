@@ -1,651 +1,1241 @@
-# Progress Log (end of B9, B10 intake)
-
-Last updated: **B1–B9 and the tenant deletion fix are closed and verified.** B9 Drop 2 (enterprise leads) printed `ALL PASSED` after one fix: `enterpriseLead.admin.routes.js` on disk was still the old file importing the removed `deleteLead`, and was replaced. Next up is **B10**, the backend acceptance pass. I'm waiting for the user to paste §15 (all 20 scenarios) and §2.6 (add-ons) as text. The design document is no longer in the session, and I won't write acceptance tests from guesses.
-
-The "Implementation Plan" section above this log is unchanged.
-
-## 1. Phase status
-
-| Phase        | Name                                                                | Status                                                     |
-| ------------ | ------------------------------------------------------------------- | ---------------------------------------------------------- |
-| B1           | Schema baseline                                                     | Done                                                       |
-| B2           | State core library (`backend/src/lib/access/`)                      | Done                                                       |
-| B3           | Auth and access enforcement, vocabulary sweep                       | Done                                                       |
-| B4           | Admin Tenants API                                                   | Done                                                       |
-| B5           | Money: webhook, fulfillment, trial, purchase, add-ons (tenant side) | Done                                                       |
-| B6           | Admin subscriptions, plans and add-ons API, schema cleanup          | Done and verified                                          |
-| B7           | Sessions and force logout                                           | Done and verified (Drops 1–6)                              |
-| Deletion fix | `tenantDeletion.js` rewrite plus admin delete callers               | Done and verified                                          |
-| B8           | Crons and background gate                                           | Done and verified (Drops 1, 2, 3A, 3B, 4 in Parts 1 and 2) |
-| B9           | Add-ons (tenant side) and enterprise leads                          | **Done and verified** (Drop 1 add-ons, Drop 2 leads)       |
-| B10          | Backend acceptance pass (§15 scenarios 1–20)                        | **Intake.** Needs §15 and §2.6 text from the user          |
-| F1 to F10    | Frontend                                                            | Planning starts after B10 is approved                      |
-
-## 2. What exists now
-
-**B1. Schema**
-
-- Three status axes replace `TenantStatus`, `isActive` and `onboardingCompleted`:
-  - `onboardingStatus`: PENDING, ONBOARDING, COMPLETED.
-  - `accountStatus`: ACTIVE, BLOCKED, DELETED.
-  - `subscriptionStatus`: NONE, TRIALING, ACTIVE, BLOCKED, EXPIRED. GRACE_PERIOD is derived, never stored.
-- AutoPay, Payment and add-on statuses have their own enums. New models: `SubscriptionIntent`, `RazorpayCancelTask`.
-- `Payment` is one row per attempt. All money is integer paise.
-- `RefreshToken` is the session row (section 7). Enums `SessionPlatform` and `SessionRevokeReason`.
-- `User.username` is required. Tombstone columns: `deletedEmail`, `deletedUsername`, `deletedGoogleId`, `deletedFacebookId`. `Tenant.contentErasedAt` marks Phase 2 erase completion.
-- Schema is split under `backend/prisma/schema/*.prisma`.
-- B9 added `withdrawn` to `EnterpriseLeadStatus` (migration `20261128102305_b9_lead_withdrawn`, applied, Prisma Client v6.19.3 generated).
-
-**B2. State core (`backend/src/lib/access/`)**
-
-- `evaluateAccess(tenant, subscription, now, actor)`: pure and date-driven. States: DELETED, BLOCKED, USER_DEACTIVATED, NOT_OPERATIONAL, PASSWORD_CHANGE, SETUP, PLAN_REQUIRED, FULL, FULL_SUBSCRIPTION_BLOCKED, LOCKED_AGENT, BILLING_ONLY.
-- `effectiveSubscription(sub, now)` returns `{ state, inGrace, paidThrough }`.
-- `transitions.js` has a table per axis. Writers refuse to run outside a transaction. Lock helpers: `lockTenant`, `lockSubscription`, `lockPayment`, `lockAddOn`. `runInTx` has `maxWait 5000` and `timeout 15000`.
-- `cascade.js` is the cross-axis allow-list. `unblockAccount` is in `writers/account.writer.js`.
-- Also `mandateCancel.queue.js`, `settings.js` (`getAccessSettings`, `invalidateAccessSettings`), `canonicalEmail.js`, `access.audit.js` (`auditEvent`, `auditSystem`, written outside the caller's transaction), `AuthError(message, statusCode, code, details)`, and `tenantMode.js` (B8).
-
-**B3. Enforcement**
-
-- Tenant auth: signup creates PENDING, credentials move it to ONBOARDING, step jumps are rejected, the password is verified before account state is revealed, and `lastLoginAt` is written.
-- Agent auth: both stacks (`user.auth.*` and the old `-user` URLs) share `user.auth.core.js`. The parent-tenant check on refresh is closed.
-- `access.guard.js` is the single guard factory. Route classes: PUBLIC, AUTH_ONLY, SETUP, BILLING_ALLOWED, FULL_APP.
-- Deleted: `subscriptionAccess.js`, `password.service.js`, `auth.utils.js`, the agent `/set-username` route, the old-stack Google login route.
-
-**B4. Admin Tenants API (`src/modules/superadmin/tenant/`)**
-
-- List, stats, detail, create (temp password), edit (strict), block and unblock, delete (two-phase), agent activate/deactivate, sessions list, force logout.
-- Routes (behind `authenticate, requireSRAdmin, apiLimiter`): `GET /`, `/stats`, `/:id`, `/:id/sessions`; `POST /`, `/:id/temp-password/reveal`, `/:id/temp-password/regenerate`, `/:id/force-logout`; `PUT /:id`; `PATCH /:id/block`, `/unblock`, `/users/:id/deactivate`, `/users/:id/reactivate`; `DELETE /:id`.
-- `lib/razorpayCancel.service.js` processes `RazorpayCancelTask` rows with retries.
-
-**B5. Money**
-
-- `lib/fulfillment/fulfillment.service.js`: `topUpProblem`, `createSubscriptionIntent`, `fulfillPayment` (one idempotent transaction, with an `assignment` parameter). Result `kind` is FULFILLED, RECORDED, HANDLED or TRIAL.
-- Tenant plans, billing and add-ons services and the Razorpay webhook controller are rewritten.
-- Webhook dedup is through `WebhookEvent` (`RAZORPAY_PLATFORM`). Mandate state is written only by webhooks. Refunds read `amount_refunded` via `payments.fetch`.
-
-**B6. Admin subscriptions, plans and add-ons (verified)**
-
-- **Subscriptions** (`/sradmin/subscriptions`):
-  - Routes: `GET /`, `GET /:tenantId`, `POST /:tenantId/assign-plan`, `/extend`, `/block`, `/unblock`, `/migrate-plan`, `PUT /:tenantId/grace`, `PUT /:tenantId/limits`, `POST /:tenantId/addons/grant`, `POST /:tenantId/addons/:tenantAddOnId/revoke`.
-  - Assign has a PAID path (intent plus `fulfillPayment` with `source: "OFFLINE"`) and a FREE path (`activatePlanAccess` with `ADMIN_ASSIGNED`, no Payment row). It forgives grace debt.
-  - Audits: `PLAN_ASSIGNED`, `SUBSCRIPTION_EXTENDED`, `SUBSCRIPTION_GRACE_UPDATED`, `SUBSCRIPTION_BLOCKED`, `SUBSCRIPTION_UNBLOCKED`, `SUBSCRIPTION_LIMITS_UPDATED`, `PLAN_CHANGE_APPLIED` (migrate).
-  - List and detail exclude DELETED tenants [D27]. Filter param `subscription=` (NONE, TRIALING, ACTIVE, GRACE, BLOCKED, EXPIRED). Item shape `{ tenant, subscription, hasCustomLimits, updatedAt }`.
-  - `assignPlanSchema` (`z.strictObject`): `planId`, `billingCycle` (default MONTHLY), `periodEnd`, `noExpiry`, `paymentReceived`, `payment { reference, amountPaise? }`, `graceDays`, `reason`.
-- **Migrate plan:** preview is `dryRun: true`; confirm echoes `expectedAmountPaise` or returns 409 `PRICE_CHANGED`. Eligible only when stored status is ACTIVE, not in grace, and `planSource` is PURCHASE or ADMIN_ASSIGNED (else 409 `SUBSCRIPTION_NOT_MIGRATABLE`). It cancels the old mandate, keeps the paid period, and sends `statusUpdate` with a `note`.
-- **Plans** (`/sradmin/plans`):
-  - Routes: `GET /registry`, `PATCH /reorder`, `GET /`, `POST /`, `GET /:id`, `PUT /:id`, `PATCH /:id/toggle-status`, `POST /:id/archive`, `DELETE /:id`.
-  - Status model ACTIVE, INACTIVE (shown "Deprecated"), ARCHIVED.
-  - `serializePlan` returns `statusLabel`, `locks { editLocked, liveSubscriptions, blockedInPeriod, activeMandates, pendingCheckouts, canArchive, canDelete }`, `totalSubscribers`, `activeSubscribers`.
-  - Errors: 409 `PLAN_EDIT_LOCKED`, `PLAN_ALREADY_ARCHIVED`, `PLAN_NOT_DEPRECATED`, `PLAN_HAS_LIVE_SUBSCRIBERS`, `PLAN_HAS_HISTORY`.
-  - Razorpay plan IDs are nulled only after the edit-lock check passes.
-- **Add-ons** (`/sradmin/addons`):
-  - Routes: `PATCH /reorder`, `GET /`, `POST /`, `GET /:id`, `PUT /:id`, `DELETE /:id`, `PATCH /:id/toggle-status`.
-  - Price is integer paise, minimum 100.
-  - `locks { editLocked, liveHolders, activeMandates, pendingCheckouts, canDelete }`. Errors: 409 `ADDON_EDIT_LOCKED`, `ADDON_HAS_HISTORY`, `ADDON_KEY_EXISTS`, `ORDER_STALE`.
-  - `isActive` is the deprecate switch.
-- **Small fixes:**
-  - `fulfillment.service.js` flags `PLAN_ARCHIVED` only for ARCHIVED plans on non-assigned payments.
-  - `assertPlanPurchasable(plan, billingCycle, customTenantId, now, currentPlanId)`: an INACTIVE plan is purchasable only as a renewal. Offer expiry is skipped on renewal. A null quarterly or annual price gives `CYCLE_NOT_OFFERED`.
-  - `tenant.plans.service.js` adds `renewalOnly` to plan items.
-  - `archiveCustomPlansForTenant(tenantId, { actorId }, db, now)` is wired into both delete branches.
-- **Schema cleanup** (migration `20261127093418_b6_drop_pending_plan`, applied): dropped `pendingPlanId`, `pendingPlan`, `pendingBillingCycle`, the pending index, `pendingSubscriptions`, and six audit enum values (`SUBSCRIPTION_PAUSED`, `_REACTIVATED`, `_EXPIRED`, `_FREE_UNTIL_UPDATED`, `PLAN_CHANGE_SCHEDULED`, `PLAN_CHANGE_CANCELLED`). Kept `PLAN_CHANGE_APPLIED` and `SUBSCRIPTION_TRIAL_EXTENDED`.
-
-**B7. Sessions and force logout (verified).** Summary in section 7.
-**Tenant deletion fix (verified).** Summary in section 7b.
-**B8. Crons and background gate (verified).** Summary in section 7c.
-**B9. Tenant add-ons and enterprise leads (verified).** Summary in section 7d.
-
-## 3. Changes versus the original plan
-
-- No branch ceremony and no per-phase test scripts beyond one lean verify per drop. Full acceptance testing happens at B10 and F10. **Do not deploy anywhere with live data until the cutover checklist is done. No live testing until the frontend is also finished.**
-- The old agent `-user` stack is kept, sharing one core with the new stack. Its URLs and shapes are frozen, with additive changes only.
-- Prod keeps its migration history, and a backfill migration is written at cutover.
-- Every trial is cardless. The card-trial endpoint was dropped.
-- Pause and resume emails are sent only from the confirming webhook.
-- Plan lifecycle was reworked (section 5). The bulk-block helper is dropped. `trialRequiresCard` is removed from the admin API [D33].
-- Plan and add-on API money is integer paise everywhere.
-- B7 was six drops. B8 was five. B9 was two (Drop 1 add-ons, Drop 2 leads). A "tenant deletion fix" drop was inserted before B8 because B8's purge jobs use the same pipeline.
-- Force logout is one person at a time. There is no "log out everyone" option.
-- **Verifies are paste-in terminal blocks, not new script files.** The existing `backend/scripts/verify-b8-drop*.js` files stay.
-- The `expired-subscriptions` job is rewritten and wired in `server.js`.
-- **B9 differences from the plan text:**
-  - The plan said to replace an `isBaseSubscriptionOperational` copy. That function did not exist. The real copy was `hasBasePlan` plus `BASE_PLAN_STATES`, now replaced by `addOnPurchaseRefusal` over `evaluateAccess`.
-  - The lead module moved from `express-validator` to Zod.
-  - The lead "WITHDRAWN" state needed a schema migration (`withdrawn`).
-  - Lead transitions are logged in the lead's own `history`. No audit enum value was added.
-
-## 4. Decisions log
-
-**Design §16**
-
-- [D1] Admin-created tenants start `isEmailVerified=false`.
-- [D2] Admin Edit cannot change username or email.
-- [D3] Admin plan assignment replaces a subscription block.
-- [D4] Admin may deactivate/reactivate agents, and the seat limit applies on reactivate.
-- [D5] Extend paid period works on a BLOCKED subscription without unblocking it.
-- [D6] Scheduled change-plan-at-period-end is dropped.
-- [D7] A deleted account's login returns the generic invalid-credentials error.
-- [D8] Blocking a subscription with no end date is refused.
-
-**Implementation (silence = approved)**
-
-- [D9] The PENDING timer restarts on each successful login or resume.
-- [D10] A tenant may change username until COMPLETED.
-- [D11] `POST /auth/signup` returns 409 for every "already exists" case. Only a correct password on an unfinished, ACTIVE, `createdVia SELF` signup resumes.
-- [D12] Username is frozen for admin-created tenants.
-- [D13] The agent `/set-username` route and the old Google login route are removed (`googleLogin` handler and `loginAgentWithGoogle` kept, given `platform`).
-- [D14] During a forced password change, only `/me` and the change-password routes are open.
-- [D15] The legacy setup gate keeps its old behaviour.
-- [D16] Agents never get BILLING_ALLOWED or SETUP routes (plain 403).
-- [D17] Support tickets stay FULL_APP.
-- [D18] The add-on router used BILLING_ALLOWED until B9. It is now per-route (see B9 Drop 1).
-- [D19] **Closed as "keep":** `enterpriseLead.routes.js` keeps `requireOnboarding`. It is already the SETUP class. `requireSetupAccess` has a legacy exception that lets COMPLETED tenants through, which would let an active tenant file a lead.
-- [D20] The unused `requireUser` import in `message.routes.js` is left alone.
-- [D21] Delete is two-phase. Phase 2 can be finished via `contentErasedAt`.
-- [D22] The owner types the agent temp password. It is valid for `tempPasswordValidityDays` and no copy is stored.
-- [D23] Admin Edit is strict (forbidden fields return 422).
-- [D24] Reactivating an agent on a tenant with no operational plan is refused.
-- [D25] Delete wipes every integration row and merchant Razorpay secrets, with no outbound calls.
-- [D26] Tenant-side agent update: username frozen, email uniqueness kept, `isActive` via dedicated logic.
-- [D27] Deleted tenants are excluded from list, totals and subscription cards unless `account=DELETED`.
-- [D28] Admin query schemas use `z.strictObject`. Unknown params return 422. Dates are UTC.
-- [D29] "Expiring within N days" means TRIALING or ACTIVE with `planPeriodEnd` within N days. The stats card uses 7.
-- [D30] Admin tenant detail loads tenant, agents, subscription summary and counts only.
-- [D31] Delete requires `{ confirmName }` matching the business `name` (or `email` if empty).
-- [D32] Delete wipes merchant Razorpay credentials locally on `TenantSubscription`.
-- [D33] `trialRequiresCard` is removed from the admin plan API. The column stays until a later cleanup. This wins over design §3.2 and §7.3.
-- [D34] A plan's entitlements are frozen like its price once subscribers depend on it (overrides design §3.1). The same applies to add-ons. One-off changes use the per-tenant limits override.
-
-**B5 defaults**
-
-- [P1] 1 product = 1 intent = 1 payment = 1 invoice.
-- [P2] Tenant-frontend upgrade/downgrade logic is parked.
-- [P3] Buying a plan while TRIALING forfeits the remaining trial days.
-- [P4] Every trial is cardless and uses a MONTHLY cycle.
-- [P5] Invoice number is `INV-{FY}-{TIME}{RAND}`.
-- [P6] Payment on a BLOCKED or DELETED tenant is recorded with `CHARGE_AFTER_BLOCK`, with no activation and no invoice.
-- [P7] Refunds set REFUNDED or PARTIALLY_REFUNDED and notify the admin. Access is not auto-terminated.
-- [P8] A payment for a plan archived after intent creation fulfills with an informational flag. An amount mismatch flags without activation.
-- [P9] Add-on purchase, verify and cancel go through fulfillment.
-- [P10] `/cancel` is an alias of `/cancel-autopay`. `/reactivate` and `/schedule-change` are removed.
-- [P11] A one-time order with a live mandate stacks the cycle. A replacing mandate cancels the old one via `RazorpayCancelTask`.
-- [P12] Failure records are kept for known order attempts.
-
-**B6 decisions**
-
-- M1: existing subscribers of a deprecated plan can renew (AutoPay and one-time), new subscribers cannot buy it, no cutoff date. Renewal only for ACTIVE or in-grace subscribers.
-- M2: archive requires INACTIVE first.
-- M3: TRIALING subscribers are not migrated.
-- M4: INACTIVE is shown as "Deprecated".
-- M5: the migrate email reuses `statusUpdate` with a note.
-- Q1: `assignment` parameter on `fulfillPayment`.
-- Q2: "payment received = yes" requires an end date. "No expiry" only with payment = no.
-- Q3: the admin may enter the amount in integer paise. The default is the plan's GST-inclusive price for the cycle.
-- Q4: Assign refuses ARCHIVED plans. An INACTIVE plan is assignable only to a tenant already on it. A CUSTOM plan goes only to its target tenant. BLOCKED, DELETED and onboarding-PENDING tenants are refused.
-- Q5: extend accepts exactly one of `days` or `newPeriodEnd`. `days` counts from the later of the current end and now.
-- Q6: block and unblock emails include the reason and the paid-through date.
-- Grant add-on is allowed only when the subscription is ACTIVE or TRIALING.
-- Accepted as parked: `HIDDEN_LINK_ONLY` plans are listed to every tenant. `NO_INTENT` is reused for record-only cases. `CHARGE_AFTER_BLOCK` does not unblock. A recurring add-on renewal sets `quantity` to the latest payment's quantity. The unreachable card-trial branch is kept. Refund P7 raises the `payment_refunded` super-admin notification.
-
-**B7 decisions**
-
-- One live session per tenant owner and per agent. SuperAdmin keeps many.
-- **A second login replaces only that same person's older session, never other users under the tenant.** Force logout is likewise per person. Block is the only action that ends everyone under a tenant.
-- `sid` is carried in the access token and is mandatory in `authenticate` and the socket handshake.
-- Platform comes from the optional `x-client-platform: mobile` header, else WEB.
-- `join_user` is self, or an owner for an agent in their own tenant.
-- `join_conversation`: owners may join any conversation in their tenant, agents only those with `assignedTo` = their id, SuperAdmin is denied.
-
-**Deletion-fix decisions (not objected to)**
-
-- Calling data is found only through `TenantWhatsApp.whatsappPhoneId`.
-- Never delete by `"unknown"`, and never delete a phone id held by another tenant.
-- The `TenantWhatsApp` row is deleted only if calling succeeded. Otherwise it is kept with token, pin and verify token nulled.
-- `Enquiry` has no tenant link and is not erased.
-
-**B8 decisions (all in force)**
-
-- _Drop 1, expiry and reminders:_
-  1. Aging skips BLOCKED and DELETED accounts. The first run after an unblock persists EXPIRED and starts the retention clock.
-  2. A `planSource TRIAL` that never paid gets `trialRetentionDays`. Everything else gets `paidRetentionDays`. "Ever paid" means a Payment with status CAPTURED, PARTIALLY_REFUNDED or REFUNDED. Retention is counted from when the job persists EXPIRED. An existing `dataDeletionDate` is kept.
-  3. Reminder dedupe keys embed the period date and are sent once per period, claim-then-send under `pg_advisory_xact_lock`, claim released if the send throws.
-  4. The grace-started email goes once per period. With AutoPay ENABLED it waits 24 h after period end.
-  5. Add-ons past `expiresAt` go EXPIRED via `setAddOnStatus(..., { strict:false })`. ENABLED-mandate add-ons get a 24 h buffer. Re-checked under `lockTenant` and `lockAddOn`.
-  6. Both crons use `{ timezone: "UTC" }` with `running` guards.
-  7. No audit row for expiry (no enum value).
-  8. Removed from the old aging job: the stale PENDING payment sweep (now `reconcilePendingMoney`), the "account blocked" email on expiry, and the 7d/2d deletion warnings (now Drop 2).
-- _Drop 2, deletion jobs:_
-  1. Retention purge runs through `deleteTenantService` with `SYSTEM_ACTOR`, only for EXPIRED tenants with `dataDeletionDate <= now` on ACTIVE accounts. BLOCKED is skipped.
-  2. `trialDeleted` email goes to never-paid tenants. `systemDeletionConfirmation` goes to paid ones.
-  3. `unblockAccount` pushes an EXPIRED tenant's `dataDeletionDate` to `max(existing, now + postUnblockRetentionDays)`, only where it is non-null and earlier (L40).
-  4. 7-day and 2-day deletion warnings use `deliverReminder`. The 7-day warning is skipped when `dataDeletionDate - planPeriodEnd <= 8 days`. The 2-day warning is always sent.
-  5. PENDING purge: ACTIVE accounts, onboarding PENDING, `pendingExpiresAt` non-null and past, no payment or invoice. The audit uses `tenantId: null` with the id in `metadata`.
-  6. Stale-signup scope: `createdVia SELF`, onboarding ONBOARDING, subscription NONE or missing, no payment or invoice. Admin-created tenants are never auto-purged.
-  7. The stale clock is `staleOnboardingDays` (7) after the latest of `createdAt`, `updatedAt`, `lastLoginAt` and the newest session `lastUsedAt`. The day-5 warning is keyed `STALE_SIGNUP_WARN:<last-activity date>`. A stale signup is purged only after its warning was sent.
-  8. The subscription and account are re-read right before delete. The deletion email goes right after delete even if erase steps are pending.
-  9. Erase retry: soft-deleted tenants with `contentErasedAt` null get `eraseTenantWorkspaceData` re-run and stamped. Tenants deleted less than 10 minutes ago are left alone.
-- _Drop 3A:_
-  1. Webhook events are kept 90 days for `RAZORPAY` and 7 days for other providers. A row is deleted only if both `createdAt` and `processedAt` are older than the cutoff.
-  2. Cleanup runs in batches of 1000, up to 200 batches per group.
-  3. Cancel retry runs up to 5 passes of 50 tasks. `GAVE_UP` tasks are left alone.
-- _Drop 3B:_
-  1. STORE_ONLY applies only to EXPIRED subscriptions. A subscription BLOCKED past its paid date, BLOCKED or DELETED accounts, NONE, and unfinished signups are DROPPED. To store blocked subscriptions too, change the one condition in W4.
-  2. Store-only saves the contact, media, conversation and message and nothing else (no notifications, sockets, push, flows, Zoho, Woo handlers, orders or call-permission replies). Messenger and Instagram store-only handle new inbound messages only.
-  3. A retry never saves the same message twice (`already_saved` by `wamid`). A notification failure no longer fails the job.
-  4. Dedupe keys are released only when the job throws. `markClaimDone` runs once the message is saved.
-  5. Call events are processed only for FULL tenants. Template approval status is always saved. Socket and email only for FULL.
-  6. A message from a blocked contact is dropped quietly.
-  7. Woo signed endpoints return one 401 `"Invalid webhook request"`. A signed request from a non-operational tenant returns 200 `{ accepted:false, reason:"not_available" }`. A missing tenantId or raw body stays 400.
-  8. Outbound send gate `assertTenantCanSend` is on `sendMessageService`, `sendMediaMessageService` (unlinks the uploaded file on refusal) and `sendTemplateMessageService`. Only `canUseApp` tenants may send. It throws an Error with `code` and `statusCode 403`.
-- _Drop 4:_
-  1. The email worker gets no gate, so block, expiry and deletion notices still reach blocked and deleted tenants.
-  2. Broadcasts: a non-FULL tenant's recipient is closed FAILED (`errorMessage: "Account not available"`), then `checkCampaignCompletion` closes the campaign.
-  3. Call media: downloads run for FULL and STORE_ONLY. Blocked, deleted and no-plan tenants are skipped. Sockets only for FULL.
-  4. FULL-only gates: Zoho sync worker, Zoho watch renewal, Zoho stale tasks, Shopify reorder and win-back scans, Woo low-stock and daily-summary alerts, and `routeJob` (when `job.data.tenantId` exists).
-  5. One shared helper, `lib/access/tenantMode.js`, returns `"FULL"`, `"STORE_ONLY"` or `false`.
-  6. The `server.js` interval loops need no edit.
-  7. Audit cleanup deletes non-billing rows older than `nonBillingAuditRetentionMonths` (fallback 12). Billing rows and `SYSTEM_CLEANUP` rows are kept forever. It uses the SYSTEM actor.
-  8. Reconcile runs every 15 minutes (it never ran before).
-
-**B9 Drop 1 decisions (add-ons, tenant side)**
-
-- **Purchase gate, all add-ons including top-ups:** allowed only when the account is operational (`canUseApp` or `canUseBilling`) and the effective subscription state is exactly ACTIVE.
-  - BLOCKED subscription: 403 `SUBSCRIPTION_BLOCKED`.
-  - TRIALING, GRACE, EXPIRED, NONE: 400 `BASE_PLAN_REQUIRED`, with distinct messages.
-  - Blocked or deleted account: the `evaluateAccess` code (`ACCOUNT_BLOCKED`; deleted gives 403 `INVALID_CREDENTIALS`).
-  - To allow trialing, add one `case SUBSCRIPTION.TRIALING: return null;` line in `addOnPurchaseRefusal`.
-- **Route classes on `/tenant/billing/addons`:**
-  - BILLING_ALLOWED (`requireTenantBilling`): `GET /available`, `GET /mine`, `POST /verify`, `POST /:id/cancel-autopay`, `POST /:id/pause`.
-  - FULL_APP (`requireTenant`): `POST /purchase`, `POST /:id/resume`.
-- Pause and resume are refused on a non-ACTIVE add-on (409 `ADDON_NOT_ACTIVE`) and while `cancelRequestedAt` is set (409 `AUTOPAY_CANCELLING`).
-- `/available` items include `unavailableMessage` and `requiresBasePlan: true`. `/mine` shows `effectiveStatus` EXPIRED once `expiresAt` passes, even if the stored status is still ACTIVE.
-- **Verify flow:** signature (no DB write on a bad signature) → own intent → `fetchRazorpayPayment` (502 `PAYMENT_PROVIDER_ERROR`) → order-id match (`PAYMENT_ORDER_MISMATCH`) → `assertPaymentCaptured` (pending returns `pendingResult()`) → `fulfillPayment` with `readRazorpayAmount` → `summarizeFulfillment`. Returns `success, pending, kind, activated, alreadyHandled, paymentId, invoiceNumber, flag`. The old `blocked` field is removed.
-- Gateway errors in add-ons return generic messages (`ORDER_CREATE_FAILED`, `SUBSCRIPTION_CREATE_FAILED`, `GATEWAY_ERROR`).
-
-**B9 Drop 2 decisions (enterprise leads; stated by the assistant, not objected to)**
-
-- Lead keeps its lowercase vocabulary: `pending → contacted → negotiating → converted`, plus `rejected` and `withdrawn`.
-- Admin moves forward one step at a time, or to `rejected` from any open state. `converted` only via activation. `converted`, `rejected` and `withdrawn` are final.
-- One open lead per tenant (a second submit returns 409 `LEAD_ALREADY_OPEN`).
-- Withdraw replaces delete. The tenant's "choose a different plan" (`POST /reset`) sets the open lead to `withdrawn`. Admin `DELETE /:id` is removed. History records every transition.
-- Activation goes through `assignPlanService`, with a body equal to the admin assign-plan body. The lead becomes `converted` only after assign succeeds, and only from `contacted` or `negotiating`.
-- No whole-tenant leaks anywhere in lead responses.
-
-**Other agreed behaviour**
-
-- PENDING limit is 24 hours. Temp password is valid 7 days with regenerate.
-- Unblocking a subscription gives ACTIVE inside the paid period, otherwise EXPIRED.
-- WhatsApp connect (`exchange-token`) stays FULL_APP.
-- The entitlement `access` verdict is computed for the tenant, not the logged-in person.
-- Guard failures for a missing or deleted actor return a generic 401 `INVALID_CREDENTIALS`.
-- Profile edits and logo upload stay FULL_APP.
-- `DELETE /tenant/user/push-token` uses the password-change class.
-- No intent and no prior payment: record with `NO_INTENT`.
-- Intent CANCELLED or EXPIRED but money arrived: fulfill normally.
-- A BLOCKED-subscription tenant who pays for a new plan goes back to ACTIVE.
-- The tenant gets an email when their subscription is blocked and when it is unblocked.
-
-## 5. Plan-lifecycle requirements (user's own words, binding)
-
-1. Never modify the price or entitlements of a plan that existing subscribers depend on. Create a new plan whenever price, features or limits change.
-2. Retire the old plan from new subscriptions without disturbing existing subscribers. Deprecation never blocks, cancels or migrates anyone.
-3. Admins individually decide per subscriber: stay on the old plan or migrate. Migration shows the new price and billing details and requires confirmation. No automatic migration.
-4. The old plan keeps its Razorpay plan IDs. New versions get their own.
-5. Archive only when no TRIALING or ACTIVE subscriptions remain.
-6. `archiveCustomPlansForTenant` runs atomically in the B4 delete transaction and in the data-deletion path (through `deleteTenantService`, which the B8 jobs call). The SYSTEM-actor path is not yet exercised with a CUSTOM-plan fixture (B10).
-7. No bulk-block.
-8. Keep safeguards: Razorpay price and checkout protections, no-expiry handling, real-delete restrictions, tenant validation, minimum ₹1 non-zero price, strict list-query validation, no `trialRequiresCard` in output or audited fields.
-9. Deprecation, migration and archival are separate operations.
-10. Minimal change: reuse `INACTIVE` as "Deprecated". The simplest maintainable solution, never at the cost of billing safety.
-11. Existing subscribers on deprecated plans keep working normally (AutoPay and one-time renewals) while ACTIVE or in grace. Price and entitlements stay locked while subscriptions depend on the plan, including BLOCKED subscribers whose paid period has not ended.
-
-## 6. Key technical facts
-
-- **Razorpay:**
-  - Verify signatures: order = `HMAC_SHA256(order_id|payment_id)`. Subscription = `HMAC_SHA256(payment_id|subscription_id)`.
-  - Webhooks need `req.rawBody`. `app.js` captures it when the URL contains "webhook" or "auth-events".
-  - A cycle-end cancel is refused for a mandate that never became active. Only an active mandate can be paused.
-  - A Razorpay plan is immutable, and a mandate cannot move to a different plan. Razorpay cannot charge below ₹1.
-  - `refund.created` and `refund.processed` both fire per refund with separate event ids. `payments.fetch` returns the authoritative `amount_refunded`.
-- `autopayStatus` is written only by webhooks (`via: "WEBHOOK"`). `via: "SYSTEM"` may only set PENDING or NOT_APPLICABLE. `setPlanAutopay` and `setAddOnAutopay` are `(tx, id, to, { via, strict, extra })`.
-- `applyPaymentStatus` is the only legal writer of `Payment.status`. A bad signature must never mark a CREATED payment FAILED.
-- `SubscriptionIntent` has no `razorpayOrderId`. The link is `Payment.intentId` plus `Payment.razorpayOrderId`.
-- `PaymentFlag` values: `CHARGE_AFTER_BLOCK`, `NO_INTENT`, `PLAN_ARCHIVED`, `AMOUNT_MISMATCH`.
-- Model names: `PlanAddOn`, `TenantAddOn` (table `tenant_add_ons`), `SubscriptionPlan`, `TenantCreditPool`.
-- `HttpError(statusCode, message, details)`: the third argument is `details`, returned as `errors`, not a code. `AuthError` is not an `HttpError`. Controllers map both via `statusCode`. Plans, add-ons and leads services use a local `refuse(status, code, message, details)` that sets `err.code`.
-- Purchase-gate errors (`assertPlanPurchasable`, `createSubscriptionIntent`, and now the add-on gate) put the code under `errors`, not `code`. Left as is (B10 and F-phase decision).
-- `createAuditLog` swallows errors, so a rejected audit row does not fail the action.
-- **Audit actor type:** real admin controllers pass `type: "SUPER_ADMIN"` (a valid `SenderType`). The JWT type `"SUPERADMIN"` is never an audit value.
-- `SuperAdmin` has no role column. "SuperAdmin-only" means any authenticated SuperAdmin via `requireSRAdmin`. **`req.srAdmin` is confirmed set** by `requireSRAdmin.js` or `authenticate.js` (B9 verify), so the B6 subscriptions controller's `actorOf` works.
-- `billingPeriod.js` holds the single definition of `extractAddOnUnits` (line 186). It is used by `fulfillment.service.js`, `sradmin.subscriptions.service.js` and `tenant.addons.service.js`.
-- Sessions: `ioredis` with `maxRetriesPerRequest: null` queues commands forever while Redis is down, so the session cache guards on `redisConnection.status === "ready"` and a 150 ms timeout. Prisma's default for an optional relation with no `onDelete` is `SET NULL`.
-- Actor columns are plain strings with no FK (`Tenant.blockedBy`, `deletedBy`, `SubscriptionPlan.archivedBy`, `TenantSubscription.subscriptionBlockedBy`), so `SYSTEM_ACTOR.id` is safe through the delete pipeline.
-- `getTenantMode(tenantId, { fresh, now })` uses a 5 s cache and does not swallow DB errors.
-- **Email config note (found in the B9 verify):** deleting `ADMIN_ALERT_EMAIL` and `SES_FROM_EMAIL` inside a script does not hold, because the config loads `.env` later. Lead notification emails therefore went to the real configured admin address (`info@sudoreply.com`), and the lead confirmation went to the verify's own test address. Future verifies must use `.invalid` addresses only.
-- **Known accepted edge-case risks:**
-  - A BLOCKED-in-period subscriber does not stop archiving.
-  - No row lock on plans or add-ons, so a checkout during an edit hits `AMOUNT_MISMATCH` (recorded, flagged, never silently activated).
-  - An old-mandate charge landing between migration or assign and the Razorpay cancel could extend the new plan at the old amount (B10).
-  - Dev data only: subscriptions on the old 3× or 12× fallback prices, and add-on rows saved in rupees.
-  - An agent opening an unassigned conversation no longer joins its live room.
-  - A tenant withdraw landing just before an admin's lead-activation claim can still be followed by the assign (rare, accepted).
-- Old seed files must not be run on the new schema.
-
-## 7. B7 (closed): sessions and force logout
-
-**Core (`backend/src/services/session.service.js`)**
-
-- Exports: `SESSION_TTL_MS` (7 days), `REVOKE_REASON`, `SCOPE.owner/agent/admin/tenant`, `platformFrom`, `onSessionsRevoked`, `revokeSessions(db, scope, reason, { exceptSessionId, now })` → `{ count, sessionIds, purge }` (caller calls `purge()` after commit), `endSessions`, `issueSession`, `mintRefreshToken`, `mintAccessToken`, `resolveRefresh`, `rotateRefreshToken` (CAS), `checkSession`, `logoutSession`, `findDeadSessions`, `listLiveSessions`, `deleteDeadSessions({ retentionDays = 30, now })`.
-- `issueSession` takes an advisory lock per person, revokes that person's live rows as REPLACED (skipped for SUPERADMIN), and returns `{ sessionId, accessToken, refreshToken, expiresAt, replacedCount }`.
-- `checkSession` reads Redis first (live cache 30 s, tombstone 20 min), then the DB.
-- `RefreshToken` (table `refresh_tokens`): `id` (session id), `token`, `tenantId?`, `userId?`, `superAdminId?` (exactly one set, no `onDelete`), `expiresAt`, `isRevoked`, `createdAt`, `platform`, `userAgent?`, `ipAddress?`, `lastUsedAt`, `revokedAt?`, `revokedReason?`.
-
-**Drops**
-
-- **Drop 1:** `session.service.js`.
-- **Drop 2, owner stack:** `issueTokens(tenant, ctx)`, idempotent `logoutService`, `refreshTokenService` re-checks the tenant, `updateTenantPasswordService` revokes with `exceptSessionId`.
-- **Drop 3, agent stack:**
-  - Files: `user.auth.core.js`, `user.auth.service.js`, `user.auth.controller.js`, `tenant.users.service.js`, small edits to `user.service.js` and `user.controller.js`.
-  - Agent login replaces only that agent's older session. Refresh keeps the session id and rotates with CAS.
-  - Deactivate, `isActive=false` update and delete end that agent's session in the same transaction, then purge after commit.
-  - Password change keeps the caller's session and ends the rest. Password reset ends all of that agent's sessions.
-  - The legacy `-user` stack keeps its old shapes with a non-rotating refresh.
-- **Drop 4, SuperAdmin stack:** many sessions allowed, logout idempotent, reset ends sessions with `PASSWORD_CHANGED`.
-- **Drop 5, admin tenant operations:**
-  - `GET /:id/sessions` lists live sessions (owner first, then newest `lastUsedAt`).
-  - `POST /:id/force-logout` `{ agentId?, reason? }` ends one person. No `agentId` ends the owner only. It is idempotent.
-  - Block ends every session (`ACCOUNT_BLOCKED`). Delete uses `ACCOUNT_DELETED`. Regenerating the temp password uses `PASSWORD_CHANGED` (409 `PASSWORD_ALREADY_SET` if permanent). Admin agent deactivate uses `USER_DEACTIVATED`.
-- **Drop 6, sockets and enforcement:**
-  - `authenticate.js`: `sid` is mandatory. No `sid` → 401 `INVALID_CREDENTIALS`. `checkSession` failure → 503 `SESSION_CHECK_FAILED`. Dead session → `SESSION_REPLACED`, `ACCOUNT_BLOCKED`, `USER_DEACTIVATED`, else `INVALID_CREDENTIALS`. Sets `req.actorId`, `req.actorType`, `req.actorEmail`, `req.sessionId`.
-  - `lib/socket.js`: handshake session check (rejects with `e.data = { code }`), `session_ended` before `disconnectSockets`, a sweep every `SOCKET_SWEEP_MS` (default 60 s), ownership checks on all four join events.
-  - Client `socket.js` in admin-web and tenant-web stop reconnecting on `SESSION_REPLACED`, `ACCOUNT_BLOCKED`, `USER_DEACTIVATED`, `SESSION_ENDED`. `SESSION_CHECK_FAILED` retries every 5 s up to 5 times.
-  - Deleted: `modules/auth/refreshToken.service.js`, `utils/tokens.js`.
-
-**Cutover:** tokens issued before deploy have no `sid` and are rejected, so every user logs in once.
-**Contract:** cookie and body token names are unchanged (`tenant_refreshToken`, `user_refreshToken`, `admin_refreshToken`). Login shapes: tenant `{ tenant, accessToken, requiresUsername: false, requiresOnboarding, passwordChangeRequired }`; agent `{ user, accessToken, requiresUsername, passwordChangeRequired, access }`; SuperAdmin `{ srAdmin, accessToken }`; legacy `-user` `{ user, accessToken, refreshToken, passwordChangeRequired, requiresUsername: false }`.
-
-## 7b. Tenant deletion fix (closed)
-
-**Cause:** `runStep` swallowed errors, and the old erase statements used fields that don't exist (`WaCall.tenantId`, `shopifyProduct.shopifyConnection`, `Enquiry.tenantId`). Calling data, the Shopify connection and leads survived a delete, and `contentErasedAt` was stamped even after failures.
-
-**`backend/src/utils/tenantDeletion.js` (whole file)**
-
-- Calling data is found only through `TenantWhatsApp.whatsappPhoneId`. Rows are never deleted for `"unknown"` or for a phone id held by another tenant.
-- The `TenantWhatsApp` row is deleted only if the calling step succeeded. Otherwise it is kept with token, pin and verify token nulled.
-- Shopify steps use real relations: connection, back-in-stock subscriptions, images, variants, products.
-- Leads erase only `EnterpriseLead` (`db.enterpriseLead.deleteMany({ where: { tenantId } })`, line 225). `Enquiry` is not touched. Payments and invoices are never deleted.
-- Exports: `eraseTenantWorkspaceData(tenantId, { db })` → `{ failedSteps }`, `purgeTenantWorkspaceData` → `{ purged, failed }`, `deleteTenantsCompletely` → `{ deleted, failed }`, `removeTenantMediaDirectories`. A failed step keeps the tenant, and `contentErasedAt` is stamped only when nothing failed.
-
-**Admin delete (`sradmin.tenant.write.service.js`)**
-
-- Hard delete (PENDING tenant, no billing rows) fails with 500 `ERASE_FAILED` and `errors` listing the steps, and the tenant is kept.
-- Soft delete returns `erasePending: true` and `failedSteps` when Phase 2 is unfinished.
-
-**Accepted limits:** calls under an old phone id can't be linked. The real `deleteTenantService` failure path is covered only through the legacy exports.
-
-## 7c. B8 (closed): crons and background gate
-
-**Nightly UTC schedule (all with `running` guards)**
-
-| Time         | Job                                           |
-| ------------ | --------------------------------------------- |
-| 00:05        | expiry aging (`expired-subscriptions.job.js`) |
-| 01:40        | stale signup (`abandoned-accounts.job.js`)    |
-| 02:00        | data deletion (`data-deletion.job.js`)        |
-| 03:00        | webhook cleanup                               |
-| 03:30        | audit cleanup                                 |
-| 03:50        | session cleanup                               |
-| 08:00        | expiry reminders                              |
-| hourly :10   | PENDING purge                                 |
-| every 5 min  | Razorpay cancel retry                         |
-| every 15 min | reconcile                                     |
-
-**Drop 1**
-
-- `expired-subscriptions.job.js`: persists EXPIRED via `cascadeBaseExpired` under `lockTenant`, sets `dataDeletionDate`, kicks the cancel worker, sends the expired email, expires add-ons, stamps missing retention dates. Exports `checkExpiredSubscriptions({ now })` and `startExpiredSubscriptionsJob()`.
-- `expiry-reminders.job.js`: paid reminders at 15, 7, 3 and 1 days, trial reminders at 3 and 1, grace reminders at 2 and 1. Exports `processExpiryReminders({ now })` and `startExpiryRemindersJob()`.
-- `testReminders.js` and `triggerReminders.js` were told to be deleted.
-
-**Drop 2**
-
-- New `lib/cronHelpers.js`: `PAGE_SIZE`, `dayKey`, `formatDate`, `dayWindow`, `eachPage`, `claimReminder`, `releaseReminder`, `deliverReminder`.
-- New `staleSignupWarning.js` and `systemDeletionConfirmation.js` email templates.
-- `account.writer.js`: `unblockAccount` returns `{ before, unblockedBy, retentionExtendedTo }`.
-- `data-deletion.job.js` exports `sendDeletionWarnings`, `purgeExpiredTenantsPastRetention`, `retryInterruptedErases`, `purgeSoftDeletedMedia`, `runDataDeletionJob`, `startDataDeletionJob`.
-- `abandoned-accounts.job.js` exports `purgeExpiredPendingTenants`, `sweepStaleSignups`, `startCleanupWorker`.
-
-**Drop 3A:** `webhook-cleanup.job.js` and `razorpay-cancel-retry.job.js`.
-
-**Drop 3B**
-
-- `lib/idempotency.js` (`isNewWebhookEvent`, `releaseWebhookEvent`).
-- `message.service.js` (`assertTenantCanSend`, `safeCreateNotification`, `storeOnly`, `already_saved`).
-- `webhook.worker.js` (store-only, `FAIL_TEST` removed, claim release on failure).
-- Woo: `woocommerce.webhook.shared.js`, the auth and cart webhook controllers, two edits in the order webhook controller.
-
-**Drop 4, Part 1**
-
-- `lib/access/tenantMode.js` (`modeFromRows`, `clearTenantModeCache`, `getTenantMode`).
-- `audit-cleanup.job.js` (exports `KEPT_FOREVER_ACTIONS`, `cleanupAuditLogs({ now })`, `startAuditCleanupJob`).
-- `session-cleanup.job.js` (30-day retention via `deleteDeadSessions`).
-- Gates in `zoho.task.service.js`, `order-webhook.worker.js` (`routeJob`) and `contact.queue.service.js`.
-- `server.js` wiring for `startSessionCleanupJob()`.
-
-**Drop 4, Part 2**
-
-- Gates in `broadcast.worker.js`, `call-media.worker.js`, `zoho-sync.worker.js`, `shopify-reorder.job.js`, `shopify-win-back.job.js`, `zoho-watch-renewal.job.js`, `woocommerce.alert.service.js`.
-- Both settings services call `invalidateAccessSettings()`.
-- `reconcile.service.js` fixed: `reconciledCount` counts payments actually fulfilled, oldest-first cursor paging with a 14-day scan window (`olderThanWindow` is reported for manual review), unpaid for more than a day marked FAILED, stale PENDING intents expired. Returns `{ scanned, reconciledPayments, failedPayments, errors, olderThanWindow, expiredIntents }`.
-- New `reconcile.job.js` (`runReconcile`, `startReconcileJob`), and `server.js` wiring for `startReconcileJob()`.
-
-`server.js` start calls: `startCleanupWorker(); startExpiredSubscriptionsJob(); startExpiryRemindersJob(); startDataDeletionJob(); startRazorpayCancelRetryJob(); startAuditCleanupJob(); startSessionCleanupJob(); startReconcileJob(); startWebhookEventsCleanupJob(); startZohoStaleTaskJob(); startZohoWatchRenewalJob(); initQuickReplyIndexes();`
-
-## 7d. B9 (closed): tenant add-ons and enterprise leads
-
-### Drop 1: tenant add-ons (verified)
-
-- **Files:** `backend/src/modules/tenant/addons/tenant.addons.{controller,routes,schema,service}.js`, plus new exports in `tenant.plans.service.js`: `describeError`, `abandonIntent(intentId, err)`, `fetchRazorpayPayment`, `assertPaymentCaptured`, `readRazorpayAmount`, `pendingResult`, `summarizeFulfillment`.
-- **`tenant.addons.service.js` exports:** `addOnPurchaseRefusal(tenant, now)` → `null | { status, code, message }`, `listAvailableAddOnsService`, `listTenantAddOnsService`, `purchaseAddOnService`, `verifyAddOnPaymentService`, `cancelAddOnAutopayService`, `pauseAddOnAutopayService`, `resumeAddOnAutopayService`.
-- **Schemas:** `purchaseAddOnSchema { addOnId, quantity 1..100 default 1, autoPay default false }`, `verifyAddOnPaymentSchema` (exactly one of order id or subscription id), `cancelAddOnAutopaySchema { reason? ≤500 }`.
-- Rules are in section 4 (B9 Drop 1 decisions). The add-on verify now uses the same pending/captured/fulfill shape as the plans verify.
-- **Add-on models:**
-  - `PlanAddOn`: `id`, `name`, `key @unique`, `description?`, `type AddOnType (RECURRING | ONE_TIME_TOPUP)`, `billingCycle`, `price Int` (paise), `isActive`, `sortOrder`, `entitlementKey`, `entitlementValue Json`, `razorpayPlanId?`.
-  - `TenantAddOn`: `status AddOnStatus`, `source AddOnSource`, `autopayStatus`, `quantity`, `startsAt`, `expiresAt?`, `cancelRequestedAt?`, `grantedBy?`, `revokedAt?`, `revokedBy?`, `razorpaySubscriptionId? @unique`.
-
-### Drop 2: enterprise leads (verified, `ALL PASSED`)
-
-- **Folder `backend/src/modules/enterprise-leads/` (5 files):** `enterpriseLead.schema.js` and `.service.js` (new), `.controller.js`, `.routes.js`, `.admin.routes.js` (whole-file replacements).
-- **Routes.**
-  - Tenant (mounted at `/sradmin/register/enterprise-lead` and `/tenant/register/enterprise-lead`): `GET /` (the tenant's latest lead or null), `POST /`, `POST /reset`. All run `authenticate, requireOnboarding`.
-  - Admin (mounted `/sradmin/admin/enterprise-leads`, behind `authenticate, requireSRAdmin`): `GET /`, `GET /:id`, `PATCH /:id/status`, `PATCH /:id/notes`, `POST /:id/activate`. `DELETE /:id` is removed.
-- **Schema file (Zod):**
-  - Exports `COMPANY_SIZES`, `TIMELINES`, `CONTACT_METHODS`, `LEAD_STATUSES`, `submitLeadSchema`, `leadIdParamSchema`, `listLeadsQuerySchema` (strict, limit 1..100, params `status`, `company_size`, `timeline`, `search`), `updateStatusSchema` (`{ status, note? }`), `updateNotesSchema` (`{ internal_notes ≤5000 }`).
-  - `submitLeadSchema` trims and lowercases the email, turns blank optionals into undefined, and takes `estimatedUsers` as an int 1..1,000,000.
-- **Service exports:** `OPEN_STATUSES`, `ACTIVATABLE_STATUSES`, `nextStatuses`, `leadTransition(from, to)`, `submitLeadService`, `getMyLeadService`, `withdrawLeadService`, `listLeadsService`, `getLeadService`, `updateLeadStatusService`, `updateLeadNotesService`, `activateLeadService`.
-- **Error codes:** `LEAD_NOT_FOUND`, `TENANT_NOT_FOUND`, `ONBOARDING_COMPLETE`, `ONBOARDING_STEP_REQUIRED`, `LEAD_ALREADY_OPEN`, `LEAD_BEING_ACTIVATED`, `ILLEGAL_LEAD_TRANSITION`, `LEAD_CHANGED`, `LEAD_ALREADY_CONVERTED`, `LEAD_NOT_ACTIVATABLE`, `LEAD_RECORD_NOT_UPDATED` (all 409 except not-found).
-- **Rules.**
-  - Submit runs under `lockTenant`. It needs onboarding ONBOARDING and `onboardingStep >= 5`, and refuses COMPLETED.
-  - Submit no longer writes `onboardingStep: 6`. History starts with a System entry.
-  - Emails go out after commit. The admin notification goes to `ADMIN_ALERT_EMAIL || SES_FROM_EMAIL` and is skipped if neither is set.
-  - Withdraw uses compare-and-swap. It returns `{ withdrawn, lead, tenant }`, where `tenant` is `{ id, onboardingStatus, onboardingStep }`. It is a no-op when nothing is open, and refused during a live activation claim.
-  - Admin status changes use compare-and-swap.
-  - **Activation claim:** reuses `activatedAt` and `activatedByAdminId` as a claim with a 5-minute TTL (stale claims are ignored). The claim is released if assign throws. On success the lead is set `converted` with history "Enterprise account activated.". If that update fails, the response is 409 `LEAD_RECORD_NOT_UPDATED` ("Do not activate again"). The activation email is sent in the background. Returns `{ lead, assignment }`.
-  - Serialization is field by field. The admin lead carries `allowed: { statuses, canActivate }` and a small tenant summary (`id, tenantName, firstName, lastName, email, createdAt, onboardingStatus, accountStatus, subscriptionStatus, currentPlan, planPeriodEnd`). `history` appears only in the detail view. The tenant's own view hides internal notes and history. List order is `status asc, createdAt desc, id asc`.
-  - Controller: same `handle/ok/parse/actorOf` pattern as the subscriptions controller. `activateTenant` parses with `assignPlanSchema` from the subscriptions schema. Submit returns 201 `{ success, message, status: "pending", data }`. List returns `{ success, message, data: [...], pagination }`.
-- **Verify coverage (passed):** exports, 15 transition cases, exact route lists and middleware order, `req.srAdmin`, schemas, and real throwaway rows. The rows covered submit, the one-open rule, two simultaneous submits (exactly one wins), withdraw with history kept, resubmit after reject, illegal transitions, activation refusals, a failed activation releasing its claim, live and stale claims, notes, 404s, list filters, tenant summary whitelist, and the step/onboarding refusals.
-- **Not proven by the verify (carried to B10):**
-  - A real `assignPlanService` success from a lead (needs a real plan and SuperAdmin; test paid and no-expiry).
-  - Whether `assignPlanService` already emails the tenant, in which case the tenant would get both that email and the enterprise activation email.
-
-## 8. Work carried into later phases
-
-### B10 (next): backend acceptance pass
-
-**What I need from the user before anything is written**
-
-1. **§15, all 20 acceptance scenarios, as text.**
-2. **§2.6 (add-ons), as text.** B9's "done when" refers to it, and it is not in the session.
-
-**Approach:** paste-in terminal blocks only, using real throwaway rows (tenants, plans, payments, subscriptions). No Razorpay calls and no dev server. Payments and webhooks are simulated locally. The user won't run the dev server until the frontend is done, and live testing waits until then. Each verify uses `.invalid` email addresses only.
-
-**Planned drops (all 20 scenarios are already assigned to phases)**
-
-| Drop | Scenarios                | Area                                               |
-| ---- | ------------------------ | -------------------------------------------------- |
-| 1    | 1, 2, 10, 11, 14, 15, 20 | Signup, onboarding, admin tenants, deletion, crons |
-| 2    | 3, 4, 5, 6, 7, 19        | Money: payments, webhooks, refunds, AutoPay        |
-| 3    | 8, 9, 12, 13, 17, 18     | Admin subscriptions, plans, add-ons                |
-| 4    | 16                       | Sessions, block and force logout, HTTP and sockets |
-
-- Phase owners: B4 owns 10, 11, 14, 15. B5 owns 3, 4, 5, 6, 7, 19. B6 owns 8, 9, 12, 13, 17, 18. B7 owns 16. B8 owns 1, 2, 10 (still not purged), 20.
-- The carried-forward checks below are folded into the drop they belong to.
-- For each drop I ask only for the files needed to write that drop's verify (exact paths, checked against the tree, nothing already live). I don't ask for the next drop's files until the current one passes or the user says "go".
-
-**Carried-forward B10 checks**
-
-- **Billing and plans:**
-  - An old-mandate charge landing after assign or migrate but before the Razorpay cancel.
-  - Every renewal charge calls `fulfillPayment` with an already-ENABLED mandate (confirm `autopayStatus` is untouched).
-  - Exercise every fulfillment and webhook Prisma lookup at runtime. Is `"payment_received"` an enum or a free string?
-  - A deprecated-plan holder (ACTIVE or grace only) can renew by AutoPay and one-time. A new buyer cannot. A renewing holder with an expired promo offer still passes.
-  - An AutoPay renewal on an INACTIVE plan no longer raises the false `PLAN_ARCHIVED` flag.
-  - Purchase-gate error codes land under `errors` (plans and add-ons). Decide whether to fix.
-  - Hard-delete of a PENDING tenant leaves no orphan CUSTOM plan.
-  - Migrate-plan: preview vs confirm (`PRICE_CHANGED`), mandate cancel, paid period unchanged.
-  - Add-on edit lock and deprecate. Plan archive and edit-lock scenarios 17 and 18.
-  - Grace debt (§3.4): always 0 today. The user chooses between implementing the deduction in fulfillment or dropping §3.4.
-- **Add-ons (B9 Drop 1):**
-  - Real purchase, verify and cancel against real rows (never exercised).
-  - `/mine` `effectiveStatus` flips to EXPIRED at `expiresAt`, but the expiry job gives ENABLED-mandate add-ons a 24 h buffer. Check what the entitlement resolver does inside that buffer.
-  - Add-on expiry with real rows (verified only against an empty table).
-  - Razorpay cancel kick after expiry, and cancel retry with a real `RazorpayCancelTask` (only smoke-tested).
-- **Enterprise leads (B9 Drop 2):**
-  - Real activation through `assignPlanService` with a real plan (paid and no-expiry).
-  - The possible duplicate tenant email on activation.
-  - Tenant withdraw and resubmit through the real HTTP routes.
-- **Sessions and deletion:**
-  - Scenario 16 under concurrent logins. Block and force logout killing HTTP and sockets.
-  - Tenant deletion erasing calling, Shopify and leads data end to end.
-  - SYSTEM-actor `archiveCustomPlansForTenant` in the purge path (needs a CUSTOM plan fixture) and audit rows from SYSTEM-actor deletes.
-- **B8 Drop 1:** the reminders verify's `notDue` fixture received a trial-expiring email. Probably correct; check when the script is next touched.
-- **B8 Drop 3B:**
-  - Store-only end to end with a real expired tenant (message saved, no socket, no notification).
-  - A real failing job (key released, retry saves the message).
-  - Blocked-contact drop and the `already_saved` guard.
-  - A status event that fails partway can lose a broadcast counter increment on retry.
-  - Delivery receipts under store-only not proven.
-  - Batched Meta webhook: only the first message or status of a batch is processed.
-  - Woo order webhook signature check (needs `webhook.routes.js`).
-  - A failed image or audio download loses the media.
-- **B8 Drop 4:**
-  - Not exercised with real rows: the broadcast gate, the `routeJob` gate, the Woo and Shopify scan gates, a real `fulfillPayment` through reconcile.
-  - The `shopify-order` job at `order.webhook.controller.js:1630` carries no `tenantId`, so `routeJob` can't cover it.
-  - The background gate ignores `mustChangePassword`.
-  - A blocked tenant's broadcast campaign closes FAILED and still creates a completion notification.
-  - No API edits `nonBillingAuditRetentionMonths` (stays 12).
-  - Reconcile has never run in production, so confirm it with real payments.
-  - The old `cleanupOldAuditLogsService` in `audit.service.js` is unused (safe to delete later).
-
-### Frontend (F1–F10, after B10)
-
-- All plan, add-on and revenue prices are paise (divide by 100).
-- Admin web calls `/admin/...` with PATCH, but the backend mounts `/sradmin/...` with POST/PUT (fix in F1).
-- tenant-web: about 14 files read the old vocabulary.
-- Admin-created tenants land on "Verify email" (step 2). Add a forced change-password page and an agent locked screen.
-- Tenant checkout needs a "processing, confirming with the bank" state that refetches on `pending: true`. Cancel, pause and resume return `pending: true` and are webhook-confirmed. The verify response has three outcomes: pending, held for review, activated. No card trial in the UI.
-- **Add-ons (tenant side):**
-  - Verify returns the same shape as plan verify (`pending`, `activated`, `alreadyHandled`, `flag`, `paymentId`, `invoiceNumber`). The old `blocked` field is gone.
-  - `/available` items carry `unavailableReason` (code), `unavailableMessage` and `requiresBasePlan`.
-  - Purchase is refused for trialing, grace, expired or no-plan tenants (`BASE_PLAN_REQUIRED`) and for a blocked subscription (`SUBSCRIPTION_BLOCKED`).
-  - Pause and resume may return `ADDON_NOT_ACTIVE` or `AUTOPAY_CANCELLING`.
-  - Purchase and resume need FULL_APP. Everything else on the add-on mount is BILLING_ALLOWED.
-  - `/mine` items carry `effectiveStatus`.
-- **Plans:** label "Deprecated" from `statusLabel` (registry returns `enums.statusLabels`). Archive UI is two steps (deprecate, then archive); archiving a non-deprecated plan returns 409 `PLAN_NOT_DEPRECATED`. Use the plan `locks` object.
-- **Admin add-ons:** `locks` object, `activeSubscribers` (= `liveHolders`), `totalPurchases`, price in paise (minimum 100), `isActive` is the deprecate switch.
-- Tenant plan items carry `renewalOnly` (true only for the tenant's own deprecated plan). Show a renewal-only label and hide it from new-purchase flows.
-- Migrate UI: a `dryRun: true` preview, then a confirm that echoes `expectedAmountPaise`.
-- Admin subscription list: item shape `{ tenant, subscription, hasCustomLimits, updatedAt }`, filter param `subscription=`.
-- Tenant-side purchase-gate errors (plans and add-ons) return their code under `errors`, not `code`.
-- **Enterprise leads (F8 and the admin leads page):**
-  - States are `pending`, `contacted`, `negotiating`, `converted`, `rejected`, `withdrawn`.
-  - The tenant submit no longer writes `onboardingStep 6`. The page reads `GET .../enterprise-lead` and shows pending when `status` is open.
-  - `POST /reset` returns `{ success, message, data: { withdrawn, lead, tenant } }` (the old full `tenant` key is gone). "Choose a different plan" withdraws the open lead.
-  - Submit validation errors come as `errors: [{ field, message }]`. A second submit returns 409 `LEAD_ALREADY_OPEN`.
-  - Admin has no delete. Each lead carries `allowed.statuses` and `allowed.canActivate`. The tenant summary is small.
-  - The Activate form takes the assign-plan body.
-  - List `data` is an array with a sibling `pagination`. `history` only appears in the detail view.
-- F4: Sessions tab and per-row Force logout (`GET /sradmin/tenants/:id/sessions`, `POST /sradmin/tenants/:id/force-logout`).
-- F7: an axios interceptor for `SESSION_REPLACED`, `ACCOUNT_BLOCKED`, `ACCOUNT_NOT_OPERATIONAL`, `PASSWORD_CHANGE_REQUIRED`. It must also handle 503 `SESSION_CHECK_FAILED` (transient, do not log out) and `USER_DEACTIVATED`, plus the tenant-web in-app "you were signed out" screen (tenant-web `socket.js` only stops the socket).
-- The admin delete response may include `erasePending: true` and `failedSteps`; show it. Hard delete can fail with 500 `ERASE_FAILED` and `errors` listing step names.
-- Send-gate refusals from `assertTenantCanSend` throw an Error with `code` (default `ACCOUNT_NOT_OPERATIONAL`) and `statusCode: 403`. Check how HTTP controllers map plain Errors when the frontend reaches messaging.
-- The admin settings UI has no field for `nonBillingAuditRetentionMonths`.
-- **Outline (unchanged):** admin web F1 foundation, F2 tenants list, F3 tenant actions, F4 detail drawer, F5 subscription modals, F6 plans page. Tenant web F7 vocabulary and guards, F8 onboarding and plan selection, F9 billing page, F10 frontend acceptance pass (scenarios 1–20 and a regression pass).
-
-## 9. Cutover checklist (not for now)
-
-- Write the prod backfill migration. Do not run the dev-generated migration on prod.
-  - Include the B6 drops (3 columns, 1 index, 6 enum values), preceded by an audit-row check for the dropped actions.
-  - **Also add `withdrawn` to `EnterpriseLeadStatus`** (B9 Drop 2).
-- Back-fill NULL `username` on legacy tenants and agents.
-- Handle live `rzp_live_` mandates. Rotate the default passwords.
-- Confirm prod runs `NODE_ENV=production` (the OTP `0000` bypass depends on it).
-- Old `-user` reset links issued before deploy stop working.
-- Drop the orphaned `passwordReset` table.
-- Docker, port and nginx hardening. Deploy order: build backend, then `migrate deploy`.
-- Set `RAZORPAY_WEBHOOK_SECRET` and optionally `ADMIN_ALERT_EMAIL` (lead notifications go to `ADMIN_ALERT_EMAIL || SES_FROM_EMAIL`).
-- After B7 Drop 6, all pre-deploy tokens (no `sid`) are rejected, so every user logs in once.
-- Reconcile starts running on first boot after deploy (it never ran before). Watch its first runs against real payments.
-
-## 10. Parked
-
-- Merchant-webhook dedupe (WE5). A central "send to Meta" function. Cloudflare.
-- Accountant items: invoice numbering, GST type, inclusive vs exclusive, invoice and billing-audit retention.
-- Moving merchant-gateway fields off `TenantSubscription`.
-- Upgrade/downgrade UI and the over-limit-agents guard.
-- `HIDDEN_LINK_ONLY` plans listed to every tenant.
-- Dropping the `trialRequiresCard` column. Removing the unused `SUBSCRIPTION_TRIAL_EXTENDED` enum value (only if asked).
-- A `PaymentFlag` value for refunds (needs a migration).
-- Clone-plan endpoint (not included unless asked).
-- Stored replacement-plan link and `deprecatedAt`/`deprecatedBy` columns.
-- A deprecated-plan renewal cutoff date (M1: none). A GST-inclusive total in the migrate preview.
-- Letting lapsed, trialing or blocked tenants renew a deprecated plan (confirmed not allowed).
-- Allowing add-on purchase while TRIALING (one `case` line in `addOnPurchaseRefusal`; currently refused).
-- A tenant in-app notice (`createNotification`) alongside block/unblock emails (offered, not requested).
-- The `HttpError` code-as-details mis-shaping in the tenant purchase gates (plans and add-ons).
-- SuperAdmin joining tenant conversations over sockets (denied by default).
-- Console mojibake `??` remains in other files' logs. Only `lib/socket.js` was cleaned.
-- The legacy `-user` logout still depends on the refresh token being sent. The `-user` stack is slated for removal once the mobile app is updated.
-- Matching `Enquiry` rows to a tenant by email on delete (not done unless asked).
-- Calls under an old phone id or `"unknown"` remain after tenant delete (accepted).
-- Refactor the Drop 1 job files to use `lib/cronHelpers.js` (not requested).
-- Stale doc comments at `tenantDeletion.js:245` and `:278` left alone.
-- Delete the unused `cleanupOldAuditLogsService`. Add an API to edit `nonBillingAuditRetentionMonths`.
-- The reports service's first-line path comment says `superadmin/` but the file lives in `reports/`. Left as is.
-- `onboardingStepSchema` allows `step` up to 7 while the service enforces 4..5. Left as is.
-- Batched Meta webhook, Woo order webhook signature check, failed-media-download retry (from B8 3B).
-
-## 11. Open items (non-blocking)
-
-- Tenant-web two-browser socket check (log in as the same user in two browsers; the first should log "Session ended: SESSION_REPLACED" and stop retrying).
-- The `join_conversation` allow-path has not been checked by hand. `call.socket.js` tenant-ownership checks are unverified.
-- Does the agent reset screen use a link token or a typed code? (`password.service.js` was deleted on the assumption of a link token.)
-- The B8 boot-log check (`[SessionCleanup] scheduled`, `[Reconcile] scheduled`, no import error) is deferred. The user won't start the dev server until the frontend is finished, so do not raise it.
-- Dev DB runbook: stop the dev server, then `cd .\backend; npx prisma migrate dev; npx prisma generate`.
-- Three stray emails from the B9 verify (one lead confirmation to `a@acme.com`, three admin notifications to `info@sudoreply.com`) can be ignored or deleted.
-
-## 12. Working rules
-
-- Ask for files by exact path. Never assume. Do not re-request files already pasted in the live session. Do not rewrite whole files from summaries; ask for the real file. List exactly what is outstanding.
-- Read the real file before trusting notes. The B9 notes named a function that didn't exist.
-- Split work into drops and request files per drop only. Each drop touches whole files so a file is edited once. Do not ask for the next drop's files until the current drop's verify has passed or the user says go.
-- Deliver module by module. Do not generate code until the user says "go" or "proceed".
-- The first line of every new or modified file is the exact relative path comment. Never alter existing ones.
-- Files whose pasted text has corrupted emoji (`?` or `�`) get find/replace edits, not whole-file replacement. Small clean files may be replaced whole.
-- Zod for validation (not Joi). ESM only.
-- Windows PowerShell: no `Out-File`. Use `Get-ChildItem -Recurse | Select-String` (never `Select-String -Recurse`; it is case-insensitive by default, so use `-CaseSensitive` when it matters).
-- **Verifies are paste-in terminal blocks** (`@'...'@ | node --input-type=module`, run from `backend/`), not new script files. They must exercise real Prisma fields and create their own throwaway rows (the dev DB has no tenant and no SuperAdmin). Use `.invalid` email addresses only. Stop the dev server before `prisma generate` and before running a verify that loads workers.
-- Email templates use blue `#2563EB` and no emojis.
-- Give find-and-replace blocks against the user's actual pasted text, state what is done and what remains, and keep checklists short. Explain problems in plain words, not just by code name.
-- Keep verifies lean, offer to move on, but be honest about gaps and log them for B10.
-- Minimal-change preference: avoid unnecessary endpoints, abstractions, columns, enum renames and audit enum values.
-- When a verify fails, check first whether the file on disk is the one that was delivered. The B9 Drop 2 failure was a stale file, not a code bug.
+Here is the updated implementation. The modal changes are delivered as a full file replacement, followed by **three required backend find/replace pairs** — without them, the new "optional Last Name" and "2-char username" rules will be rejected by the Zod schema on submit.
+
+---
+
+### Full Replacement: `admin-web/src/pages/Tenants/comps/modals/CreateTenantModal.jsx`
+
+```jsx
+// admin-web/src/pages/Tenants/comps/modals/CreateTenantModal.jsx (do not remove this comment)
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import {
+  Building2,
+  User,
+  Mail,
+  Phone,
+  Globe,
+  Clock,
+  Briefcase,
+  Users,
+  ExternalLink,
+  MapPin,
+  FileText,
+  AtSign,
+  KeyRound,
+  Eye,
+  EyeOff,
+  Copy,
+  Check,
+  AlertCircle,
+  X,
+  Loader2,
+  ShieldCheck,
+  CheckCircle2,
+  Sparkles,
+  ArrowRight,
+  ArrowLeft,
+} from 'lucide-react';
+import { createTenant } from '../../../../api/tenants';
+import StyledSelect from '../../../../components/common/StyledSelect';
+import {
+  COUNTRIES,
+  TIMEZONE_OPTIONS,
+  COMPANY_SIZE_OPTIONS,
+} from '../../tenant.constants';
+
+const TABS = [
+  { key: 'organization', label: 'Organization Details', step: '01', icon: Building2 },
+  { key: 'admin', label: 'Administrator & Access', step: '02', icon: User },
+];
+
+// Mirrors the backend rule: lowercase letters, numbers, underscores only.
+const USERNAME_REGEX = /^[a-z0-9_]{2,25}$/;
+
+const INITIAL_FORM_DATA = {
+  tenantName: '',
+  country: 'India',
+  timezone: 'Asia/Kolkata',
+  industry: '',
+  companySize: '',
+  websiteUrl: '',
+  address: '',
+  useCase: '',
+  firstName: '',
+  lastName: '',
+  email: '',
+  phone: '',
+  username: '',
+  passwordMode: 'GENERATE',
+  password: '',
+  sendWelcomeEmail: true,
+};
+
+// Derives the automatic username from the owner names, falling back to the
+// email prefix. Never pads with random numbers.
+const deriveUsername = ({ firstName, lastName, email }) => {
+  const clean = (str) =>
+    (str || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '_')
+      .replace(/_+/g, '_')
+      .replace(/^_|_$/g, '');
+
+  const first = clean(firstName);
+  const last = clean(lastName);
+
+  let candidate = '';
+  if (first && last) candidate = `${first}_${last}`;
+  else if (first) candidate = first;
+  else candidate = clean((email || '').split('@')[0]);
+
+  return candidate.slice(0, 25).replace(/_+$/, '');
+};
+
+// Auto-prefixes https:// when a bare domain was typed.
+const normalizeWebsiteUrl = (value) => {
+  const trimmed = (value || '').trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `https://${trimmed}`;
+};
+
+export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) {
+  const [activeTab, setActiveTab] = useState('organization');
+  const [formData, setFormData] = useState(INITIAL_FORM_DATA);
+
+  // False while the username is auto-filled from names/email;
+  // becomes true the moment the admin edits the username directly.
+  const [isUsernameManual, setIsUsernameManual] = useState(false);
+
+  const [showPassword, setShowPassword] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+  const [createdResult, setCreatedResult] = useState(null);
+  const [copied, setCopied] = useState(false);
+
+  const scrollBodyRef = useRef(null);
+
+  const countryOptions = useMemo(
+    () =>
+      COUNTRIES.map((c) => ({
+        value: c.name,
+        label: c.name,
+        meta: c.dialCode,
+        searchText: `${c.name} ${c.code} ${c.dialCode}`,
+      })),
+    []
+  );
+
+  const selectedCountryDialCode = useMemo(() => {
+    const found = COUNTRIES.find((c) => c.name === formData.country);
+    return found?.dialCode || '+91';
+  }, [formData.country]);
+
+  useEffect(() => {
+    if (isOpen) {
+      setActiveTab('organization');
+      setErrorMessage('');
+      setCreatedResult(null);
+      setCopied(false);
+      setIsUsernameManual(false);
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (scrollBodyRef.current) {
+      scrollBodyRef.current.scrollTop = 0;
+    }
+  }, [activeTab, createdResult]);
+
+  // Close on Escape key
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape' && !isSubmitting) {
+        handleClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, isSubmitting, createdResult]);
+
+  if (!isOpen) return null;
+
+  const handleInputChange = (field, value) => {
+    setFormData((prev) => {
+      const next = { ...prev, [field]: value };
+      // Live username auto-fill until the admin edits the username directly.
+      if (
+        !isUsernameManual &&
+        (field === 'firstName' || field === 'lastName' || field === 'email')
+      ) {
+        next.username = deriveUsername(next);
+      }
+      return next;
+    });
+    if (errorMessage) setErrorMessage('');
+  };
+
+  // Names: digits stripped live, capped at 30 characters.
+  const handleNameChange = (field, value) => {
+    handleInputChange(field, value.replace(/[0-9]/g, '').slice(0, 30));
+  };
+
+  // Phone: digits only, capped at 10 digits (dial code is a separate badge).
+  const handlePhoneChange = (value) => {
+    handleInputChange('phone', value.replace(/\D/g, '').slice(0, 10));
+  };
+
+  // Username: lowercase, valid charset only, capped at 25 characters.
+  // Clearing the field completely returns it to automatic mode.
+  const handleUsernameChange = (value) => {
+    const filtered = value
+      .toLowerCase()
+      .replace(/[^a-z0-9_]/g, '')
+      .slice(0, 25);
+    setIsUsernameManual(filtered.length > 0);
+    setFormData((prev) => ({ ...prev, username: filtered }));
+    if (errorMessage) setErrorMessage('');
+  };
+
+  // Auto-prefix https:// once the admin leaves the website field.
+  const handleWebsiteBlur = () => {
+    const normalized = normalizeWebsiteUrl(formData.websiteUrl);
+    if (normalized !== formData.websiteUrl) {
+      setFormData((prev) => ({ ...prev, websiteUrl: normalized }));
+    }
+  };
+
+  const handleAutoSuggestUsername = () => {
+    setIsUsernameManual(false);
+    setFormData((prev) => ({ ...prev, username: deriveUsername(prev) }));
+    if (errorMessage) setErrorMessage('');
+  };
+
+  const validateOrganizationTab = () => {
+    if (formData.tenantName.trim().length < 2) {
+      setErrorMessage('Workspace / Organization name is required (minimum 2 characters).');
+      return false;
+    }
+    if (!formData.country.trim()) {
+      setErrorMessage('Country is required.');
+      return false;
+    }
+    return true;
+  };
+
+  const validateAdminTab = () => {
+    if (formData.firstName.trim().length < 2) {
+      setErrorMessage('First name must be at least 2 characters.');
+      return false;
+    }
+    if (formData.lastName.trim() && formData.lastName.trim().length < 2) {
+      setErrorMessage('Last name must be at least 2 characters when provided.');
+      return false;
+    }
+    if (!formData.email.trim()) {
+      setErrorMessage('Administrator email is required.');
+      return false;
+    }
+    if (formData.phone.length !== 10) {
+      setErrorMessage('Phone number must be exactly 10 digits.');
+      return false;
+    }
+    const cleanUsername = formData.username.trim();
+    if (!cleanUsername) {
+      setErrorMessage('Username is required.');
+      return false;
+    }
+    if (!USERNAME_REGEX.test(cleanUsername)) {
+      setErrorMessage(
+        'Username must be 2 to 25 characters and contain only lowercase letters, numbers, and underscores.'
+      );
+      return false;
+    }
+    if (
+      formData.passwordMode === 'TYPE' &&
+      (!formData.password || formData.password.length < 8)
+    ) {
+      setErrorMessage('Initial password must be at least 8 characters long.');
+      return false;
+    }
+    return true;
+  };
+
+  const handleNextTab = () => {
+    setErrorMessage('');
+    if (validateOrganizationTab()) {
+      setActiveTab('admin');
+    }
+  };
+
+  // Enter inside Organization-tab text fields advances to step 2 instead of
+  // submitting the form and surfacing Administrator-tab validation errors.
+  const handleEnterAdvance = (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleNextTab();
+    }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setErrorMessage('');
+
+    if (!validateOrganizationTab()) {
+      setActiveTab('organization');
+      return;
+    }
+    if (!validateAdminTab()) {
+      setActiveTab('admin');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const payload = {
+        tenantName: formData.tenantName.trim(),
+        country: formData.country.trim(),
+        timezone: formData.timezone?.trim() || 'Asia/Kolkata',
+        industry: formData.industry.trim() || undefined,
+        companySize: formData.companySize || undefined,
+        websiteUrl: normalizeWebsiteUrl(formData.websiteUrl) || undefined,
+        address: formData.address.trim() || undefined,
+        useCase: formData.useCase.trim() || undefined,
+        firstName: formData.firstName.trim(),
+        lastName: formData.lastName.trim() || undefined,
+        email: formData.email.trim().toLowerCase(),
+        phone: `${selectedCountryDialCode} ${formData.phone}`,
+        username: formData.username.trim(),
+        passwordMode: formData.passwordMode,
+        sendWelcomeEmail: formData.sendWelcomeEmail,
+      };
+
+      if (formData.passwordMode === 'TYPE') {
+        payload.password = formData.password;
+      }
+
+      const response = await createTenant(payload);
+      const data = response?.data || response;
+      setCreatedResult(data);
+    } catch (err) {
+      const msg =
+        err.response?.data?.message || err.message || 'Failed to create tenant.';
+      setErrorMessage(msg);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleCopyPassword = () => {
+    const pwd =
+      createdResult?.credentials?.tempPassword ||
+      createdResult?.credentials?.temporaryPassword;
+    if (!pwd) return;
+    navigator.clipboard.writeText(pwd);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleFinish = () => {
+    if (createdResult?.tenant) {
+      onTenantCreated?.(createdResult.tenant);
+    }
+    handleClose();
+  };
+
+  const handleClose = () => {
+    if (isSubmitting) return;
+    setFormData(INITIAL_FORM_DATA);
+    setCreatedResult(null);
+    setErrorMessage('');
+    setShowPassword(false);
+    setCopied(false);
+    setIsUsernameManual(false);
+    onClose();
+  };
+
+  const isOrgStepReady = Boolean(
+    formData.tenantName.trim() && formData.country.trim()
+  );
+
+  return (
+    <AnimatePresence>
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4"
+        onClick={handleClose}
+      >
+        {/* Backdrop */}
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.15 }}
+          className="fixed inset-0 bg-slate-900/40 backdrop-blur-[2px]"
+        />
+
+        {/* Modal Dialog — Locked Height so Tabs Never Jump */}
+        <motion.div
+          initial={{ opacity: 0, scale: 0.97, y: 10 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          exit={{ opacity: 0, scale: 0.97, y: 10 }}
+          transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+          className="relative z-10 bg-white rounded-2xl border border-slate-200/80 shadow-[0_24px_60px_-15px_rgba(15,23,42,0.18)] w-full max-w-2xl h-[620px] max-h-[88vh] min-h-[480px] shrink-0 flex flex-col overflow-hidden"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {/* Header */}
+          <div className="px-6 pt-5 pb-4 bg-white flex items-start justify-between gap-4 shrink-0">
+            <div className="flex items-center gap-3 min-w-0">
+              <div
+                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
+                  createdResult
+                    ? 'bg-emerald-50 border-emerald-200/80 text-emerald-600'
+                    : 'bg-[#125FE2]/10 border-[#125FE2]/20 text-[#125FE2]'
+                }`}
+              >
+                {createdResult ? (
+                  <ShieldCheck size={20} />
+                ) : (
+                  <Building2 size={20} />
+                )}
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-base font-bold text-slate-900 tracking-tight truncate">
+                  {createdResult
+                    ? 'Tenant Workspace Provisioned'
+                    : 'Create New Tenant'}
+                </h2>
+                <p className="text-xs text-slate-500 truncate mt-0.5">
+                  {createdResult
+                    ? 'Save and share the initial sign-in credentials below.'
+                    : 'Configure organization profile and primary administrator access.'}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={createdResult ? handleFinish : handleClose}
+              disabled={isSubmitting}
+              className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0 disabled:opacity-40"
+            >
+              <X size={18} />
+            </button>
+          </div>
+
+          {/* Recessed Dock-Style Step / Tab Bar */}
+          {!createdResult && (
+            <div className="px-6 pb-3 bg-white border-b border-slate-200/80 shrink-0">
+              <div className="flex items-center gap-1 p-1 rounded-xl bg-[#F4F7FB] border border-slate-200/70">
+                {TABS.map((tab) => {
+                  const Icon = tab.icon;
+                  const isActive = activeTab === tab.key;
+                  const showCompletedCheck =
+                    tab.key === 'organization' &&
+                    activeTab === 'admin' &&
+                    isOrgStepReady;
+
+                  return (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => {
+                        setErrorMessage('');
+                        setActiveTab(tab.key);
+                      }}
+                      className={`relative flex-1 py-2 px-3 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-2 whitespace-nowrap transition-colors focus:outline-none ${
+                        isActive
+                          ? 'text-white'
+                          : 'text-slate-500 hover:text-slate-800 hover:bg-white/60'
+                      }`}
+                    >
+                      {isActive && (
+                        <motion.div
+                          layoutId="createTenantModalTab"
+                          transition={{
+                            type: 'spring',
+                            stiffness: 420,
+                            damping: 32,
+                          }}
+                          className="absolute inset-0 bg-[#125FE2] rounded-lg shadow-xs"
+                        />
+                      )}
+
+                      <Icon size={14} className="relative z-10 shrink-0" />
+                      <span className="relative z-10">{tab.label}</span>
+
+                      {showCompletedCheck ? (
+                        <CheckCircle2
+                          size={13}
+                          className="relative z-10 text-emerald-600 shrink-0"
+                        />
+                      ) : (
+                        <span
+                          className={`relative z-10 px-1.5 py-0.2 rounded text-[10px] font-semibold tnum ${
+                            isActive
+                              ? 'bg-white/20 text-white'
+                              : 'bg-slate-200/75 text-slate-500'
+                          }`}
+                        >
+                          {tab.step}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Scrollable Body (Stable Gutter) */}
+          <div
+            ref={scrollBodyRef}
+            className="flex-1 min-h-0 overflow-y-scroll [scrollbar-gutter:stable] p-5 sm:p-6 bg-[#F8FAFC]"
+          >
+            {createdResult ? (
+              /* Success & Credentials Display Step */
+              <div className="space-y-4">
+                <div className="flex items-start gap-3 p-3.5 bg-emerald-50/90 border border-emerald-200/80 rounded-2xl text-emerald-800 text-xs">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <div>
+                    <span className="font-semibold text-emerald-900">
+                      Organization workspace created successfully.
+                    </span>
+                    <p className="text-emerald-700 mt-0.5 leading-relaxed">
+                      {createdResult?.welcomeEmail?.queued
+                        ? 'A welcome email with temporary login credentials has been queued for delivery.'
+                        : 'Share the initial credentials below directly with the tenant administrator.'}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Summary Card */}
+                <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 space-y-3 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
+                  <h4 className="text-xs font-semibold text-slate-800">
+                    Workspace & Administrator Summary
+                  </h4>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="p-3 rounded-xl bg-[#F8FAFC] border border-slate-200/60">
+                      <span className="text-[11px] text-slate-400 font-medium block">
+                        Workspace Name
+                      </span>
+                      <span className="text-xs font-semibold text-slate-800 mt-0.5 block truncate">
+                        {createdResult.tenant?.tenantName || '—'}
+                      </span>
+                    </div>
+
+                    <div className="p-3 rounded-xl bg-[#F8FAFC] border border-slate-200/60">
+                      <span className="text-[11px] text-slate-400 font-medium block">
+                        Administrator
+                      </span>
+                      <span className="text-xs font-semibold text-slate-800 mt-0.5 block truncate">
+                        {[
+                          createdResult.tenant?.firstName,
+                          createdResult.tenant?.lastName,
+                        ]
+                          .filter(Boolean)
+                          .join(' ') || '—'}
+                      </span>
+                    </div>
+
+                    <div className="p-3 rounded-xl bg-[#F8FAFC] border border-slate-200/60">
+                      <span className="text-[11px] text-slate-400 font-medium block">
+                        Username & Email
+                      </span>
+                      <span className="text-xs font-medium text-slate-800 mt-0.5 block truncate">
+                        <span className="font-mono text-[#125FE2] font-semibold">
+                          @{createdResult.tenant?.username}
+                        </span>{' '}
+                        · {createdResult.tenant?.email}
+                      </span>
+                    </div>
+
+                    <div className="p-3 rounded-xl bg-[#F8FAFC] border border-slate-200/60">
+                      <span className="text-[11px] text-slate-400 font-medium block">
+                        Region & Phone
+                      </span>
+                      <span className="text-xs font-medium text-slate-800 mt-0.5 block truncate tnum">
+                        {createdResult.tenant?.country} ({createdResult.tenant?.phone})
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Temporary Password Vault Box */}
+                  <div className="pt-3 border-t border-slate-100">
+                    <span className="text-xs font-semibold text-slate-700 block mb-1.5">
+                      Temporary Initial Password
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <div className="flex-1 h-10 bg-[#F8FAFC] border border-slate-200/80 rounded-xl px-3.5 flex items-center font-mono text-sm font-semibold text-slate-900 select-all overflow-x-auto">
+                        {createdResult.credentials?.tempPassword ||
+                          createdResult.credentials?.temporaryPassword ||
+                          '(Specified by Administrator)'}
+                      </div>
+
+                      {(createdResult.credentials?.tempPassword ||
+                        createdResult.credentials?.temporaryPassword) && (
+                        <button
+                          type="button"
+                          onClick={handleCopyPassword}
+                          className="h-10 px-3.5 text-xs font-semibold text-[#125FE2] bg-[#125FE2]/[0.08] hover:bg-[#125FE2]/[0.14] border border-[#125FE2]/25 rounded-xl transition-colors inline-flex items-center gap-1.5 shrink-0"
+                        >
+                          {copied ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                          <span>{copied ? 'Copied' : 'Copy'}</span>
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-amber-700 mt-2 leading-relaxed">
+                      Save this password now—it will not be shown in plain text
+                      again. The administrator will be prompted to set a
+                      permanent password on first login.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              /* Multi-Tab Creation Form */
+              <form
+                id="create-tenant-form"
+                onSubmit={handleSubmit}
+                className="space-y-4"
+              >
+                {errorMessage && (
+                  <div className="flex items-center gap-2.5 p-3 rounded-xl bg-rose-50 border border-rose-200/80 text-rose-700 text-xs font-medium">
+                    <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+                    <span>{errorMessage}</span>
+                  </div>
+                )}
+
+                {/* TAB 1: Organization Details */}
+                {activeTab === 'organization' && (
+                  <div className="space-y-4">
+                    {/* Required Core Workspace Card */}
+                    <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-xs font-semibold text-slate-800">
+                          Workspace Identity & Region
+                        </h4>
+                        <span className="text-[11px] text-slate-400">
+                          Required fields <span className="text-rose-500">*</span>
+                        </span>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                          Workspace / Organization Name{' '}
+                          <span className="text-rose-500">*</span>
+                        </label>
+                        <div className="relative">
+                          <Building2
+                            size={15}
+                            className="text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                          />
+                          <input
+                            type="text"
+                            required
+                            value={formData.tenantName}
+                            onChange={(e) =>
+                              handleInputChange('tenantName', e.target.value.slice(0, 60))
+                            }
+                            onKeyDown={handleEnterAdvance}
+                            placeholder="e.g. Reliance Retail or Apex Technologies"
+                            className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                        {/* Searchable Country Portal Select */}
+                        <StyledSelect
+                          label="Country"
+                          required
+                          icon={Globe}
+                          searchable
+                          searchPlaceholder="Search country or dial code..."
+                          highlightActive={false}
+                          value={formData.country}
+                          onChange={(val) => handleInputChange('country', val)}
+                          options={countryOptions}
+                          placeholder="Select country..."
+                        />
+
+                        {/* Timezone Portal Select */}
+                        <StyledSelect
+                          label="Default Timezone"
+                          icon={Clock}
+                          highlightActive={false}
+                          value={formData.timezone}
+                          onChange={(val) => handleInputChange('timezone', val)}
+                          options={TIMEZONE_OPTIONS}
+                          placeholder="Select timezone..."
+                        />
+                      </div>
+                    </div>
+
+                    {/* Optional Profile Card */}
+                    <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-xs font-semibold text-slate-800">
+                          Organization Profile
+                        </h4>
+                        <span className="text-[11px] text-slate-400">
+                          Optional metadata
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                            Industry{' '}
+                            <span className="text-slate-400 font-normal">
+                              (Optional)
+                            </span>
+                          </label>
+                          <div className="relative">
+                            <Briefcase
+                              size={15}
+                              className="text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                            />
+                            <input
+                              type="text"
+                              value={formData.industry}
+                              onChange={(e) =>
+                                handleInputChange('industry', e.target.value)
+                              }
+                              onKeyDown={handleEnterAdvance}
+                              placeholder="e.g. Healthcare, FinTech"
+                              className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
+                            />
+                          </div>
+                        </div>
+
+                        <StyledSelect
+                          label="Company Size"
+                          optional
+                          icon={Users}
+                          highlightActive={false}
+                          value={formData.companySize}
+                          onChange={(val) =>
+                            handleInputChange('companySize', val)
+                          }
+                          options={COMPANY_SIZE_OPTIONS}
+                          placeholder="Select size..."
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                            Website URL{' '}
+                            <span className="text-slate-400 font-normal">
+                              (Optional)
+                            </span>
+                          </label>
+                          <div className="relative">
+                            <ExternalLink
+                              size={15}
+                              className="text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                            />
+                            <input
+                              type="text"
+                              value={formData.websiteUrl}
+                              onChange={(e) =>
+                                handleInputChange('websiteUrl', e.target.value)
+                              }
+                              onBlur={handleWebsiteBlur}
+                              onKeyDown={handleEnterAdvance}
+                              placeholder="example.com"
+                              className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
+                            />
+                          </div>
+                          <span className="text-[11px] text-slate-400 mt-1 block">
+                            https:// is prefixed automatically if omitted.
+                          </span>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                            Primary Use Case{' '}
+                            <span className="text-slate-400 font-normal">
+                              (Optional)
+                            </span>
+                          </label>
+                          <div className="relative">
+                            <FileText
+                              size={15}
+                              className="text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                            />
+                            <input
+                              type="text"
+                              value={formData.useCase}
+                              onChange={(e) =>
+                                handleInputChange('useCase', e.target.value)
+                              }
+                              onKeyDown={handleEnterAdvance}
+                              placeholder="e.g. Customer Support Automation"
+                              className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                          Physical Address{' '}
+                          <span className="text-slate-400 font-normal">
+                            (Optional)
+                          </span>
+                        </label>
+                        <div className="relative">
+                          <MapPin
+                            size={15}
+                            className="text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                          />
+                          <input
+                            type="text"
+                            value={formData.address}
+                            onChange={(e) =>
+                              handleInputChange('address', e.target.value)
+                            }
+                            onKeyDown={handleEnterAdvance}
+                            placeholder="Headquarters street address, city, state"
+                            className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 2: Administrator & Access */}
+                {activeTab === 'admin' && (
+                  <div className="space-y-4">
+                    {/* Administrator Identity Card */}
+                    <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-xs font-semibold text-slate-800">
+                          Primary Administrator Contact
+                        </h4>
+                        <span className="text-[11px] text-slate-400">
+                          Owner account details
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                            First Name <span className="text-rose-500">*</span>
+                          </label>
+                          <div className="relative">
+                            <User
+                              size={15}
+                              className="text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                            />
+                            <input
+                              type="text"
+                              required
+                              value={formData.firstName}
+                              onChange={(e) =>
+                                handleNameChange('firstName', e.target.value)
+                              }
+                              placeholder="First name"
+                              className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                            Last Name{' '}
+                            <span className="text-slate-400 font-normal">
+                              (Optional)
+                            </span>
+                          </label>
+                          <div className="relative">
+                            <User
+                              size={15}
+                              className="text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                            />
+                            <input
+                              type="text"
+                              value={formData.lastName}
+                              onChange={(e) =>
+                                handleNameChange('lastName', e.target.value)
+                              }
+                              placeholder="Last name"
+                              className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                            Admin Email <span className="text-rose-500">*</span>
+                          </label>
+                          <div className="relative">
+                            <Mail
+                              size={15}
+                              className="text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                            />
+                            <input
+                              type="email"
+                              required
+                              value={formData.email}
+                              onChange={(e) =>
+                                handleInputChange('email', e.target.value)
+                              }
+                              placeholder="admin@domain.com"
+                              className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                            Phone Number <span className="text-rose-500">*</span>
+                          </label>
+                          {/* Dial code badge syncs with the selected Country */}
+                          <div className="flex items-center w-full h-10 bg-white border border-slate-200/80 rounded-xl focus-within:ring-3 focus-within:ring-[#125FE2]/12 focus-within:border-[#125FE2] transition-all">
+                            <Phone
+                              size={15}
+                              className="text-slate-400 ml-3 shrink-0 pointer-events-none"
+                            />
+                            <span className="ml-2.5 text-xs font-semibold text-slate-500 font-mono tnum shrink-0 select-none">
+                              {selectedCountryDialCode}
+                            </span>
+                            <span className="w-px h-4 bg-slate-200 mx-2 shrink-0" />
+                            <input
+                              type="tel"
+                              inputMode="numeric"
+                              required
+                              value={formData.phone}
+                              onChange={(e) => handlePhoneChange(e.target.value)}
+                              placeholder="9876543210"
+                              className="flex-1 min-w-0 h-full pr-3 text-sm bg-transparent border-0 text-slate-900 placeholder-slate-400 tnum focus:outline-none"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Credentials & Security Card */}
+                    <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-xs font-semibold text-slate-800">
+                          Sign-In Credentials & Onboarding
+                        </h4>
+                        <span className="text-[11px] text-slate-400">
+                          Access configuration
+                        </span>
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between mb-1.5">
+                          <label className="block text-xs font-medium text-slate-700">
+                            Admin Username{' '}
+                            <span className="text-rose-500">*</span>
+                          </label>
+                          <button
+                            type="button"
+                            onClick={handleAutoSuggestUsername}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#125FE2]/[0.07] hover:bg-[#125FE2]/[0.14] text-[11px] font-semibold text-[#125FE2] transition-colors"
+                          >
+                            <Sparkles size={11} />
+                            <span>Auto-suggest</span>
+                          </button>
+                        </div>
+                        <div className="relative">
+                          <AtSign
+                            size={15}
+                            className="text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                          />
+                          <input
+                            type="text"
+                            required
+                            value={formData.username}
+                            onChange={(e) => handleUsernameChange(e.target.value)}
+                            placeholder="e.g. john_doe"
+                            className="w-full h-10 pl-9 pr-3 text-sm font-mono bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
+                          />
+                        </div>
+                        <span className="text-[11px] text-slate-400 mt-1 block">
+                          2–25 characters: lowercase letters, numbers, and
+                          underscores only.
+                        </span>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                          Initial Password Mode
+                        </label>
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleInputChange('passwordMode', 'GENERATE')
+                            }
+                            className={`h-10 px-3.5 text-xs rounded-xl border font-semibold text-left transition-all flex items-center justify-between ${
+                              formData.passwordMode === 'GENERATE'
+                                ? 'border-[#125FE2] bg-[#125FE2]/[0.06] text-[#125FE2]'
+                                : 'border-slate-200/80 bg-[#F8FAFC] text-slate-600 hover:bg-slate-100/70'
+                            }`}
+                          >
+                            <span>Auto-generate password</span>
+                            {formData.passwordMode === 'GENERATE' && (
+                              <Check className="w-3.5 h-3.5 shrink-0" />
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleInputChange('passwordMode', 'TYPE')
+                            }
+                            className={`h-10 px-3.5 text-xs rounded-xl border font-semibold text-left transition-all flex items-center justify-between ${
+                              formData.passwordMode === 'TYPE'
+                                ? 'border-[#125FE2] bg-[#125FE2]/[0.06] text-[#125FE2]'
+                                : 'border-slate-200/80 bg-[#F8FAFC] text-slate-600 hover:bg-slate-100/70'
+                            }`}
+                          >
+                            <span>Specify custom password</span>
+                            {formData.passwordMode === 'TYPE' && (
+                              <Check className="w-3.5 h-3.5 shrink-0" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      {formData.passwordMode === 'TYPE' && (
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                            Specified Password{' '}
+                            <span className="text-rose-500">*</span>
+                          </label>
+                          <div className="relative">
+                            <KeyRound
+                              size={15}
+                              className="text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                            />
+                            <input
+                              type={showPassword ? 'text' : 'password'}
+                              required
+                              value={formData.password}
+                              onChange={(e) =>
+                                handleInputChange('password', e.target.value)
+                              }
+                              placeholder="Minimum 8 characters"
+                              className="w-full h-10 pl-9 pr-10 text-sm font-mono bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowPassword(!showPassword)}
+                              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                            >
+                              {showPassword ? (
+                                <EyeOff size={15} />
+                              ) : (
+                                <Eye size={15} />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Welcome Email Toggle Row */}
+                      <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#F8FAFC] border border-slate-200/70 cursor-pointer select-none hover:border-slate-300/80 transition-colors">
+                        <div className="min-w-0">
+                          <span className="text-xs font-semibold text-slate-800 block">
+                            Send Welcome Email
+                          </span>
+                          <span className="text-[11px] text-slate-500 block mt-0.5">
+                            Automatically email temporary sign-in credentials to
+                            the administrator
+                          </span>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={formData.sendWelcomeEmail}
+                          onChange={(e) =>
+                            handleInputChange(
+                              'sendWelcomeEmail',
+                              e.target.checked
+                            )
+                          }
+                          className="w-4 h-4 rounded border-slate-300 text-[#125FE2] focus:ring-[#125FE2] shrink-0"
+                        />
+                      </label>
+                    </div>
+                  </div>
+                )}
+              </form>
+            )}
+          </div>
+
+          {/* Footer */}
+          <div className="px-6 py-3.5 border-t border-slate-200/80 bg-white flex items-center justify-between gap-3 shrink-0">
+            {createdResult ? (
+              <div className="w-full flex justify-end">
+                <button
+                  type="button"
+                  onClick={handleFinish}
+                  className="btn-primary h-9 px-5 text-xs rounded-xl"
+                >
+                  Done
+                </button>
+              </div>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={
+                    activeTab === 'admin'
+                      ? () => setActiveTab('organization')
+                      : handleClose
+                  }
+                  disabled={isSubmitting}
+                  className="btn-secondary h-9 px-4 text-xs rounded-xl inline-flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {activeTab === 'admin' ? (
+                    <>
+                      <ArrowLeft size={14} />
+                      <span>Back</span>
+                    </>
+                  ) : (
+                    <span>Cancel</span>
+                  )}
+                </button>
+
+                <div className="flex items-center gap-2">
+                  {activeTab === 'organization' ? (
+                    <button
+                      type="button"
+                      onClick={handleNextTab}
+                      className="btn-primary h-9 px-4 text-xs rounded-xl inline-flex items-center gap-1.5"
+                    >
+                      <span>Continue to Administrator</span>
+                      <ArrowRight size={14} />
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      form="create-tenant-form"
+                      disabled={isSubmitting}
+                      className="btn-primary h-9 px-5 text-xs rounded-xl inline-flex items-center gap-2 disabled:opacity-50"
+                    >
+                      {isSubmitting && (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      )}
+                      <span>
+                        {isSubmitting ? 'Creating...' : 'Create Tenant'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        </motion.div>
+      </div>
+    </AnimatePresence>
+  );
+}
+```
+
+---
+
+### Backend Adjustment 1: `backend/src/modules/superadmin/tenant/sradmin.tenant.write.schema.js`
+
+**1. Find this exact code block**
+```javascript
+    username: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .regex(
+        /^[a-z0-9_]{4,30}$/,
+        "Username must be 4 to 30 characters and contain only lowercase letters, numbers, and underscores"
+      ),
+```
+
+**2. Replace it with this code block**
+```javascript
+    username: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .regex(
+        /^[a-z0-9_]{2,30}$/,
+        "Username must be 2 to 30 characters and contain only lowercase letters, numbers, and underscores"
+      ),
+```
+
+**1. Find this exact code block**
+```javascript
+    firstName: z
+      .string()
+      .trim()
+      .min(1, "First name is required")
+      .max(60, "First name must be 60 characters or fewer"),
+    lastName: z
+      .string()
+      .trim()
+      .min(1, "Last name is required")
+      .max(60, "Last name must be 60 characters or fewer"),
+```
+
+**2. Replace it with this code block**
+```javascript
+    firstName: z
+      .string()
+      .trim()
+      .min(2, "First name must be at least 2 characters")
+      .max(60, "First name must be 60 characters or fewer"),
+    lastName: z
+      .string()
+      .trim()
+      .min(2, "Last name must be at least 2 characters when provided")
+      .max(60, "Last name must be 60 characters or fewer")
+      .optional(),
+```
+
+---
+
+### Backend Adjustment 2: `backend/src/modules/superadmin/tenant/sradmin.tenant.write.service.js`
+
+**1. Find this exact code block**
+```javascript
+      tenantName: input.tenantName,
+      firstName: input.firstName,
+      lastName: input.lastName,
+      phone: input.phone,
+```
+
+**2. Replace it with this code block**
+```javascript
+      tenantName: input.tenantName,
+      firstName: input.firstName,
+      lastName: input.lastName ?? null,
+      phone: input.phone,
+```
+
+---
+
+### One Remaining Backend Gate
+
+`validateUsernameFormat` in `backend/src/utils/username.js` also enforces the 4–30 character rule. Even after the schema change above, a 2–3 character username will still be rejected there with a 422. Paste the current contents of that file and I will give you the exact find/replace block to relax it.
+
+### Behavior Summary
+
+1. **Short names/usernames**: First name allows 2+ letters (last name optional, min 2 if provided). Username accepts 2–25 chars. The generator produces `first_last`, `first`, or the email prefix — no random number padding, ever.
+2. **Live limits**: Phone accepts digits only (max 10), names strip digits and cap at 30, org name caps at 60, username caps at 25.
+3. **Auto-fill username**: Updates live while First/Last Name or Email is typed; stops permanently once the username field is edited directly. Clearing the field resumes auto-fill; the Auto-suggest button resets to automatic mode.
+4. **Smart URL**: Plain text input; `https://` is auto-prefixed on blur and again at submit, so Tab 1 can never block Tab 2 submission.
+5. **Enter on Tab 1**: Pressing Enter in any Tab 1 text field runs `handleNextTab` (with org validation) instead of submitting the form. StyledSelect internals are untouched.
+6. **Dial code badge**: The phone field renders a locked `+91` / `+1` / etc. prefix that syncs with the selected Country; the submitted `phone` value is stored as the full international form, e.g. `+91 9876543210`.

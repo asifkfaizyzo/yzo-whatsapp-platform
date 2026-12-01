@@ -17,14 +17,17 @@ export const AppLayout = () => {
         <AdminSidebar />
 
         {/* Dynamic Route Content Body */}
-        <main className="flex-1 overflow-y-auto px-2 sm:px-4 lg:px-4 py-3">
-          <div className="max-w-7xl mx-auto  space-y-4">
+        <main className="flex-1 min-w-0 overflow-y-auto px-2 sm:px-4 lg:px-4 py-3">
+          <div className="h-full flex flex-col mx-auto gap-3">
             {/* Breadcrumb at top of every page */}
-            <div className="pb-1">
+            <div className="shrink-0">
               <Breadcrumb />
             </div>
 
-            <Outlet />
+            {/* Route Page Content stretches to full remaining height */}
+            <div className="flex-1 min-h-0 flex flex-col">
+              <Outlet />
+            </div>
           </div>
         </main>
       </div>

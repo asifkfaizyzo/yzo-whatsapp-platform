@@ -7,14 +7,45 @@ export const createTenantBodySchema = z
     username: z
       .string()
       .trim()
-      .min(1, "Username is required")
-      .max(50, "Username must be 50 characters or fewer"),
+      .toLowerCase()
+      .regex(
+        /^[a-z0-9_]{4,25}$/,
+        "Username must be 4 to 25 characters and contain only lowercase letters, numbers, and underscores",
+      ),
+
     email: emailRule.transform((e) => e.toLowerCase().trim()),
     tenantName: z
       .string()
       .trim()
       .min(2, "Company/tenant name must be at least 2 characters")
       .max(120, "Company/tenant name must be 120 characters or fewer"),
+    firstName: z
+      .string()
+      .trim()
+      .min(2, "First name must be at least 2 characters")
+      .max(60, "First name must be 60 characters or fewer"),
+    lastName: z
+      .string()
+      .trim()
+      .min(2, "Last name must be at least 2 characters when provided")
+      .max(60, "Last name must be 60 characters or fewer")
+      .optional(),
+    phone: z
+      .string()
+      .trim()
+      .min(1, "Phone number is required")
+      .max(30, "Phone number must be 30 characters or fewer"),
+    country: z
+      .string()
+      .trim()
+      .min(1, "Country is required")
+      .max(60, "Country must be 60 characters or fewer"),
+    timezone: z.string().trim().max(60).optional().nullable(),
+    industry: z.string().trim().max(60).optional().nullable(),
+    companySize: z.string().trim().max(30).optional().nullable(),
+    websiteUrl: z.string().trim().max(255).optional().nullable(),
+    address: z.string().trim().max(255).optional().nullable(),
+    useCase: z.string().trim().max(120).optional().nullable(),
     passwordMode: z.enum(["TYPE", "GENERATE"]).default("GENERATE"),
     password: z
       .string()

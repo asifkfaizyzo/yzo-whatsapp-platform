@@ -192,3 +192,33 @@ export const reactivateUser = async (userId) => {
     };
   }
 };
+
+
+export const checkTenantUsername = async (username) => {
+  try {
+    const res = await api.get('/tenants/check-username', {
+      params: { username },
+    });
+    return { success: true, data: res.data.data };
+  } catch (err) {
+    return {
+      success: false,
+      message: err.response?.data?.message || 'Failed to check username availability',
+    };
+  }
+};
+
+
+export const suggestTenantUsername = async (params = {}) => {
+  try {
+    const res = await api.get('/tenants/suggest-username', {
+      params: cleanParams(params),
+    });
+    return { success: true, data: res.data.data };
+  } catch (err) {
+    return {
+      success: false,
+      message: err.response?.data?.message || 'Failed to generate username suggestions',
+    };
+  }
+};

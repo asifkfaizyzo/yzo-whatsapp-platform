@@ -4,15 +4,15 @@ import prisma from "../config/prisma.js";
 
 /**
  * Username rules:
- * - 4 to 30 characters
+ * - 4 to 25 characters
  * - Lowercase letters, numbers, and underscores only
  * - Unique across Tenant and User (SuperAdmin excluded unless includeSuperAdmin)
  * - Case-insensitive (stored lowercase)
  */
 
-export const USERNAME_REGEX = /^[a-z0-9_]{4,30}$/;
+export const USERNAME_REGEX = /^[a-z0-9_]{4,25}$/;
 export const USERNAME_MIN_LENGTH = 4;
-export const USERNAME_MAX_LENGTH = 30;
+export const USERNAME_MAX_LENGTH = 25;
 
 /**
  * Validate username format (no DB check).
@@ -68,7 +68,9 @@ export const isUsernameAvailable = async (username, options = {}) => {
     if (options.excludeAdminId) {
       adminWhere.id = { not: options.excludeAdminId };
     }
-    checks.push(db.superAdmin.findFirst({ where: adminWhere, select: { id: true } }));
+    checks.push(
+      db.superAdmin.findFirst({ where: adminWhere, select: { id: true } }),
+    );
   }
   const found = await Promise.all(checks);
   return found.every((row) => !row);
@@ -146,27 +148,39 @@ export const generateSuggestions = async (
   lastName = "",
   email = "",
 ) => {
-  const first = firstName.toLowerCase().trim().replace(/[^a-z0-9]/g, "");
-  const last = lastName.toLowerCase().trim().replace(/[^a-z0-9]/g, "");
+  const first = firstName
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]/g, "");
+  const last = lastName
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]/g, "");
   const emailPrefix = email
-    ? email.split("@")[0].toLowerCase().replace(/[^a-z0-9_]/g, "")
+    ? email
+        .split("@")[0]
+        .toLowerCase()
+        .replace(/[^a-z0-9_]/g, "")
     : "";
 
   const candidates = [];
   const seen = new Set();
 
   const add = (c) => {
-    const clean = c.toLowerCase().replace(/[^a-z0-9_]/g, "");
+    let clean = c.toLowerCase().replace(/[^a-z0-9_]/g, "");
+    if (clean.length > USERNAME_MAX_LENGTH) {
+      clean = clean.slice(0, USERNAME_MAX_LENGTH);
+    }
     if (clean.length >= USERNAME_MIN_LENGTH && !seen.has(clean)) {
       seen.add(clean);
       candidates.push(clean);
     }
   };
 
-  // ── Priority 1: email prefix ──
+  // Priority 1: email prefix
   if (emailPrefix) add(emailPrefix);
 
-  // ── Priority 2: name combos ──
+  // Priority 2: name combos
   if (first && last) {
     add(`${first}_${last}`);
     add(`${first}${last}`);
@@ -176,14 +190,17 @@ export const generateSuggestions = async (
   if (first) add(first);
   if (last && !first) add(last);
 
-  // ── Priority 3: numeric fallbacks ──
-  const base = first || emailPrefix || last || "user";
+  // Priority 3: numeric fallbacks
+  const base = (first || emailPrefix || last || "user").slice(
+    0,
+    USERNAME_MAX_LENGTH - 4,
+  );
   for (let i = 0; i < 6; i++) {
     add(`${base}_${Math.floor(Math.random() * 90 + 10)}`);
     add(`${base}${Math.floor(Math.random() * 900 + 100)}`);
   }
 
-  // ── Pick first 3 available ──
+  // Pick first 3 available
   const available = [];
   for (const candidate of candidates) {
     if (available.length >= 3) break;
@@ -192,12 +209,16 @@ export const generateSuggestions = async (
     }
   }
 
-  // ── Safety net: if still < 3, brute-force random suffixes ──
+  // Safety net: if still < 3, brute-force random suffixes
   let attempts = 0;
+  const safeBase = (first || emailPrefix || last || "user").slice(
+    0,
+    USERNAME_MAX_LENGTH - 4,
+  );
   while (available.length < 3 && attempts < 30) {
     attempts++;
     const suffix = Math.floor(Math.random() * 9000 + 1000);
-    const candidate = `${base}${suffix}`;
+    const candidate = `${safeBase}${suffix}`.slice(0, USERNAME_MAX_LENGTH);
     if (!seen.has(candidate) && candidate.length >= USERNAME_MIN_LENGTH) {
       seen.add(candidate);
       if (await isUsernameAvailable(candidate)) {

@@ -17,9 +17,16 @@ import { updateOnboardingStep } from "../../../../api/auth";
 import StyledSelect from "../../../../components/common/StyledSelect";
 
 const schema = z.object({
-  phone: z.string().min(10, "Phone number must be at least 10 digits").max(15, "Phone number must be under 15 characters"),
+  phone: z
+    .string()
+    .min(10, "Phone number must be at least 10 digits")
+    .max(15, "Phone number must be under 15 characters"),
   companySize: z.string().min(1, "Team size selection is required"),
-  useCase: z.string().max(500, "Use case must be under 500 characters").optional().or(z.literal("")),
+  useCase: z
+    .string()
+    .max(500, "Use case must be under 500 characters")
+    .optional()
+    .or(z.literal("")),
 });
 
 const SIZES = [
@@ -70,6 +77,20 @@ export default function BusinessDetails({
     try {
       const result = await updateOnboardingStep(5, data);
       if (result.success) {
+        if (result.data?.tenant) {
+          const currentUser = useAuthStore.getState().user;
+          const token = useAuthStore.getState().accessToken;
+          if (currentUser && useAuthStore.getState().login) {
+            useAuthStore.getState().login(
+              {
+                ...currentUser,
+                ...result.data.tenant,
+                onboardingStep: 6,
+              },
+              token,
+            );
+          }
+        }
         onContinue(data);
       } else {
         setError(result.message || "Failed to save business details.");
@@ -87,9 +108,7 @@ export default function BusinessDetails({
         <h2 className="text-[1.3rem] font-bold text-slate-900 tracking-tight">
           {meta.title}
         </h2>
-        <p className="text-[0.78rem] text-slate-400 mt-0.5">
-          {meta.subtitle}
-        </p>
+        <p className="text-[0.78rem] text-slate-400 mt-0.5">{meta.subtitle}</p>
       </div>
 
       <form
@@ -112,7 +131,10 @@ export default function BusinessDetails({
             Business phone <span className="text-red-400">*</span>
           </label>
           <div className="sr-input-wrap relative">
-            <Phone size={16} className="sr-input-icon absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-300 transition-colors duration-200 pointer-events-none" />
+            <Phone
+              size={16}
+              className="sr-input-icon absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-300 transition-colors duration-200 pointer-events-none"
+            />
             <input
               className={`sr-input w-full h-[44px] pl-10 pr-3.5 rounded-xl border bg-white text-[0.875rem] text-slate-900 placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-[#125fe2]/20 focus:border-[#125fe2] transition-all duration-200 ${
                 errors.phone ? "border-red-300" : "border-slate-200"
@@ -154,7 +176,10 @@ export default function BusinessDetails({
             </span>
           </label>
           <div className="sr-input-wrap relative">
-            <MessageSquare size={16} className="sr-input-icon absolute left-3.5 top-3.5 text-slate-300 transition-colors duration-200 pointer-events-none" />
+            <MessageSquare
+              size={16}
+              className="sr-input-icon absolute left-3.5 top-3.5 text-slate-300 transition-colors duration-200 pointer-events-none"
+            />
             <textarea
               className={`sr-input sr-textarea w-full pl-10 pr-3.5 rounded-xl border bg-white text-[0.875rem] text-slate-900 placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-[#125fe2]/20 focus:border-[#125fe2] transition-all duration-200 resize-none ${
                 errors.useCase ? "border-red-300" : "border-slate-200"

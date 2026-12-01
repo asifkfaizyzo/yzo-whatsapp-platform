@@ -440,3 +440,24 @@ export const getUsernameSuggestions = async (firstName, lastName, email) => {
     };
   }
 };
+
+
+// POST /tenant/auth/first-password-change (Admin-created tenants)
+export const firstPasswordChangeTenant = async (currentPassword, newPassword) => {
+  try {
+    const response = await api.post("/auth/first-password-change", {
+      currentPassword,
+      newPassword,
+    });
+    const currentToken = useAuthStore.getState().accessToken;
+    const tenant = response.data.data.tenant;
+    if (tenant) useAuthStore.getState().login(tenant, currentToken);
+    return { success: true, data: response.data };
+  } catch (error) {
+    return {
+      success: false,
+      message: error.response?.data?.message || "Failed to change password",
+      code: error.response?.data?.code || null,
+    };
+  }
+};

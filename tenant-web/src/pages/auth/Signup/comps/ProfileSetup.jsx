@@ -29,7 +29,7 @@ const schema = z.object({
   username: z
     .string()
     .min(4, "Username must be at least 4 characters")
-    .max(30, "Username must be under 30 characters")
+    .max(25, "Username must be under 25 characters")
     .regex(/^[a-z0-9_]+$/, "Lowercase letters, numbers, and underscores only"),
 });
 
@@ -64,10 +64,10 @@ export default function ProfileSetup({
   const [suggestionsLoading, setSuggestionsLoading] = useState(false);
 
   // ── Read tenant from auth store (has email + any OAuth names) ──
-  const tenant = useAuthStore((s) => s.tenant);
-  const storeEmail = tenant?.email || userData?.email || "";
-  const storeFirstName = tenant?.firstName || userData?.firstName || "";
-  const storeLastName = tenant?.lastName || userData?.lastName || "";
+  const storeUser = useAuthStore((s) => s.user || s.tenant);
+  const storeEmail = storeUser?.email || userData?.email || "";
+  const storeFirstName = storeUser?.firstName || userData?.firstName || "";
+  const storeLastName = storeUser?.lastName || userData?.lastName || "";
 
   // ── Derive initial names: OAuth/store first, email-parsed fallback ──
   const initialNames =
@@ -147,7 +147,7 @@ export default function ProfileSetup({
 
   // ── Username duplication check (debounced) ──
   useEffect(() => {
-    if (!username || username.length < 4 || !/^[a-z0-9_]+$/.test(username)) {
+    if (!username || username.length < 4 || username.length > 25 || !/^[a-z0-9_]+$/.test(username)) {
       setUsernameStatus(null);
       return;
     }
@@ -193,6 +193,19 @@ export default function ProfileSetup({
     try {
       const result = await updateOnboardingProfile(data);
       if (result.success) {
+        if (result.data?.tenant) {
+          const currentUser = useAuthStore.getState().user;
+          const token = useAuthStore.getState().accessToken;
+          if (currentUser && useAuthStore.getState().login) {
+            useAuthStore.getState().login(
+              {
+                ...currentUser,
+                ...result.data.tenant,
+              },
+              token,
+            );
+          }
+        }
         onContinue(data);
       } else {
         setError(result.message || "Failed to save profile.");
@@ -289,7 +302,7 @@ export default function ProfileSetup({
               }`}
               type="text"
               placeholder="@user_name"
-              maxLength={20}
+              maxLength={25}
               {...register("username")}
             />
             {usernameStatus && (

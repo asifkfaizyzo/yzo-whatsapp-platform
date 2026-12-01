@@ -11,6 +11,7 @@ const ALLOWED_ROUTES = [
   "/settings/billing",
   "/dashboard/billing",
   "/plans",
+  "/select-plan",
   "/account",
   "/support",
 ];
@@ -74,7 +75,9 @@ export default function ExpiredRouteGuard({ children }) {
 
   // Paused tenants are allowed to browse their dashboard in read-only/paused state without hard redirect
 
-  if (subStatus === "payment_failed") {
+  const normalizedStatus = subStatus?.toUpperCase();
+
+  if (normalizedStatus === "PAYMENT_FAILED") {
     const isAllowed = ALLOWED_ROUTES.some((route) =>
       currentPath.startsWith(route),
     );
@@ -83,12 +86,12 @@ export default function ExpiredRouteGuard({ children }) {
     }
   }
 
-  if (subStatus === "expired") {
+  if (normalizedStatus === "EXPIRED") {
     const isAllowed = ALLOWED_ROUTES.some((route) =>
       currentPath.startsWith(route),
     );
     if (!isAllowed) {
-      return <Navigate to="/plans" replace />;
+      return <Navigate to="/select-plan" replace />;
     }
   }
 
