@@ -16,10 +16,29 @@ import {
   Check,
   Ban,
   Building2,
+  User,
+  MessageSquare,
+  UserPlus,
 } from "lucide-react";
 import CallMessageBubble from "./CallMessageBubble";
 
+
+const parseSharedContact = (text) => {
+  if (!text || typeof text !== "string") return null;
+  if (!text.includes("Contact shared:")) return null;
+  const nameMatch = text.match(/Contact shared:\s*([^\n\r]+)/i);
+  const phoneMatch = text.match(/📞\s*([^\n\r]+)/i);
+  if (nameMatch && phoneMatch) {
+    return {
+      name: nameMatch[1].trim(),
+      phone: phoneMatch[1].trim(),
+    };
+  }
+  return null;
+};
+
 export default function ChatFeed({
+  onStartNewChat,
   chatContainerRef,
   handleScroll,
   loadingMessages,
@@ -237,11 +256,58 @@ export default function ChatFeed({
                 {/* TEXT / INTERACTIVE BODY */}
                 {(msg.type === "TEXT" ||
                   msg.type === "INTERACTIVE_BUTTONS" ||
-                  (!msg.type && msg.text)) && (
-                  <p className="leading-relaxed whitespace-pre-wrap">
-                    {msg.text}
-                  </p>
-                )}
+                  (!msg.type && msg.text)) &&
+                  !parseSharedContact(msg.text) &&
+                  msg.type !== "CONTACT" && (
+                    <p className="leading-relaxed whitespace-pre-wrap">
+                      {msg.text}
+                    </p>
+                  )}
+
+                               {/* SHARED CONTACT CARD (Native WhatsApp Style) */}
+                {(() => {
+                  const shared = parseSharedContact(msg.text);
+                  if (!shared && msg.type !== "CONTACT") return null;
+
+                  const contactName = shared?.name || msg.mediaName || "Contact";
+                  const contactPhone = shared?.phone || msg.text || "";
+
+                  return (
+                    <div className="w-[230px] -mx-1 -mt-1 select-none">
+                                        {/* Avatar & Contact Info */}
+                      <div className="flex items-center gap-2 px-1.5 py-1">
+                        <div className="w-7 h-7 rounded-full bg-[#DFE5E7] flex items-center justify-center shrink-0">
+                          <User size={14} className="text-[#8696A0]" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[12px] font-normal text-[#111B21] leading-none truncate">
+                            {contactName}
+                          </p>
+                          <p className="text-[10.5px] text-[#667781] truncate mt-0.5">
+                            {contactPhone}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Divider */}
+                      <div className="border-t border-[#00000014] -mx-2" />
+
+                      {/* WhatsApp "Chat" Action */}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (onStartNewChat) {
+                            onStartNewChat(contactPhone, contactName);
+                          }
+                        }}
+                        className="w-full py-0.5 text-center text-[12px] leading-tight font-medium text-[#00A884] hover:bg-black/[0.04] active:bg-black/[0.08] transition-colors rounded-b block"
+                      >
+                        Message
+                      </button>
+                    </div>
+                  );
+                })()}
 
                 {/* IMAGE */}
                 {msg.type === "IMAGE" && msg.mediaUrl && (

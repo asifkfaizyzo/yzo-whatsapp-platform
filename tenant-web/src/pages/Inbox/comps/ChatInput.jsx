@@ -7,6 +7,7 @@ import QuickReplyPopover from "./QuickReplyPopover";
 export default function ChatInput({
   handleSendMessage,
   activeChat,
+  isWindowExpired = false,
   handleUpdateStatus,
   stagedQuickReply,
   setStagedQuickReply,
@@ -104,13 +105,16 @@ export default function ChatInput({
 
       {/* Input Row */}
       <div className="flex items-center gap-2">
-        {/* Emoji Picker Button */}
+               {/* Emoji Picker Button */}
         <div className="relative" ref={emojiPickerRef}>
           <button
             type="button"
-            disabled={activeChat.contact?.isBlocked}
+            disabled={
+              activeChat.contact?.isBlocked ||
+              (isWindowExpired && (activeChat.channel === "WHATSAPP" || !activeChat.channel))
+            }
             onClick={() => setShowEmojiPicker((prev) => !prev)}
-            className="text-[#54656F] hover:text-[#075E54] p-2 rounded-full hover:bg-white transition disabled:opacity-50"
+            className="text-[#54656F] hover:text-[#075E54] p-2 rounded-full hover:bg-white transition disabled:opacity-50 disabled:cursor-not-allowed"
             title="Emoji"
           >
             <Smile size={22} />
@@ -183,9 +187,12 @@ export default function ChatInput({
         <div className="relative" ref={attachMenuRef}>
           <button
             type="button"
-            disabled={activeChat.contact?.isBlocked}
+            disabled={
+              activeChat.contact?.isBlocked ||
+              (isWindowExpired && (activeChat.channel === "WHATSAPP" || !activeChat.channel))
+            }
             onClick={() => setShowAttachMenu((prev) => !prev)}
-            className="text-[#54656F] hover:text-[#075E54] p-2 rounded-full hover:bg-white transition disabled:opacity-50"
+            className="text-[#54656F] hover:text-[#075E54] p-2 rounded-full hover:bg-white transition disabled:opacity-50 disabled:cursor-not-allowed"
             title="Attach"
           >
             <Paperclip size={20} className="rotate-45" />
@@ -271,12 +278,17 @@ export default function ChatInput({
               placeholder={
                 activeChat.contact?.isBlocked
                   ? "Cannot send messages to a blocked contact"
-                  : ["RESOLVED", "CLOSED"].includes(activeChat.status)
-                    ? "Type a message to reopen chat... (or type / for quick replies)"
-                    : "Type a message (or type / for quick replies)"
+                  : isWindowExpired && (activeChat.channel === "WHATSAPP" || !activeChat.channel)
+                    ? "24-hour window closed. Send a WhatsApp Template to message this contact."
+                    : ["RESOLVED", "CLOSED"].includes(activeChat.status)
+                      ? "Type a message to reopen chat... (or type / for quick replies)"
+                      : "Type a message (or type / for quick replies)"
               }
               value={typedMessage}
-              disabled={activeChat.contact?.isBlocked}
+              disabled={
+                activeChat.contact?.isBlocked ||
+                (isWindowExpired && (activeChat.channel === "WHATSAPP" || !activeChat.channel))
+              }
               onKeyDown={(e) => {
                 if (showQuickReplyPopover && filteredQuickReplies.length > 0) {
                   if (e.key === "ArrowDown") {
@@ -412,8 +424,11 @@ export default function ChatInput({
           <button
             type="button"
             onClick={handleStartRecording}
-            disabled={activeChat.contact?.isBlocked}
-            className="w-11 h-11 rounded-full bg-[#075E54] hover:bg-[#064E47] text-white shrink-0 flex items-center justify-center shadow-md hover:shadow-lg transition duration-150 disabled:opacity-50"
+            disabled={
+              activeChat.contact?.isBlocked ||
+              (isWindowExpired && (activeChat.channel === "WHATSAPP" || !activeChat.channel))
+            }
+            className="w-11 h-11 rounded-full bg-[#075E54] hover:bg-[#064E47] text-white shrink-0 flex items-center justify-center shadow-md hover:shadow-lg transition duration-150 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Mic size={18} />
           </button>

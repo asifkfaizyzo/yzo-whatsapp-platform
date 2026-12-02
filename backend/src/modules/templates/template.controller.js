@@ -247,8 +247,36 @@ export const createTemplate = async (req, res) => {
       }
     }
 
-    // Check tenant WhatsApp credentials
-    if (!tenant.whatsappWabaId || !tenant.whatsappAccessToken) {
+      // Check tenant WhatsApp credentials (support flat, relational, and nested properties)
+    const wabaId =
+      tenant?.whatsappWabaId ||
+      tenant?.wabaId ||
+      tenant?.whatsapp?.wabaId ||
+      tenant?.whatsapp?.whatsappWabaId;
+
+    const accessToken =
+      tenant?.whatsappAccessToken ||
+      tenant?.accessToken ||
+      tenant?.whatsapp?.accessToken ||
+      tenant?.whatsapp?.whatsappAccessToken;
+
+    const phoneNumberId =
+      tenant?.whatsappPhoneNumberId ||
+      tenant?.phoneNumberId ||
+      tenant?.whatsapp?.phoneNumberId ||
+      tenant?.whatsapp?.whatsappPhoneNumberId;
+
+    const effectiveTenant = {
+      ...tenant,
+      whatsappWabaId: wabaId,
+      wabaId,
+      whatsappAccessToken: accessToken,
+      accessToken,
+      whatsappPhoneNumberId: phoneNumberId,
+      phoneNumberId,
+    };
+
+    if (!wabaId || !accessToken) {
       if (uploadedFile) await safeDeleteFile(uploadedFile.path);
       return res.status(400).json({
         success: false,
@@ -258,8 +286,10 @@ export const createTemplate = async (req, res) => {
       });
     }
 
+
     // ── Clean template name ────────────────────────────────────
     const cleanName = name.toLowerCase().replace(/[^a-z0-9_]/g, "_");
+
 
     // ── Check if a template with the same name + language already exists ──
     const existingTemplate = await prisma.template.findUnique({
@@ -272,6 +302,7 @@ export const createTemplate = async (req, res) => {
       },
     });
 
+
     if (existingTemplate && existingTemplate.status !== "DELETED") {
       if (uploadedFile) await safeDeleteFile(uploadedFile.path);
       return res.status(409).json({
@@ -280,9 +311,11 @@ export const createTemplate = async (req, res) => {
       });
     }
 
+
     // ── Upload media to Meta (if needed) ─────────────────────
     let headerMediaHandle = null;
     let headerMediaUrl = null;
+
 
     if (MEDIA_HEADER_TYPES.includes(headerType)) {
       if (process.env.MOCK_WHATSAPP === "true") {
@@ -293,7 +326,7 @@ export const createTemplate = async (req, res) => {
       } else {
         try {
           headerMediaHandle = await uploadMediaToMeta(
-            tenant,
+            effectiveTenant,
             uploadedFile.path,
             uploadedFile.mimetype,
           );
@@ -307,15 +340,18 @@ export const createTemplate = async (req, res) => {
         }
       }
 
+
       // Store the local file path for preview/download purposes
       headerMediaUrl = uploadedFile.path.replace(/\\/g, "/");
     }
+
 
     // Sanitize bodyText (convert literal \n if copy-pasted into real line breaks)
     const sanitizedBodyText = (bodyText || "")
       .replace(/\\n/g, "\n")
       .replace(/\\r/g, "")
       .trim();
+
 
     // ── Build Meta components array ───────────────────────────
     const { components, validationError } = buildTemplateComponents({
@@ -328,14 +364,17 @@ export const createTemplate = async (req, res) => {
       buttons,
     });
 
+
     if (validationError) {
       if (uploadedFile) await safeDeleteFile(uploadedFile.path);
       return res.status(400).json({ success: false, message: validationError });
     }
 
+
     // ── Submit to Meta ────────────────────────────────────────
     let metaTemplateId = null;
     let initialStatus = "PENDING";
+
 
     if (process.env.MOCK_WHATSAPP === "true") {
       console.log(
@@ -345,7 +384,7 @@ export const createTemplate = async (req, res) => {
       initialStatus = "APPROVED";
     } else {
       try {
-        const metaRes = await submitMetaTemplate(tenant, {
+        const metaRes = await submitMetaTemplate(effectiveTenant, {
           name: cleanName,
           category,
           language,
@@ -460,12 +499,33 @@ export const createTemplate = async (req, res) => {
 // ─────────────────────────────────────────────────────────────
 // Core helper: Sync templates from Meta for a given tenant object
 // ─────────────────────────────────────────────────────────────
-export const performTemplateSync = async (tenant) => {
-  if (!tenant.whatsappWabaId || !tenant.whatsappAccessToken) {
+  export const performTemplateSync = async (tenant) => {
+  const wabaId =
+    tenant?.whatsappWabaId ||
+    tenant?.wabaId ||
+    tenant?.whatsapp?.wabaId ||
+    tenant?.whatsapp?.whatsappWabaId;
+
+  const accessToken =
+    tenant?.whatsappAccessToken ||
+    tenant?.accessToken ||
+    tenant?.whatsapp?.accessToken ||
+    tenant?.whatsapp?.whatsappAccessToken;
+
+  const effectiveTenant = {
+    ...tenant,
+    whatsappWabaId: wabaId,
+    wabaId,
+    whatsappAccessToken: accessToken,
+    accessToken,
+  };
+
+  if (!wabaId || !accessToken) {
     throw new Error(
       "WhatsApp Business Credentials are not configured in settings.",
     );
   }
+
 
   if (process.env.MOCK_WHATSAPP === "true") {
     console.log(
@@ -477,7 +537,8 @@ export const performTemplateSync = async (tenant) => {
     return localTemplates;
   }
 
-  const metaTemplates = await fetchMetaTemplates(tenant);
+
+  const metaTemplates = await fetchMetaTemplates(effectiveTenant);
   const synced = [];
   const now = new Date();
 
@@ -670,16 +731,32 @@ export const deleteTemplate = async (req, res) => {
         .json({ success: false, message: "Template not found." });
     }
 
-    // Attempt to delete on Meta
+     // Attempt to delete on Meta
     const tenant = req.tenant;
+    const wabaId =
+      tenant?.whatsappWabaId ||
+      tenant?.wabaId ||
+      tenant?.whatsapp?.wabaId;
+    const accessToken =
+      tenant?.whatsappAccessToken ||
+      tenant?.accessToken ||
+      tenant?.whatsapp?.accessToken;
+
     if (
       process.env.MOCK_WHATSAPP !== "true" &&
       template.metaTemplateId &&
-      tenant.whatsappWabaId &&
-      tenant.whatsappAccessToken
+      wabaId &&
+      accessToken
     ) {
       try {
-        await deleteMetaTemplate(tenant, template.name);
+        await deleteMetaTemplate(
+          {
+            ...tenant,
+            whatsappWabaId: wabaId,
+            whatsappAccessToken: accessToken,
+          },
+          template.name,
+        );
       } catch (err) {
         console.warn(
           "Meta API deletion failed (may already be deleted on Meta):",

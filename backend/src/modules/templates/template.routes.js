@@ -16,18 +16,28 @@ const router = express.Router();
 // Fetching templates is allowed for both tenants and agent users
 router.get("/", verifyTenantOrUser, checkSubscriptionAccess, getTemplates);
 
-// Restrict creation, sync, and deletion to Tenant Admins
+// Creation, sync, and deletion allowed for both Tenant Admins and Agents (Users)
 // templateUpload.single('headerMedia') handles multipart/form-data for media header types.
 // For NONE / TEXT / LOCATION, no file is expected and req.file will simply be undefined.
 router.post(
   "/create",
-  verifyTenant,
+  verifyTenantOrUser,
   checkSubscriptionAccess,
   templateUpload.single("headerMedia"),
   createTemplate,
 );
 
-router.post("/sync", verifyTenant, checkSubscriptionAccess, syncTemplates);
-router.delete("/:id", verifyTenant, checkSubscriptionAccess, deleteTemplate);
+router.post(
+  "/sync",
+  verifyTenantOrUser,
+  checkSubscriptionAccess,
+  syncTemplates,
+);
+router.delete(
+  "/:id",
+  verifyTenantOrUser,
+  checkSubscriptionAccess,
+  deleteTemplate,
+);
 
 export default router;

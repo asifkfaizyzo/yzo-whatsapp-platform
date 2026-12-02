@@ -226,14 +226,14 @@ export default function Sidebar({ userRole, tenantStatus = "APPROVED" }) {
       label: "Broadcasts",
       path: "/dashboard/broadcasts",
       icon: <Megaphone size={20} />,
-      adminOnly: true,
+      adminOnly: false,
       restrictedForPending: true,
     },
     {
       label: "Templates",
       path: "/dashboard/templates",
       icon: <FileCode size={20} />,
-      adminOnly: true,
+      adminOnly: false,
       restrictedForPending: true,
     },
     {

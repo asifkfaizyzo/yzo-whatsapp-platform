@@ -215,11 +215,13 @@ export default function ChatHeader({
           <div className="flex items-center justify-center py-1.5 bg-[#ECE5DD] shrink-0">
             <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-50 border border-amber-200/80 rounded-lg text-[10px] font-medium text-amber-900 shadow-xs">
               <AlertTriangle size={12} className="text-amber-600 shrink-0" />
-              <span>
+                <span>
                 {activeChat.channel === "MESSENGER" ||
                 activeChat.channel === "INSTAGRAM"
                   ? "Standard 24h window has ended. Responses will use 7-day Human Agent window."
-                  : "It has been more than 24 hours since customer messaged. You can only respond using a Template."}
+                  : !activeChat.incomingAt
+                    ? "To start a conversation with this contact, send an approved WhatsApp Template."
+                    : "It has been more than 24 hours since customer messaged. You can only respond using a Template."}
               </span>
             </div>
           </div>

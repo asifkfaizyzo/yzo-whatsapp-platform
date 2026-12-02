@@ -133,13 +133,23 @@ export const verifyTenantOrUser = async (req, res, next) => {
         });
       }
 
-      if (tenantRow.status === "BLOCKED") {
+            if (tenantRow.status === "BLOCKED") {
         return res.status(403).json({
           success: false,
           message: "Tenant account is blocked",
         });
       }
 
+      const tenant = {
+        ...tenantRow,
+        ...tenantRow.auth,
+        ...tenantRow.whatsapp,
+        ...tenantRow.social,
+        ...tenantRow.zoho,
+        ...tenantRow.subscription,
+      };
+
+      req.tenant = tenant;
       req.user = user;
       req.tenantId = user.tenantId;
       req.userType = "USER";

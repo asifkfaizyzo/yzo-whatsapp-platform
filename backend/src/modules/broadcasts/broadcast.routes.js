@@ -40,29 +40,34 @@ router.get(
   exportBroadcastRecipients,
 );
 
-// Actions restricted to Tenant Admins
-router.post("/launch", verifyTenant, checkSubscriptionAccess, launchBroadcast);
+// Actions allowed for both Tenant Admins and Agents (Users)
+router.post(
+  "/launch",
+  verifyTenantOrUser,
+  checkSubscriptionAccess,
+  launchBroadcast,
+);
 router.post(
   "/:id/cancel",
-  verifyTenant,
+  verifyTenantOrUser,
   checkSubscriptionAccess,
   cancelBroadcast,
 );
 router.post(
   "/:id/pause",
-  verifyTenant,
+  verifyTenantOrUser,
   checkSubscriptionAccess,
   pauseBroadcast,
 );
 router.post(
   "/:id/resume",
-  verifyTenant,
+  verifyTenantOrUser,
   checkSubscriptionAccess,
   resumeBroadcast,
 );
 router.post(
   "/:id/retry-failed",
-  verifyTenant,
+  verifyTenantOrUser,
   checkSubscriptionAccess,
   retryFailedBroadcast,
 );
