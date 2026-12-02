@@ -52,8 +52,10 @@ export const is24hExpired = (chat) => {
   // Pick the newest incoming message timestamp first, fallback to chat.incomingAt
   const lastCustomerMsgTime = lastInboundMsg?.createdAt || chat.incomingAt;
 
-  // If customer has never messaged, don't expire
-  if (!lastCustomerMsgTime) return false;
+  // If customer has never messaged on WhatsApp, window is closed (Meta requires a Template first)
+  if (!lastCustomerMsgTime) {
+    return !chat.channel || chat.channel === "WHATSAPP";
+  }
 
   const elapsed = Date.now() - new Date(lastCustomerMsgTime).getTime();
   const TWENTY_FOUR_HOURS = 24 * 60 * 60 * 1000;

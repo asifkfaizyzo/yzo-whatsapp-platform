@@ -24,6 +24,22 @@ import pushService, {
 const CLOSED_STATUSES = ["RESOLVED", "CLOSED"];
 
 // ─────────────────────────────────────────────────────────────
+// VALIDATE WHATSAPP 24-HOUR CUSTOMER SERVICE WINDOW
+// ─────────────────────────────────────────────────────────────
+const isWhatsApp24hExpired = async (conversationId, incomingAt) => {
+  const lastInbound = await prisma.message.findFirst({
+    where: { conversationId, direction: "INBOUND" },
+    orderBy: { createdAt: "desc" },
+    select: { createdAt: true },
+  });
+
+  const lastCustomerTime = lastInbound?.createdAt || incomingAt;
+  if (!lastCustomerTime) return true; // Customer never messaged → must use Template
+
+  const elapsed = Date.now() - new Date(lastCustomerTime).getTime();
+  return elapsed > 24 * 60 * 60 * 1000;
+};
+// ─────────────────────────────────────────────────────────────
 // PUSH NOTIFICATION TO ASSIGNED AGENT
 // ─────────────────────────────────────────────────────────────
 const sendPushToAssignedAgent = async (
@@ -653,12 +669,25 @@ export const sendMessageService = async ({
   });
   Object.assign(tenant, tenant?.whatsapp, tenant?.social);
 
-  // ── 2. Get or create conversation early for channel context ──
+    // ── 2. Get or create conversation early for channel context ──
   const conversation = await getOrCreateConversation(
     contactId,
     tenantId,
     contact.channel || "WHATSAPP",
   );
+
+  // ── Enforce WhatsApp 24-hour Customer Service Window ─────────
+  if (conversation.channel === "WHATSAPP" || !conversation.channel) {
+    const expired = await isWhatsApp24hExpired(
+      conversation.id,
+      conversation.incomingAt,
+    );
+    if (expired) {
+      throw new Error(
+        "24-hour customer service window has expired. You can only send approved WhatsApp Templates to this contact.",
+      );
+    }
+  }
 
   let waMessageId = null;
   let msgStatus = "sent";
@@ -861,13 +890,27 @@ export const sendMediaMessageService = async ({
     where: { id: conversationId },
   });
 
-  if (
+    if (
     !conversation ||
     conversation.tenantId !== tenantId ||
     conversation.contactId !== contactId
   ) {
     if (fs.existsSync(file.path)) fs.unlinkSync(file.path);
     throw new Error("Conversation not found or unauthorized");
+  }
+
+  // ── Enforce WhatsApp 24-hour Customer Service Window ─────────
+  if (conversation.channel === "WHATSAPP" || !conversation.channel) {
+    const expired = await isWhatsApp24hExpired(
+      conversation.id,
+      conversation.incomingAt,
+    );
+    if (expired) {
+      if (fs.existsSync(file.path)) fs.unlinkSync(file.path);
+      throw new Error(
+        "24-hour customer service window has expired. You can only send approved WhatsApp Templates to this contact.",
+      );
+    }
   }
 
   const tenant = await prisma.tenant.findUnique({

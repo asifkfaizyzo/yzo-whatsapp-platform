@@ -112,8 +112,6 @@ export default function MainLayout() {
 
       // Role-based Route Protection
       const adminOnlyPaths = [
-        "/dashboard/broadcasts",
-        "/dashboard/templates",
         "/dashboard/team",
         "/dashboard/reports",
       ];

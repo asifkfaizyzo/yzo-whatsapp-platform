@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useAuthStore } from "../../store/useAuthStore";
 import { useToast } from "../../context/ToastContext";
-import { getContacts } from "../../api/contact";
+import { getContacts,createContact } from "../../api/contact";
 import { createConversation } from "../../api/conversation";
 
 // Phase 1 — shared utils
@@ -225,7 +225,7 @@ export default function InboxPage() {
     [activeChatId, setSearchParams, qr],
   );
 
-  // ── New Chat ──
+    // ── New Chat ──
   const handleSelectContactForChat = async (contactId) => {
     const res = await createConversation(contactId);
     if (res.success) {
@@ -235,6 +235,54 @@ export default function InboxPage() {
       setSearchParams({ filter, conversationId: res.data.id });
     } else {
       toast.error("Could not start chat: " + res.message);
+    }
+  };
+
+    // Resolves a shared contact's phone, auto-creates contact if needed, and opens the conversation
+  const handleStartChatWithPhone = async (rawPhone, rawName) => {
+    if (!rawPhone) return;
+    const clean = rawPhone.replace(/\D/g, "");
+
+    // 1. Check if conversation already exists in current inbox list
+    const existing = conv.chats.find((c) => {
+      const p = (c.contact?.phone || "").replace(/\D/g, "");
+      return p && (p === clean || clean.endsWith(p) || p.endsWith(clean));
+    });
+
+    if (existing) {
+      handleSelectChat(existing.id);
+      return;
+    }
+
+    try {
+      // 2. Search existing CRM contacts by phone
+      const res = await getContacts(1, 10, clean);
+      const contacts = res?.data?.contacts || [];
+      let matched = contacts.find((c) => {
+        const p = (c.phone || "").replace(/\D/g, "");
+        return p && (p === clean || clean.endsWith(p) || p.endsWith(clean));
+      });
+
+      // 3. Auto-create contact in CRM if it does not exist
+      if (!matched) {
+        const created = await createContact({
+          name: rawName || clean,
+          phone: clean,
+        });
+        if (created.success && created.data) {
+          matched = created.data;
+        }
+      }
+
+      // 4. Open chat for the contact
+      if (matched?.id) {
+        await handleSelectContactForChat(matched.id);
+      } else {
+        setModalSearch(rawPhone);
+        setShowNewChatModal(true);
+      }
+    } catch (err) {
+      toast.error("Could not start conversation for this contact");
     }
   };
 
@@ -357,6 +405,7 @@ export default function InboxPage() {
             />
 
             <ChatFeed
+              onStartNewChat={handleStartChatWithPhone}
               chatContainerRef={chatContainerRef}
               handleScroll={handleScroll}
               loadingMessages={msgs.loadingMessages}
@@ -384,6 +433,7 @@ export default function InboxPage() {
             <ChatInput
               handleSendMessage={handleSubmitMessage}
               activeChat={activeChat}
+              isWindowExpired={is24hExpired(activeChat)}
               handleUpdateStatus={conv.handleUpdateStatus}
               stagedQuickReply={qr.stagedQuickReply}
               setStagedQuickReply={qr.setStagedQuickReply}
