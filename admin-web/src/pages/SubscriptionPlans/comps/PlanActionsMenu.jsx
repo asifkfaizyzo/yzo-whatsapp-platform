@@ -2,15 +2,8 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import {
-  MoreHorizontal,
-  Edit3,
-  Power,
-  Trash2,
-  Copy,
-  Archive,
-  Lock,
-} from 'lucide-react';
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
+import { faEllipsis, faPenToSquare, faPowerOff, faTrashCan, faCopy, faBoxArchive, faLock } from '@fortawesome/free-solid-svg-icons';
 
 export const PlanActionsMenu = ({
   plan,
@@ -29,11 +22,18 @@ export const PlanActionsMenu = ({
   const isInactive = plan.status === 'INACTIVE';
   const isArchived = plan.status === 'ARCHIVED';
 
+  const hasSubscribers = Boolean(
+    (plan.activeSubscribers && plan.activeSubscribers > 0) ||
+    plan.locks?.editLocked ||
+    (plan.locks?.liveSubscriptions && plan.locks.liveSubscriptions > 0) ||
+    plan.hasHistory
+  );
+
   const computePosition = useCallback(() => {
     if (!buttonRef.current) return null;
     const rect = buttonRef.current.getBoundingClientRect();
     const menuWidth = 208;
-    const estimatedHeight = isArchived ? 110 : 210;
+    const estimatedHeight = isArchived ? 100 : hasSubscribers ? 165 : 200;
     const spaceBelow = window.innerHeight - rect.bottom;
     const openUpward =
       spaceBelow < estimatedHeight && rect.top > estimatedHeight;
@@ -46,7 +46,7 @@ export const PlanActionsMenu = ({
       ),
       openUpward,
     };
-  }, [isArchived]);
+  }, [isArchived, hasSubscribers]);
 
   const handleToggle = (e) => {
     e.stopPropagation();
@@ -107,7 +107,7 @@ export const PlanActionsMenu = ({
         }`}
         title="Plan Actions"
       >
-        <MoreHorizontal className="w-4 h-4" />
+        <FontAwesomeIcon icon={faEllipsis} className="w-4 h-4" />
       </button>
 
       {typeof document !== 'undefined' &&
@@ -149,7 +149,7 @@ export const PlanActionsMenu = ({
                       }}
                       className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold text-slate-700 hover:bg-[#125FE2]/8 hover:text-[#125FE2] flex items-center gap-2.5 transition-colors cursor-pointer"
                     >
-                      <Edit3 className="w-3.5 h-3.5 text-[#125FE2]" />
+                      <FontAwesomeIcon icon={faPenToSquare} className="w-3.5 h-3.5 text-[#125FE2]" />
                       <span>Edit Plan</span>
                     </button>
                   )}
@@ -163,7 +163,7 @@ export const PlanActionsMenu = ({
                       }}
                       className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold text-slate-700 hover:bg-violet-50 hover:text-violet-700 flex items-center gap-2.5 transition-colors cursor-pointer"
                     >
-                      <Copy className="w-3.5 h-3.5 text-violet-600" />
+                      <FontAwesomeIcon icon={faCopy} className="w-3.5 h-3.5 text-violet-600" />
                       <span>Duplicate / Clone</span>
                     </button>
                   )}
@@ -184,13 +184,20 @@ export const PlanActionsMenu = ({
                           : 'text-emerald-700 hover:bg-emerald-50'
                       }`}
                     >
-                      <Power
+                      <FontAwesomeIcon
+                        icon={faPowerOff}
                         className={`w-3.5 h-3.5 ${
                           isActive ? 'text-amber-600' : 'text-emerald-600'
                         }`}
                       />
                       <span>
-                        {isActive ? 'Deprecate Plan' : 'Reactivate Plan'}
+                        {isActive
+                          ? hasSubscribers
+                            ? 'Deprecate Plan'
+                            : 'Deactivate Plan'
+                          : hasSubscribers
+                          ? 'Reactivate Plan'
+                          : 'Activate Plan'}
                       </span>
                     </button>
 
@@ -203,15 +210,15 @@ export const PlanActionsMenu = ({
                         }}
                         className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold text-violet-700 hover:bg-violet-50 flex items-center gap-2.5 transition-colors cursor-pointer"
                       >
-                        <Archive className="w-3.5 h-3.5 text-violet-600" />
+                        <FontAwesomeIcon icon={faBoxArchive} className="w-3.5 h-3.5 text-violet-600" />
                         <span>Archive Plan</span>
                       </button>
                     )}
                   </div>
                 )}
 
-                {/* Destructive Action */}
-                {!isArchived && (
+                {/* Destructive Action (Only available if plan has NO active subscribers or history) */}
+                {!isArchived && !hasSubscribers && onDelete && (
                   <div className="px-1.5 py-1">
                     <button
                       type="button"
@@ -221,7 +228,7 @@ export const PlanActionsMenu = ({
                       }}
                       className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-2.5 transition-colors cursor-pointer"
                     >
-                      <Trash2 className="w-3.5 h-3.5 text-rose-500" />
+                      <FontAwesomeIcon icon={faTrashCan} className="w-3.5 h-3.5 text-rose-500" />
                       <span>Delete Plan</span>
                     </button>
                   </div>

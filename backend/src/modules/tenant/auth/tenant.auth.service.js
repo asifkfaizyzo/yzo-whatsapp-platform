@@ -40,6 +40,7 @@ import { createAuditLog } from "../../audit/audit.service.js";
 import { createSuperAdminNotification } from "../../superadmin-notifications/superadminNotification.service.js";
 import { emitToSuperAdmin } from "../../../lib/socket.js";
 import { getSetupStatus } from "./tenant.setup.service.js";
+import { formatPendingPlan } from "../plans/tenant.plans.service.js";
 import { AuthError } from "../../../lib/access/access.errors.js";
 import {
   ONBOARDING,
@@ -118,6 +119,17 @@ const SUBSCRIPTION_INCLUDE = {
       autopayStatus: true,
       cancelRequestedAt: true,
       dataDeletionDate: true,
+      pendingPlanId: true,
+      pendingBillingCycle: true,
+      pendingPlanAssignedAt: true,
+      pendingPlan: {
+        select: {
+          id: true,
+          name: true,
+          planType: true,
+          status: true,
+        },
+      },
       plan: {
         select: {
           id: true,
@@ -175,6 +187,8 @@ const sanitizeTenant = (tenant) => {
     autopayStatus: sub?.autopayStatus || "NOT_APPLICABLE",
     cancelRequestedAt: sub?.cancelRequestedAt || null,
     dataDeletionDate: sub?.dataDeletionDate || null,
+    // Only while the staged plan is ACTIVE (see formatPendingPlan).
+    pendingPlan: formatPendingPlan(sub),
   };
 
   Object.assign(safe, summary);

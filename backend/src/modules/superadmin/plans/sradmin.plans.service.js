@@ -184,10 +184,10 @@ const AUDITED_PLAN_FIELDS = [
   "name",
   "description",
   "planType",
+  "isPromo",
   "visibility",
   "sortOrder",
   "badgeText",
-  "customTenantId",
   "monthlyPrice",
   "quarterlyPrice",
   "annualPrice",
@@ -288,48 +288,23 @@ function assertNotArchived(plan, what) {
 
 
 /**
- * PL6: the target tenant of a CUSTOM plan must exist and must not be deleted.
- */
-export async function assertTargetTenantLive(tenantId, db = prisma) {
-  const tenant = await db.tenant.findUnique({
-    where: { id: tenantId },
-    select: { id: true, accountStatus: true },
-  });
-  if (!tenant) {
-    throw refuse(404, "TENANT_NOT_FOUND", "Tenant not found for customTenantId");
-  }
-  if (tenant.accountStatus === "DELETED") {
-    throw refuse(
-      409,
-      "TENANT_NOT_LIVE",
-      "The target tenant has been deleted. A CUSTOM plan cannot be created for it."
-    );
-  }
-}
-
-
-
-/**
  * Cross-field business rules. Runs against the FINAL (merged) plan state.
  * All prices are integer paise.
  */
 function assertPlanRules(p) {
   if (p.planType === "CUSTOM") {
-    if (!p.customTenantId) {
-      throw new HttpError(400, "customTenantId is required for CUSTOM plans");
+    if (p.visibility !== "HIDDEN") {
+      throw new HttpError(400, "CUSTOM plans must have visibility HIDDEN");
     }
-    if (p.visibility !== "ADMIN_ONLY") {
-      throw new HttpError(400, "CUSTOM plans must have visibility ADMIN_ONLY");
+    if (p.isPromo) {
+      throw new HttpError(400, "CUSTOM plans cannot be marked as promotional (isPromo must be false)");
     }
     if (p.hasTrial) {
       throw new HttpError(400, "CUSTOM plans cannot offer a trial (they are admin-assigned)");
     }
   } else {
-    if (p.customTenantId) {
-      throw new HttpError(400, "customTenantId is only allowed for CUSTOM plans");
-    }
     if (!(p.monthlyPrice > 0)) {
-      throw new HttpError(400, "monthlyPrice must be greater than 0 for REGULAR/PROMO plans");
+      throw new HttpError(400, "monthlyPrice must be greater than 0 for REGULAR plans");
     }
     if (p.quarterlyPrice != null && !(p.quarterlyPrice > 0)) {
       throw new HttpError(400, "quarterlyPrice must be greater than 0 when set");
@@ -338,8 +313,6 @@ function assertPlanRules(p) {
       throw new HttpError(400, "annualPrice must be greater than 0 when set");
     }
   }
-
-
 
   if (p.originalPrice != null && !(p.originalPrice > p.monthlyPrice)) {
     throw new HttpError(
@@ -397,7 +370,7 @@ export const listPlansService = async (filters = {}) => {
   else if (!filters.includeArchived) where.status = { not: "ARCHIVED" };
   if (filters.planType) where.planType = filters.planType;
   if (filters.visibility) where.visibility = filters.visibility;
-  if (filters.customTenantId) where.customTenantId = filters.customTenantId;
+  if (filters.isPromo !== undefined) where.isPromo = filters.isPromo;
   if (filters.search) where.name = { contains: filters.search, mode: "insensitive" };
 
 
@@ -450,6 +423,7 @@ export const createPlanService = async (input) => {
 
 
 
+
   let sortOrder = input.sortOrder;
   if (sortOrder === undefined) {
     const agg = await prisma.subscriptionPlan.aggregate({ _max: { sortOrder: true } });
@@ -458,14 +432,15 @@ export const createPlanService = async (input) => {
 
 
 
+
   const data = {
     name: input.name,
     description: input.description ?? null,
     planType,
-    visibility: input.visibility ?? (planType === "CUSTOM" ? "ADMIN_ONLY" : "PUBLIC"),
+    isPromo: planType === "CUSTOM" ? false : Boolean(input.isPromo),
+    visibility: input.visibility ?? (planType === "CUSTOM" ? "HIDDEN" : "PUBLIC"),
     sortOrder,
     badgeText: input.badgeText ?? null,
-    customTenantId: input.customTenantId ?? null,
     monthlyPrice: input.monthlyPrice,
     quarterlyPrice: input.quarterlyPrice ?? null,
     annualPrice: input.annualPrice ?? null,
@@ -478,9 +453,9 @@ export const createPlanService = async (input) => {
 
 
 
+
   assertPlanRules(data);
   assertOfferInFuture(data.offerValidUntil);
-  if (planType === "CUSTOM") await assertTargetTenantLive(data.customTenantId);
 
 
 
@@ -751,27 +726,10 @@ export const deletePlanService = async (id) => {
 
 
 /**
- * Called when a tenant is DELETED: its CUSTOM plans are archived automatically
- * (no live-subscriber guard, since the tenant's own access is already gone).
- * Pass the delete transaction as `db` so it commits atomically with the delete.
+ * Called when a tenant is DELETED.
+ * CUSTOM plans are now reusable templates, not bound to a specific tenant ID,
+ * so they are never deleted or archived on tenant deletion.
  */
-export async function archiveCustomPlansForTenant(
-  tenantId,
-  { actorId = null } = {},
-  db = prisma,
-  now = new Date()
-) {
-  const plans = await db.subscriptionPlan.findMany({
-    where: { planType: "CUSTOM", customTenantId: tenantId, status: { not: "ARCHIVED" } },
-    select: { id: true, name: true },
-  });
-  if (!plans.length) return [];
-
-
-
-  await db.subscriptionPlan.updateMany({
-    where: { id: { in: plans.map((p) => p.id) } },
-    data: { status: "ARCHIVED", archivedAt: now, archivedBy: actorId },
-  });
-  return plans;
+export async function archiveCustomPlansForTenant() {
+  return [];
 }

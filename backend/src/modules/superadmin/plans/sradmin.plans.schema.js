@@ -9,8 +9,8 @@ import {
 } from "../../../lib/entitlements/registry.js";
 
 
-export const PLAN_TYPES = ["REGULAR", "CUSTOM", "PROMO"];
-export const PLAN_VISIBILITIES = ["PUBLIC", "HIDDEN_LINK_ONLY", "ADMIN_ONLY"];
+export const PLAN_TYPES = ["REGULAR", "CUSTOM"];
+export const PLAN_VISIBILITIES = ["PUBLIC", "HIDDEN"];
 export const PLAN_STATUSES = ["ACTIVE", "INACTIVE", "ARCHIVED"];
 // INACTIVE is stored and sent as-is; the admin UI shows it as "Deprecated".
 export const PLAN_STATUS_LABELS = Object.freeze({
@@ -99,6 +99,7 @@ const isoDate = z.iso
 const planFields = {
   name: z.string().trim().min(2).max(60),
   description: z.string().trim().max(2000).nullable(),
+  isPromo: z.boolean().default(false),
   visibility: z.enum(PLAN_VISIBILITIES),
   sortOrder: z.number().int().min(0).max(100000),
   badgeText: z.string().trim().min(1).max(40).nullable(),
@@ -114,13 +115,13 @@ const planFields = {
 
 
 // ── Create ──
-// planType + customTenantId are only settable here (immutable afterwards).
+// planType is only settable here (immutable afterwards).
 // New plans are always created ACTIVE; status changes go through toggle-status / archive.
 export const createPlanSchema = z
   .object({
     name: planFields.name,
     planType: z.enum(PLAN_TYPES).optional(),
-    customTenantId: z.string().trim().min(1).nullable().optional(),
+    isPromo: planFields.isPromo.optional(),
     monthlyPrice: planFields.monthlyPrice,
     description: planFields.description.optional(),
     visibility: planFields.visibility.optional(),
@@ -175,7 +176,10 @@ export const listPlansQuerySchema = z.strictObject({
   status: z.enum(PLAN_STATUSES).optional(),
   planType: z.enum(PLAN_TYPES).optional(),
   visibility: z.enum(PLAN_VISIBILITIES).optional(),
-  customTenantId: z.string().trim().min(1).optional(),
+  isPromo: z
+    .enum(["true", "false"])
+    .transform((v) => v === "true")
+    .optional(),
   search: z.string().trim().max(100).optional(),
   includeArchived: z
     .enum(["true", "false"])

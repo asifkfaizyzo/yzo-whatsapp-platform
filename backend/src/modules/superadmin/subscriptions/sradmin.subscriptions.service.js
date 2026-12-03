@@ -28,7 +28,7 @@ import {
   fulfillPayment,
   topUpProblem,
 } from "../../../lib/fulfillment/fulfillment.service.js";
-import { extractAddOnUnits } from "../../../lib/billingPeriod.js";
+import { extractAddOnUnits, addCycleDuration } from "../../../lib/billingPeriod.js";
 import { ENTITLEMENT_REGISTRY, getDefaultEntitlements } from "../../../lib/entitlements/registry.js";
 import { resolveAllEntitlements } from "../../../lib/entitlements/entitlement.service.js";
 import { getUsageSummary, grantCredits } from "../../../lib/entitlements/usage.service.js";
@@ -77,7 +77,6 @@ const PLAN_SELECT = {
   name: true,
   planType: true,
   status: true,
-  customTenantId: true,
   monthlyPrice: true,
   quarterlyPrice: true,
   annualPrice: true,
@@ -102,10 +101,14 @@ const SUB_CORE = {
   autopayMethod: true,
   subscriptionBlockedAt: true,
   subscriptionBlockReason: true,
+  pendingPlanId: true,
+  pendingBillingCycle: true,
+  pendingPlanAssignedAt: true,
+  pendingPlanAssignedBy: true,
   updatedAt: true,
 };
 const PLAN_BRIEF = { select: { id: true, name: true, planType: true } };
-const SUB_WITH_PLAN = { ...SUB_CORE, plan: PLAN_BRIEF };
+const SUB_WITH_PLAN = { ...SUB_CORE, plan: PLAN_BRIEF, pendingPlan: PLAN_BRIEF };
 const SUB_DETAIL = {
   ...SUB_WITH_PLAN,
   planActivatedAt: true,
@@ -201,6 +204,17 @@ function shapeSubscription(sub, now) {
         : 0,
     graceDaysOverride: sub?.gracePeriodDays ?? null,
     cancelRequestedAt: sub?.cancelRequestedAt ?? null,
+    // Staged for online payment; the live subscription above is untouched until the tenant pays.
+    pendingPlan: sub?.pendingPlanId
+      ? {
+          planId: sub.pendingPlanId,
+          planName: sub.pendingPlan?.name ?? null,
+          planType: sub.pendingPlan?.planType ?? null,
+          billingCycle: sub.pendingBillingCycle ?? null,
+          assignedAt: sub.pendingPlanAssignedAt ?? null,
+          assignedBy: sub.pendingPlanAssignedBy ?? null,
+        }
+      : null,
     autopay: {
       status: sub?.autopayStatus ?? "NOT_APPLICABLE",
       method: sub?.autopayMethod ?? null,
@@ -436,6 +450,18 @@ function assertAssignableTenant(tenant) {
 }
 
 
+// A blocked subscription must be unblocked by an admin before any plan is assigned to it.
+function assertSubscriptionAssignable(storedStatus) {
+  if (storedStatus === SUBSCRIPTION.BLOCKED) {
+    throw conflict(
+      "SUBSCRIPTION_BLOCKED",
+      "This subscription is blocked. Unblock it before assigning a plan.",
+    );
+  }
+}
+
+
+
 const CYCLE_PRICE_FIELD = {
   MONTHLY: "monthlyPrice",
   QUARTERLY: "quarterlyPrice",
@@ -443,7 +469,7 @@ const CYCLE_PRICE_FIELD = {
 };
 
 
-function assertAssignablePlan(plan, tenantId, cycle, currentPlanId = null) {
+function assertAssignablePlan(plan, cycle, currentPlanId = null) {
   if (!plan) throw notFound("Plan");
   if (plan.status === "ARCHIVED") {
     throw conflict("PLAN_NOT_ASSIGNABLE", `Plan "${plan.name}" is archived and cannot be assigned.`);
@@ -455,12 +481,7 @@ function assertAssignablePlan(plan, tenantId, cycle, currentPlanId = null) {
       `Plan "${plan.name}" is deprecated. It can only be assigned to a tenant that is already on it.`,
     );
   }
-  if (plan.planType === "CUSTOM" && plan.customTenantId !== tenantId) {
-    throw conflict(
-      "PLAN_NOT_ASSIGNABLE",
-      `Plan "${plan.name}" is a custom plan that belongs to a different tenant.`,
-    );
-  }
+  // CUSTOM plans are reusable templates: any tenant may be assigned one by a SuperAdmin.
   const price = plan[CYCLE_PRICE_FIELD[cycle]];
   if (cycle !== "MONTHLY" && !(price > 0)) {
     throw invalid(`Plan "${plan.name}" has no ${cycle.toLowerCase()} price. Choose a cycle it offers.`);
@@ -502,13 +523,135 @@ const cancelIntent = (intentId) =>
     .catch(() => {});
 
 
+const ASSIGNMENT_MODE = {
+  COMPLIMENTARY: "COMPLIMENTARY",
+  PAID_OFFLINE: "PAID_OFFLINE",
+  REQUIRE_ONLINE_PAYMENT: "REQUIRE_ONLINE_PAYMENT",
+};
+
+const CLEAR_PENDING = {
+  pendingPlanId: null,
+  pendingBillingCycle: null,
+  pendingPlanAssignedAt: null,
+  pendingPlanAssignedBy: null,
+};
+
+// Default period length comes from addCycleDuration (lib/billingPeriod.js): UTC, month-end clamping.
+
+
+
+// Mode 3: stage the plan. The live subscription, onboarding status and money state stay untouched.
+async function stagePlanForOnlinePayment(tenantId, input, actor, meta, now) {
+  const cycle = input.billingCycle;
+
+  const out = await runInTx(async (tx) => {
+    const tenant = await loadTenant(tx, tenantId);
+    assertAssignableTenant(tenant);
+    // The row must exist before it is locked, so the lock and the reads below see it.
+    await tx.tenantSubscription.createMany({ data: [{ tenantId }], skipDuplicates: true });
+    await lockSubscription(tx, tenantId);
+
+    const plan = await tx.subscriptionPlan.findUnique({
+      where: { id: input.planId },
+      select: PLAN_SELECT,
+    });
+    const cur = await tx.tenantSubscription.findUnique({
+      where: { tenantId },
+      select: {
+        planId: true,
+        subscriptionStatus: true,
+        pendingPlanId: true,
+        pendingBillingCycle: true,
+        autopayStatus: true,
+        pendingPlan: { select: { name: true } },
+      },
+    });
+
+    assertAssignablePlan(plan, cycle, cur?.planId);
+    if (plan.status !== "ACTIVE") {
+      throw conflict(
+        "PLAN_NOT_ASSIGNABLE",
+        `Plan "${plan.name}" is not active, so the tenant cannot pay for it online.`,
+      );
+    }
+    if (!(plan[CYCLE_PRICE_FIELD[cycle]] > 0)) {
+      throw invalid(`Plan "${plan.name}" has no ${cycle.toLowerCase()} price, so there is nothing to pay online.`);
+    }
+    assertSubscriptionAssignable(cur?.subscriptionStatus);
+
+    const pending = {
+      pendingPlanId: plan.id,
+      pendingBillingCycle: cycle,
+      pendingPlanAssignedAt: now,
+      pendingPlanAssignedBy: String(actor.id),
+    };
+    await tx.tenantSubscription.update({ where: { tenantId }, data: pending });
+
+    return { tenant, plan, cur };
+  });
+
+  const { tenant, plan, cur } = out;
+
+
+  const warnings = [];
+  if (["ENABLED", "PAUSED"].includes(cur?.autopayStatus)) {
+    warnings.push(
+      "This tenant has a live AutoPay mandate. They must cancel AutoPay before they can pay for the staged plan online.",
+    );
+  }
+
+  await audit(
+    actor,
+    meta,
+    tenant,
+    "PLAN_ASSIGNMENT_STAGED",
+    `Staged plan "${plan.name}" (${cycle}) for online payment by "${tenant.tenantName}"`,
+    {
+      reason: input.reason ?? null,
+      assignmentMode: ASSIGNMENT_MODE.REQUIRE_ONLINE_PAYMENT,
+      planId: plan.id,
+      planName: plan.name,
+      billingCycle: cycle,
+      replacedPendingPlanId: cur?.pendingPlanId ?? null,
+      replacedPendingPlan: cur?.pendingPlan?.name ?? null,
+      replacedPendingCycle: cur?.pendingBillingCycle ?? null,
+      currentStatus: cur?.subscriptionStatus ?? SUBSCRIPTION.NONE,
+    },
+  );
+
+  return {
+    assignmentMode: ASSIGNMENT_MODE.REQUIRE_ONLINE_PAYMENT,
+    activated: false,
+    subscription: await loadSummary(tenantId),
+    payment: null,
+    invoice: null,
+    graceDaysDeducted: 0,
+    replacedSubscriptionBlock: false,
+    mandatesQueuedForCancel: 0,
+    forgivenGraceDebtDays: 0,
+    warnings,
+  };
+}
+
 export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
   const now = new Date();
-  const requestedEnd = input.noExpiry ? null : new Date(input.periodEnd);
-  let periodEnd = requestedEnd; // "Deduct grace days" may shorten it below
-  let graceDaysDeducted = 0;
-  if (periodEnd && periodEnd <= now) throw invalid("The end date must be in the future");
+  const mode = input.assignmentMode;
   const cycle = input.billingCycle;
+
+  if (mode === ASSIGNMENT_MODE.REQUIRE_ONLINE_PAYMENT) {
+    return stagePlanForOnlinePayment(tenantId, input, actor, meta, now);
+  }
+
+  // Modes 1 and 2 activate now. Admin override beats noExpiry; with neither, default from the cycle.
+  const periodEndSource = input.noExpiry ? "NO_EXPIRY" : input.periodEnd ? "MANUAL" : "CYCLE_DEFAULT";
+  let periodEnd = input.noExpiry
+    ? null
+    : input.periodEnd
+      ? new Date(input.periodEnd)
+      : addCycleDuration(now, cycle); // "Deduct grace days" may shorten it below
+  let graceDaysDeducted = 0;
+  const warnings = [];
+  if (periodEnd && periodEnd <= now) throw invalid("The end date must be in the future");
 
 
   let kind; // "PAID" | "FREE"
@@ -521,7 +664,7 @@ export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
   let forgivenDebtDays = 0;
 
 
-  if (input.paymentReceived) {
+  if (mode === ASSIGNMENT_MODE.PAID_OFFLINE) {
     kind = "PAID";
 
 
@@ -537,9 +680,10 @@ export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
     });
     const currentSub = await prisma.tenantSubscription.findUnique({
       where: { tenantId },
-      select: { planId: true },
+      select: { planId: true, subscriptionStatus: true },
     });
-    assertAssignablePlan(plan, tenantId, cycle, currentSub?.planId);
+    assertSubscriptionAssignable(currentSub?.subscriptionStatus);
+    assertAssignablePlan(plan, cycle, currentSub?.planId);
     if (input.payment.amountPaise == null && !(plan[CYCLE_PRICE_FIELD[cycle]] > 0)) {
       throw invalid("This plan has no price for the chosen cycle. Enter the amount received.");
     }
@@ -627,12 +771,9 @@ export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
     mandatesQueued = result.cancelQueued ? 1 : 0; // fulfillPayment reports only whether any were queued
 
 
-    // The admin chose the end date, so any grace debt is forgiven (same as the old manual activation).
-    const cleared = await prisma.tenantSubscription.updateMany({
-      where: { tenantId, graceDebtDays: { gt: 0 } },
-      data: { graceDebtDays: 0, graceDebtPlanPrice: null },
-    });
-    forgivenDebtDays = cleared.count > 0 ? (prev?.graceDebtDays ?? 0) : 0;
+    // Grace-debt forgiveness, staged-plan clearing and onboarding completion now run inside
+    // fulfillPayment's transaction, atomic with the payment and the activation.
+    forgivenDebtDays = result.forgivenGraceDebtDays ?? 0;
   } else {
     kind = "FREE";
     const out = await runInTx(async (tx) => {
@@ -647,9 +788,10 @@ export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
       });
       const currentSub = await tx.tenantSubscription.findUnique({
         where: { tenantId },
-        select: { planId: true },
+        select: { planId: true, subscriptionStatus: true },
       });
-      assertAssignablePlan(p, tenantId, cycle, currentSub?.planId);
+      assertSubscriptionAssignable(currentSub?.subscriptionStatus);
+      assertAssignablePlan(p, cycle, currentSub?.planId);
 
 
       const before = await tx.tenantSubscription.findUnique({
@@ -688,6 +830,14 @@ export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
         data: { graceDebtDays: 0, graceDebtPlanPrice: null },
       });
 
+      // A staged online-payment plan is superseded by this immediate assignment.
+      await tx.tenantSubscription.updateMany({
+        where: { tenantId, pendingPlanId: { not: null } },
+        data: CLEAR_PENDING,
+      });
+
+      // Onboarding completes inside activatePlanAccess (first real activation).
+
 
       return {
         tenant: t,
@@ -722,9 +872,12 @@ export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
       planId: plan.id,
       planName: plan.name,
       billingCycle: cycle,
+      assignmentMode: mode,
       periodEnd,
+      periodEndSource,
       noExpiry: input.noExpiry,
-      paymentReceived: input.paymentReceived,
+      paymentReceived: mode === ASSIGNMENT_MODE.PAID_OFFLINE,
+      housekeepingWarnings: warnings,
       paymentMethod: input.payment?.method ?? null,
       paymentReference: input.payment?.reference ?? null,
       amountPaise: payment?.totalAmount ?? null,
@@ -761,7 +914,58 @@ export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
     replacedSubscriptionBlock: replacedBlock,
     mandatesQueuedForCancel: mandatesQueued,
     forgivenGraceDebtDays: forgivenDebtDays,
+    assignmentMode: mode,
+    activated: true,
+    warnings,
   };
+};
+
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Clear a staged (pending) plan
+// ─────────────────────────────────────────────────────────────────────────────
+export const clearPendingPlanService = async (tenantId, actor, meta = {}) => {
+  const out = await runInTx(async (tx) => {
+    const tenant = await loadTenant(tx, tenantId);
+    await lockSubscription(tx, tenantId);
+
+    const cur = await tx.tenantSubscription.findUnique({
+      where: { tenantId },
+      select: {
+        pendingPlanId: true,
+        pendingBillingCycle: true,
+        pendingPlanAssignedAt: true,
+        pendingPlanAssignedBy: true,
+        pendingPlan: { select: { id: true, name: true } },
+      },
+    });
+    if (!cur?.pendingPlanId) {
+      throw conflict("NO_PENDING_PLAN", "This tenant has no staged plan to clear.");
+    }
+
+    await tx.tenantSubscription.update({ where: { tenantId }, data: CLEAR_PENDING });
+    return { tenant, cur };
+  });
+
+  const { tenant, cur } = out;
+
+  await audit(
+    actor,
+    meta,
+    tenant,
+    "PLAN_ASSIGNMENT_CLEARED",
+    `Cleared staged plan "${cur.pendingPlan?.name ?? cur.pendingPlanId}" for "${tenant.tenantName}"`,
+    {
+      clearedPlanId: cur.pendingPlanId,
+      clearedPlan: cur.pendingPlan?.name ?? null,
+      clearedBillingCycle: cur.pendingBillingCycle,
+      stagedAt: cur.pendingPlanAssignedAt,
+      stagedBy: cur.pendingPlanAssignedBy,
+    },
+  );
+
+  return { subscription: await loadSummary(tenantId) };
 };
 
 
@@ -1339,12 +1543,7 @@ async function prepareMigration(db, tenant, input, now) {
       `Plan "${to.name}" is not active. Tenants can only be migrated to an active plan.`,
     );
   }
-  if (to.planType === "CUSTOM" && to.customTenantId !== tenant.id) {
-    throw conflict(
-      "PLAN_NOT_ASSIGNABLE",
-      `Plan "${to.name}" is a custom plan that belongs to a different tenant.`,
-    );
-  }
+  // CUSTOM plans are reusable templates: any tenant may be migrated onto one by a SuperAdmin.
 
 
 

@@ -36,6 +36,7 @@ const PLANS_SEED_CONFIG = {
       description: "Perfect for small businesses getting started",
       status: "ACTIVE",
       planType: "REGULAR",
+      isPromo: false,
       visibility: "PUBLIC",
       sortOrder: 0,
       badgeText: null,
@@ -94,6 +95,7 @@ const PLANS_SEED_CONFIG = {
       description: "For growing teams and omnichannel automation needs",
       status: "ACTIVE",
       planType: "REGULAR",
+      isPromo: false,
       visibility: "PUBLIC",
       sortOrder: 1,
       badgeText: "Most Popular",
@@ -158,6 +160,7 @@ const PLANS_SEED_CONFIG = {
       description: "Advanced AI, voice calling, and high-scale capabilities",
       status: "ACTIVE",
       planType: "REGULAR",
+      isPromo: false,
       visibility: "PUBLIC",
       sortOrder: 2,
       badgeText: "Best Value",
@@ -221,8 +224,10 @@ const PLANS_SEED_CONFIG = {
 };
 // ══════════════════════════════════════════════════════════════════
 
+
 async function main() {
   console.log("🌱 Starting Plans V2 & Billing Policy seed...\n");
+
 
   // ══════════════════════════════════════
   // Step 1: Seed Platform Settings (GST + V2 Subscription Policy)
@@ -242,6 +247,7 @@ async function main() {
     console.log("✅ Platform Settings (GST + Subscription Policy) seeded\n");
   }
 
+
   // ══════════════════════════════════════
   // Step 2: Seed V2 Subscription Plans (Catalog Only — No Tenant Assignment)
   // ══════════════════════════════════════
@@ -253,6 +259,7 @@ async function main() {
           description: plan.description,
           status: plan.status,
           planType: plan.planType,
+          isPromo: plan.isPromo,
           visibility: plan.visibility,
           sortOrder: plan.sortOrder,
           badgeText: plan.badgeText,

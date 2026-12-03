@@ -116,7 +116,7 @@ export async function getBillingOverviewService(tenantId, accessOverride = null)
       prisma.tenant.findUnique({
         where: { id: tenantId },
         include: {
-          subscription: { include: { plan: true } },
+          subscription: { include: { plan: true, pendingPlan: true } },
         },
       }),
       prisma.invoice.findMany({
@@ -185,7 +185,7 @@ export async function getBillingDetailsService(tenantId) {
   const tenant = await prisma.tenant.findUnique({
     where: { id: tenantId },
     include: {
-      subscription: { include: { plan: true } },
+      subscription: { include: { plan: true, pendingPlan: true } },
     },
   });
 
@@ -335,14 +335,16 @@ export async function downloadTenantInvoicePdfByPaymentIdService(
 /**
  * POST /tenant/billing/cancel-autopay (and alias POST /tenant/billing/cancel)
  *
- * Queues cancellation of the plan's autopay mandate. A running (ENABLED)
- * mandate is cancelled at the end of the paid cycle; a mandate that never
- * became active is cancelled immediately, because Razorpay rejects a
- * cycle-end cancel for it. Access stays active through planPeriodEnd.
+ * Queues cancellation of the plan's autopay mandate. By default a running
+ * (ENABLED) mandate is cancelled at the end of the paid cycle; a mandate that
+ * never became active is cancelled immediately, because Razorpay rejects a
+ * cycle-end cancel for it. With `immediate: true` a running mandate is
+ * cancelled now, and a cycle-end cancel that is already queued is upgraded to
+ * immediate. Access stays active through planPeriodEnd in every case.
  */
 export async function cancelSubscriptionService(
   tenantId,
-  { reason } = {},
+  { reason, immediate = false } = {},
   meta = {},
 ) {
   const now = new Date();
@@ -350,7 +352,7 @@ export async function cancelSubscriptionService(
   const tenant = await prisma.tenant.findUnique({
     where: { id: tenantId },
     include: {
-      subscription: { include: { plan: true } },
+      subscription: { include: { plan: true, pendingPlan: true } },
     },
   });
 
@@ -377,7 +379,11 @@ export async function cancelSubscriptionService(
     );
   }
 
-  const atCycleEnd = sub.autopayStatus === AUTOPAY.ENABLED;
+  // Only a running (ENABLED) mandate can be cancelled at cycle end. An
+  // immediate request cancels it now, and also upgrades a cycle-end cancel
+  // that is already queued. Access is not affected either way: it follows
+  // planPeriodEnd.
+  const atCycleEnd = sub.autopayStatus === AUTOPAY.ENABLED && !immediate;
 
   try {
     await prisma.$transaction(async (tx) => {
@@ -463,6 +469,7 @@ export async function cancelSubscriptionService(
         reason: reason || null,
         cycleEnd: sub.planPeriodEnd,
         atCycleEnd,
+        immediate: !atCycleEnd,
         razorpaySubscriptionId: sub.razorpaySubscriptionId,
       },
     }),
@@ -472,7 +479,7 @@ export async function cancelSubscriptionService(
     createSuperAdminNotification({
       type: "subscription_cancelled",
       title: "Autopay Cancellation Requested",
-      message: `${tenant.tenantName || tenant.email} requested autopay cancellation for ${planName} (active until ${periodEndFormatted}).`,
+      message: `${tenant.tenantName || tenant.email} requested ${atCycleEnd ? "autopay cancellation" : "immediate autopay cancellation"} for ${planName} (active until ${periodEndFormatted}).`,
       tenantId,
       metadata: {
         planId: sub.planId,
@@ -486,7 +493,10 @@ export async function cancelSubscriptionService(
   return {
     success: true,
     pending: true,
-    message: `Autopay cancellation requested. Your access remains active until ${periodEndFormatted}.`,
+    message: atCycleEnd
+      ? `Autopay cancellation requested. Your access remains active until ${periodEndFormatted}.`
+      : `Autopay is being cancelled now. Your access remains active until ${periodEndFormatted}, and you can switch plans once the cancellation is confirmed.`,
+    immediate: !atCycleEnd,
     accessUntil: sub.planPeriodEnd,
   };
 }

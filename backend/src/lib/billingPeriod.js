@@ -96,21 +96,46 @@ export function isPlanOfferExpired(plan, now = new Date()) {
 }
 
 /**
- * Validates whether a plan is purchasable for the given tenant & cycle.
+ * Validates whether a plan is purchasable by this tenant for the given cycle.
+ *
+ * Options:
+ *  - currentPlanId / currentBillingCycle: the plan and cycle the tenant is paying for now.
+ *    The caller passes them only while the subscription is ACTIVE or in grace.
+ *  - pendingPlanId / pendingBillingCycle: the plan an admin staged for this tenant.
+ *
+ * CUSTOM plans are never self-serve. They can be bought only when staged for this
+ * tenant, or as a renewal of the plan the tenant is already on. A CUSTOM plan is
+ * bought on a fixed cycle: the staged cycle, or the current cycle for a renewal.
+ * HIDDEN regular plans stay purchasable (shareable direct link).
  */
 export function assertPlanPurchasable(
   plan,
   billingCycle,
-  customTenantId = null,
-  now = new Date(),
-  currentPlanId = null,
+  {
+    now = new Date(),
+    currentPlanId = null,
+    currentBillingCycle = null,
+    pendingPlanId = null,
+    pendingBillingCycle = null,
+  } = {},
 ) {
   if (!plan) {
     throw new HttpError(404, "Plan not found", "PLAN_NOT_FOUND");
   }
+  const isRenewal = Boolean(currentPlanId) && plan.id === currentPlanId;
+  const isStaged = Boolean(pendingPlanId) && plan.id === pendingPlanId;
+  const isCustom = plan.planType === "CUSTOM";
+
+  // Checked first so a tenant gets the same answer for any CUSTOM plan that is not theirs.
+  if (isCustom && !isStaged && !isRenewal) {
+    throw new HttpError(
+      403,
+      "This custom plan is not available for your account",
+      "CUSTOM_PLAN_UNAUTHORIZED",
+    );
+  }
   // A deprecated (INACTIVE) plan can still be renewed by the tenant already on it.
   // An ARCHIVED plan is never purchasable.
-  const isRenewal = Boolean(currentPlanId) && plan.id === currentPlanId;
   if (!(plan.status === "ACTIVE" || (plan.status === "INACTIVE" && isRenewal))) {
     throw new HttpError(
       400,
@@ -118,16 +143,19 @@ export function assertPlanPurchasable(
       "PLAN_NOT_ACTIVE",
     );
   }
-  if (
-    plan.planType === "CUSTOM" &&
-    plan.customTenantId &&
-    plan.customTenantId !== customTenantId
-  ) {
-    throw new HttpError(
-      403,
-      "This custom plan is not available for your account",
-      "CUSTOM_PLAN_UNAUTHORIZED",
-    );
+  if (isCustom) {
+    // The staged cycle wins when the staged plan is also the current plan:
+    // the admin chose that cycle on purpose.
+    const lockedCycle = isStaged ? pendingBillingCycle : currentBillingCycle;
+    if (billingCycle !== lockedCycle) {
+      throw new HttpError(
+        400,
+        lockedCycle
+          ? `This plan can only be purchased on the ${lockedCycle} billing cycle`
+          : "The billing cycle for this plan could not be confirmed. Please contact support.",
+        "CYCLE_LOCKED",
+      );
+    }
   }
   // A renewing tenant keeps their price even after the promo window closes.
   if (!isRenewal && isPlanOfferExpired(plan, now)) {

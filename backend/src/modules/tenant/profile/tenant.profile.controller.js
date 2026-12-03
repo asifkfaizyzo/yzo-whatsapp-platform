@@ -8,6 +8,7 @@ import {
 } from "./tenant.profile.service.js";
 import { extractRequestMeta } from "../../../lib/utils/request.meta.js";
 import { getSetupStatus } from "../auth/tenant.setup.service.js";
+import { formatPendingPlan } from "../plans/tenant.plans.service.js";
 import {
   SUBSCRIPTION,
   SUBSCRIPTION_GRACE,
@@ -76,6 +77,17 @@ export const getLoggedInTenant = async (req, res) => {
             autopayStatus: true,
             cancelRequestedAt: true,
             dataDeletionDate: true,
+            pendingPlanId: true,
+            pendingBillingCycle: true,
+            pendingPlanAssignedAt: true,
+            pendingPlan: {
+              select: {
+                id: true,
+                name: true,
+                planType: true,
+                status: true,
+              },
+            },
             plan: {
               select: {
                 id: true,
@@ -109,8 +121,21 @@ export const getLoggedInTenant = async (req, res) => {
     const eff = effectiveSubscription(sub ?? NO_SUBSCRIPTION, new Date());
     const isTrial = eff.state === SUBSCRIPTION.TRIALING;
 
+    // Raw staged-plan columns stay server-side. The client gets only the shaped,
+    // ACTIVE-only `pendingPlan`.
+    const pendingPlan = formatPendingPlan(sub);
+    const {
+      pendingPlanId: _pendingPlanId,
+      pendingBillingCycle: _pendingBillingCycle,
+      pendingPlanAssignedAt: _pendingPlanAssignedAt,
+      pendingPlan: _stagedPlanRow,
+      ...subFields
+    } = sub || {};
+
+
     const subData = {
-      ...(sub || {}),
+      ...subFields,
+      pendingPlan,
       planName: sub?.plan?.name || sub?.currentPlan || null,
       subscriptionStatus: eff.inGrace ? SUBSCRIPTION_GRACE : eff.state,
       inGrace: eff.inGrace,

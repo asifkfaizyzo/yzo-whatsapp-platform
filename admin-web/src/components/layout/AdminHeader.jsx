@@ -2,16 +2,19 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
-  Menu,
-  Bell,
-  Clock,
-  Calendar,
-  LogOut,
-  Shield,
-  ChevronDown,
-  ExternalLink,
-} from 'lucide-react';
+  faBars,
+  faBell,
+  faClock,
+  faCalendarDays,
+  faRightFromBracket,
+  faShieldHalved,
+  faUserShield,
+  faChevronDown,
+  faArrowUpRightFromSquare,
+  faGear,
+} from '@fortawesome/free-solid-svg-icons';
 import { useAdminAuthStore } from '../../store/useAdminAuthStore';
 import { useMenuStore } from '../../store/useMenuStore';
 
@@ -93,7 +96,7 @@ export const AdminHeader = () => {
           className="md:hidden p-2 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors focus:outline-none"
           aria-label="Toggle Navigation"
         >
-          <Menu className="w-5 h-5" />
+          <FontAwesomeIcon icon={faBars} className="w-5 h-5" />
         </button>
 
         <Link to="/dashboard" className="flex items-center gap-3 focus:outline-none">
@@ -109,10 +112,10 @@ export const AdminHeader = () => {
       <div className="flex items-center gap-2.5 sm:gap-4 flex-shrink-0">
         {/* Live Date / Time Badge */}
         <div className="hidden lg:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200/70 text-slate-600 text-xs font-medium">
-          <Calendar className="w-3.5 h-3.5 text-[#125FE2]" />
+          <FontAwesomeIcon icon={faCalendarDays} className="w-3.5 h-3.5 text-[#125FE2]" />
           <span>{formattedDate}</span>
           <span className="text-slate-300">•</span>
-          <Clock className="w-3.5 h-3.5 text-slate-400" />
+          <FontAwesomeIcon icon={faClock} className="w-3.5 h-3.5 text-slate-400" />
           <span>{formattedTime}</span>
         </div>
 
@@ -131,7 +134,7 @@ export const AdminHeader = () => {
             }`}
             aria-label="Notifications"
           >
-            <Bell className="w-4 h-4" />
+            <FontAwesomeIcon icon={faBell} className="w-4 h-4" />
             <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#125FE2] ring-2 ring-white" />
           </button>
 
@@ -169,7 +172,7 @@ export const AdminHeader = () => {
                     onClick={() => setNotificationsOpen(false)}
                     className="text-[11px] font-medium text-slate-600 hover:text-[#125FE2] flex items-center justify-center gap-1"
                   >
-                    Manage alerts <ExternalLink className="w-3 h-3" />
+                    Manage alerts <FontAwesomeIcon icon={faArrowUpRightFromSquare} className="w-3 h-3" />
                   </Link>
                 </div>
               </motion.div>
@@ -198,7 +201,7 @@ export const AdminHeader = () => {
               <span className="text-[10px] text-slate-400 font-medium">Super Admin</span>
             </div>
 
-            <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-150 ${profileOpen ? 'rotate-180' : ''}`} />
+            <FontAwesomeIcon icon={faChevronDown} className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-150 ${profileOpen ? 'rotate-180' : ''}`} />
           </button>
 
           <AnimatePresence>
@@ -215,7 +218,7 @@ export const AdminHeader = () => {
                   <p className="text-xs font-bold text-slate-800 truncate">{adminName}</p>
                   <p className="text-[11px] text-slate-500 truncate">{adminEmail}</p>
                   <div className="mt-1.5 flex items-center gap-1 text-[10px] text-emerald-600 font-semibold bg-emerald-50 px-2 py-0.5 rounded-md w-fit">
-                    <Shield className="w-3 h-3" />
+                    <FontAwesomeIcon icon={faUserShield} className="w-3 h-3" />
                     <span>Master Super Admin</span>
                   </div>
                 </div>
@@ -227,7 +230,7 @@ export const AdminHeader = () => {
                     onClick={() => setProfileOpen(false)}
                     className="flex items-center gap-2 px-2.5 py-1.5 text-xs text-slate-600 hover:text-slate-900 hover:bg-slate-50 rounded-lg transition-colors"
                   >
-                    <Shield className="w-3.5 h-3.5 text-slate-400" />
+                    <FontAwesomeIcon icon={faGear} className="w-3.5 h-3.5 text-slate-400" />
                     <span>System Settings</span>
                   </Link>
 
@@ -236,7 +239,7 @@ export const AdminHeader = () => {
                     onClick={() => setProfileOpen(false)}
                     className="flex items-center gap-2 px-2.5 py-1.5 text-xs text-slate-600 hover:text-slate-900 hover:bg-slate-50 rounded-lg transition-colors"
                   >
-                    <Shield className="w-3.5 h-3.5 text-slate-400" />
+                    <FontAwesomeIcon icon={faShieldHalved} className="w-3.5 h-3.5 text-slate-400" />
                     <span>Security & Audit</span>
                   </Link>
                 </div>
@@ -248,7 +251,7 @@ export const AdminHeader = () => {
                     onClick={handleLogout}
                     className="w-full flex items-center gap-2 px-2.5 py-1.5 text-xs text-rose-600 hover:bg-rose-50 rounded-lg transition-colors font-medium text-left"
                   >
-                    <LogOut className="w-3.5 h-3.5" />
+                    <FontAwesomeIcon icon={faRightFromBracket} className="w-3.5 h-3.5" />
                     <span>Sign Out</span>
                   </button>
                 </div>

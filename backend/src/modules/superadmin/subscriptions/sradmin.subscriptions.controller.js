@@ -28,6 +28,7 @@ import {
   updateLimitsService,
   grantAddOnService,
   revokeAddOnService,
+  clearPendingPlanService,
 } from "./sradmin.subscriptions.service.js";
 
 
@@ -87,8 +88,22 @@ export const getSubscription = handle(async (req, res) => {
 export const assignPlan = handle(async (req, res) => {
   const { tenantId } = parse(tenantParamSchema, req.params);
   const body = parse(assignPlanSchema, req.body);
-  const data = await assignPlanService(tenantId, body, actorOf(req), extractRequestMeta(req));
-  return ok(res, "Plan assigned", data);
+  const admin = actorOf(req);
+  logger.info("[sradmin.subscriptions] assign plan", {
+    tenantId,
+    adminId: admin.id,
+    planId: body.planId,
+    assignmentMode: body.assignmentMode,
+    billingCycle: body.billingCycle,
+  });
+  const data = await assignPlanService(tenantId, body, admin, extractRequestMeta(req));
+  const message =
+    body.assignmentMode === "REQUIRE_ONLINE_PAYMENT"
+      ? "Plan staged for online payment"
+      : body.assignmentMode === "PAID_OFFLINE"
+        ? "Plan assigned with offline payment"
+        : "Complimentary plan assigned";
+  return ok(res, message, data);
 });
 
 
@@ -152,4 +167,13 @@ export const migratePlan = handle(async (req, res) => {
   const body = parse(migratePlanSchema, req.body);
   const data = await migratePlanService(tenantId, body, actorOf(req), extractRequestMeta(req));
   return ok(res, body.dryRun ? "Migration preview" : "Plan migrated", data);
+});
+
+
+export const clearPendingPlan = handle(async (req, res) => {
+  const { tenantId } = parse(tenantParamSchema, req.params);
+  const admin = actorOf(req);
+  logger.info("[sradmin.subscriptions] clear pending plan", { tenantId, adminId: admin.id });
+  const data = await clearPendingPlanService(tenantId, admin, extractRequestMeta(req));
+  return ok(res, "Staged plan cleared", data);
 });

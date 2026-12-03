@@ -3,6 +3,7 @@ import { z } from "zod";
 
 export const cancelSubscriptionSchema = z.object({
   reason: z.string().trim().max(500).optional(),
+  immediate: z.boolean().optional().default(false),
 });
 
 export const invoiceIdParamSchema = z.object({

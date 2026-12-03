@@ -1,41 +1,41 @@
 // admin-web/src/pages/SubscriptionPlans/comps/PlanCard.jsx (do not remove this comment)
 import React, { useState, useMemo } from 'react';
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
-  Check,
-  Sparkles,
-  Tag,
-  Users,
-  Clock,
-  Globe,
-  Link2,
-  Lock,
-  Building2,
-  Infinity as InfinityIcon,
-  Ban,
-  Share2,
-  Layers,
-  Sliders,
-  Calendar,
-  Pencil,
-  ShieldAlert,
-} from 'lucide-react';
+  faCheck,
+  faWandMagicSparkles,
+  faTag,
+  faUsers,
+  faClock,
+  faGlobe,
+  faLink,
+  faLock,
+  faBuilding,
+  faInfinity,
+  faBan,
+  faShareNodes,
+  faLayerGroup,
+  faSliders,
+  faCalendarDays,
+  faPenToSquare,
+} from '@fortawesome/free-solid-svg-icons';
 import { PlanActionsMenu } from './PlanActionsMenu';
 import { formatRupees, UNLIMITED_VALUE } from '../plans.constants';
 
 const VISIBILITY_META = {
   PUBLIC: {
     label: 'Public',
-    icon: Globe,
+    icon: faGlobe,
     color: 'text-emerald-700 bg-emerald-50 border-emerald-200/80',
   },
   HIDDEN_LINK_ONLY: {
     label: 'Hidden Link',
-    icon: Link2,
+    icon: faLink,
     color: 'text-amber-700 bg-amber-50 border-amber-200/80',
   },
   ADMIN_ONLY: {
     label: 'Admin Only',
-    icon: Lock,
+    icon: faLock,
     color: 'text-violet-700 bg-violet-50 border-violet-200/80',
   },
 };
@@ -78,7 +78,6 @@ export const PlanCard = ({
   );
 
   const visMeta = VISIBILITY_META[plan.visibility] || VISIBILITY_META.PUBLIC;
-  const VisIcon = visMeta.icon;
 
   // Promo discount percentage
   const discountPercent = useMemo(() => {
@@ -204,45 +203,66 @@ export const PlanCard = ({
         <div className="flex items-center justify-between gap-2 mb-2.5">
           <div className="flex items-center gap-1.5 flex-wrap">
             {/* Lifecycle Status Pill */}
-            <span
-              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[11px] font-bold rounded-full border ${
-                isActive
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
-                  : isInactive
-                  ? 'bg-amber-50 text-amber-700 border-amber-200/80'
-                  : 'bg-slate-100 text-slate-600 border-slate-200'
-              }`}
-            >
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  isActive
-                    ? 'bg-emerald-500'
-                    : isInactive
-                    ? 'bg-amber-500'
-                    : 'bg-slate-400'
-                }`}
-              />
-              {plan.statusLabel ||
-                (isActive ? 'Active' : isInactive ? 'Deprecated' : 'Archived')}
-            </span>
+            {(() => {
+              const hasSubscribers = Boolean(
+                (plan.activeSubscribers && plan.activeSubscribers > 0) ||
+                plan.locks?.editLocked ||
+                (plan.locks?.liveSubscriptions && plan.locks.liveSubscriptions > 0) ||
+                plan.hasHistory
+              );
+
+              return (
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[11px] font-bold rounded-full border ${
+                    isActive
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
+                      : isInactive && hasSubscribers
+                      ? 'bg-amber-50 text-amber-700 border-amber-200/80'
+                      : isInactive
+                      ? 'bg-slate-100 text-slate-700 border-slate-200/80'
+                      : 'bg-slate-100 text-slate-500 border-slate-200'
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      isActive
+                        ? 'bg-emerald-500'
+                        : isInactive && hasSubscribers
+                        ? 'bg-amber-500'
+                        : isInactive
+                        ? 'bg-slate-400'
+                        : 'bg-slate-400'
+                    }`}
+                  />
+                  {plan.statusLabel ||
+                    (isActive
+                      ? 'Active'
+                      : isInactive
+                      ? hasSubscribers
+                        ? 'Deprecated'
+                        : 'Inactive'
+                      : 'Archived')}
+                </span>
+              );
+            })()}
 
             {/* Plan Type Pill */}
             {isCustom && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold rounded-full bg-violet-50 text-violet-700 border border-violet-200/80">
-                <Sparkles className="w-3 h-3" /> Custom
+                <FontAwesomeIcon icon={faWandMagicSparkles} className="w-2.5 h-2.5" /> Custom
               </span>
             )}
 
             {isPromo && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-50 text-amber-700 border border-amber-200/80">
-                <Sparkles className="w-3 h-3" /> Promo
+                <FontAwesomeIcon icon={faWandMagicSparkles} className="w-2.5 h-2.5" /> Promo
               </span>
             )}
 
             {/* Marketing Ribbon Badge */}
             {plan.badgeText && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold rounded-full bg-[#125FE2]/10 text-[#125FE2] border border-[#125FE2]/20">
-                <Tag className="w-3 h-3" /> {plan.badgeText}
+                <FontAwesomeIcon icon={faTag} className="w-2.5 h-2.5" /> {plan.badgeText}
               </span>
             )}
 
@@ -252,7 +272,7 @@ export const PlanCard = ({
                 title="Prices and quotas are locked because this plan has active subscribers or payment mandates"
                 className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-slate-100 text-slate-600 border border-slate-200/80"
               >
-                <Lock className="w-2.5 h-2.5 text-slate-500" /> Locked
+                <FontAwesomeIcon icon={faLock} className="w-2.5 h-2.5 text-slate-500" /> Locked
               </span>
             )}
           </div>
@@ -302,7 +322,7 @@ export const PlanCard = ({
         {isCustom && plan.customTenantId && (
           <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px] font-semibold text-violet-700 bg-violet-50/80 border border-violet-200/80 px-2.5 py-1.5 rounded-lg">
             <div className="flex items-center gap-1.5 min-w-0">
-              <Building2 className="w-3.5 h-3.5 shrink-0" />
+              <FontAwesomeIcon icon={faBuilding} className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">
                 Assigned Tenant:{' '}
                 <strong className="font-mono">
@@ -322,7 +342,7 @@ export const PlanCard = ({
             }`}
           >
             <div className="flex items-center gap-1.5">
-              <Calendar className="w-3.5 h-3.5 shrink-0" />
+              <FontAwesomeIcon icon={faCalendarDays} className="w-3.5 h-3.5 shrink-0" />
               <span>
                 {plan.isOfferExpired ? 'Offer Expired:' : 'Valid Until:'}{' '}
                 <strong>
@@ -477,12 +497,12 @@ export const PlanCard = ({
                       <div className="flex items-center gap-1 mt-0.5">
                         {isUnlim ? (
                           <span className="inline-flex items-center gap-1 text-xs font-extrabold text-[#125FE2]">
-                            <InfinityIcon className="w-3.5 h-3.5 shrink-0" />
+                            <FontAwesomeIcon icon={faInfinity} className="w-3.5 h-3.5 shrink-0" />
                             Unlimited
                           </span>
                         ) : isZero ? (
                           <span className="inline-flex items-center gap-1 text-xs font-bold text-slate-400">
-                            <Ban className="w-3 h-3 shrink-0" />
+                            <FontAwesomeIcon icon={faBan} className="w-3 h-3 shrink-0" />
                             Blocked (0)
                           </span>
                         ) : (
@@ -499,7 +519,7 @@ export const PlanCard = ({
               {/* Bottom Summary Strip for Channels & Unlocked Flags */}
               <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px]">
                 <div className="flex items-center gap-1.5 min-w-0">
-                  <Share2 className="w-3.5 h-3.5 text-[#125FE2] shrink-0" />
+                  <FontAwesomeIcon icon={faShareNodes} className="w-3.5 h-3.5 text-[#125FE2] shrink-0" />
                   <span className="text-slate-600 font-semibold truncate">
                     {channels.length > 0
                       ? channels.map((c) => c.replace(/_/g, ' ')).join(', ')
@@ -523,7 +543,7 @@ export const PlanCard = ({
               {/* Channels */}
               <div>
                 <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                  <Share2 className="w-3 h-3" />
+                  <FontAwesomeIcon icon={faShareNodes} className="w-3 h-3" />
                   <span>Allowed Channels ({channels.length})</span>
                 </div>
                 {channels.length > 0 ? (
@@ -533,7 +553,7 @@ export const PlanCard = ({
                         key={ch}
                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-[#125FE2]/10 text-[#125FE2] border border-[#125FE2]/20"
                       >
-                        <Check className="w-2.5 h-2.5 stroke-[2.5]" />
+                        <FontAwesomeIcon icon={faCheck} className="w-2.5 h-2.5" />
                         {ch.replace(/_/g, ' ')}
                       </span>
                     ))}
@@ -548,7 +568,7 @@ export const PlanCard = ({
               {/* Integrations */}
               <div>
                 <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                  <Layers className="w-3 h-3" />
+                  <FontAwesomeIcon icon={faLayerGroup} className="w-3 h-3" />
                   <span>Integrations ({integrations.length})</span>
                 </div>
                 {integrations.length > 0 ? (
@@ -558,7 +578,7 @@ export const PlanCard = ({
                         key={intg}
                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-violet-50 text-violet-700 border border-violet-200/80"
                       >
-                        <Check className="w-2.5 h-2.5 stroke-[2.5]" />
+                        <FontAwesomeIcon icon={faCheck} className="w-2.5 h-2.5" />
                         {intg.replace(/_/g, ' ')}
                       </span>
                     ))}
@@ -573,7 +593,7 @@ export const PlanCard = ({
               {/* Unlocked Feature Flags */}
               <div>
                 <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                  <Sliders className="w-3 h-3" />
+                  <FontAwesomeIcon icon={faSliders} className="w-3 h-3" />
                   <span>Unlocked Capabilities ({enabledFlags.length})</span>
                 </div>
                 {enabledFlags.length > 0 ? (
@@ -583,7 +603,7 @@ export const PlanCard = ({
                         key={flag.key}
                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/80"
                       >
-                        <Check className="w-2.5 h-2.5 stroke-[2.5]" />
+                        <FontAwesomeIcon icon={faCheck} className="w-2.5 h-2.5" />
                         {flag.label}
                       </span>
                     ))}
@@ -624,7 +644,7 @@ export const PlanCard = ({
                       <span className="font-bold shrink-0 tabular-nums">
                         {isUnlim ? (
                           <span className="text-[#125FE2] inline-flex items-center gap-0.5">
-                            <InfinityIcon className="w-3 h-3" /> Unlimited
+                            <FontAwesomeIcon icon={faInfinity} className="w-3 h-3" /> Unlimited
                           </span>
                         ) : isBool ? (
                           <span
@@ -659,14 +679,14 @@ export const PlanCard = ({
       <div className="px-5 py-3 bg-[#F8FAFC] border-t border-slate-200/80 flex items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-2 min-w-0">
           <span className="inline-flex items-center gap-1.5 font-bold text-slate-700 tabular-nums">
-            <Users className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <FontAwesomeIcon icon={faUsers} className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             <span>{plan.activeSubscribers || 0} active</span>
           </span>
 
           <span
             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border ${visMeta.color}`}
           >
-            <VisIcon className="w-3 h-3" />
+            <FontAwesomeIcon icon={visMeta.icon} className="w-3 h-3" />
             <span>{visMeta.label}</span>
           </span>
         </div>
@@ -676,7 +696,7 @@ export const PlanCard = ({
           onClick={() => onEdit && onEdit(plan)}
           className="inline-flex items-center gap-1 text-xs font-bold text-[#125FE2] hover:text-[#0e4ec0] transition-colors cursor-pointer shrink-0"
         >
-          <Pencil className="w-3 h-3" />
+          <FontAwesomeIcon icon={faPenToSquare} className="w-3 h-3" />
           <span>{isArchived ? 'View' : 'Configure'}</span>
         </button>
       </div>

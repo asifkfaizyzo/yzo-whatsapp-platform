@@ -25,6 +25,7 @@ export const OFFLINE_PAYMENT_METHODS = [
   "rtgs",
 ];
 const PLAN_SOURCES = ["TRIAL", "PURCHASE", "ADMIN_ASSIGNED"];
+export const ASSIGNMENT_MODES = ["COMPLIMENTARY", "PAID_OFFLINE", "REQUIRE_ONLINE_PAYMENT"];
 const cycle = z.enum(BILLING_CYCLES);
 
 
@@ -68,13 +69,15 @@ export const assignPlanSchema = z
     billingCycle: cycle.default("MONTHLY"),
     periodEnd: isoDate.optional(),
     noExpiry: z.boolean().default(false),
-    paymentReceived: z.boolean(),
-    payment: paymentSchema.optional(),
+    // COMPLIMENTARY = free, active now. PAID_OFFLINE = money already received, active now.
+    // REQUIRE_ONLINE_PAYMENT = staged; the tenant pays online at checkout.
+    assignmentMode: z.enum(ASSIGNMENT_MODES),
+    payment: paymentSchema.optional(), // PAID_OFFLINE only
     // undefined keeps the tenant's current override, null clears it, 0 = no grace.
     graceDays: z.number().int().min(0).max(365).nullable().optional(),
     // Only matters when the tenant is in grace right now. FORGIVE = the typed end date is final.
     // DEDUCT = the overdue days are subtracted from the typed end date.
-    graceDebt: z.enum(["FORGIVE", "DEDUCT"]).default("FORGIVE"),
+    graceDebt: z.enum(["FORGIVE", "DEDUCT"]).optional(), // omitted = FORGIVE
     reason: optionalReason,
   })
   .superRefine((v, ctx) => {
@@ -83,12 +86,19 @@ export const assignPlanSchema = z
     if (v.graceDebt === "DEDUCT" && v.noExpiry) {
       add("graceDebt", "Deducting grace days needs an end date. Choose a date, or forgive the days.");
     }
-    if (!v.noExpiry && !v.periodEnd) add("periodEnd", "Enter an end date, or choose no expiry");
-    if (v.paymentReceived) {
-      if (!v.payment) add("payment", "Payment details are required when payment is received");
+    // Neither periodEnd nor noExpiry is fine: the server defaults the end date from the cycle.
+    if (v.assignmentMode === "PAID_OFFLINE") {
+      if (!v.payment) add("payment", "Offline payment details are required for a paid-offline assignment");
       if (v.noExpiry) add("noExpiry", "A plan with payment needs an end date");
     } else if (v.payment) {
-      add("payment", "Remove the payment details when no payment was received");
+      add("payment", "Payment details are only accepted for a paid-offline assignment");
+    }
+    if (v.assignmentMode === "REQUIRE_ONLINE_PAYMENT") {
+      const online = "is decided at checkout when the tenant pays online";
+      if (v.periodEnd) add("periodEnd", `The end date ${online}`);
+      if (v.noExpiry) add("noExpiry", `Expiry ${online}`);
+      if (v.graceDays !== undefined) add("graceDays", "Grace override cannot be set when staging an online payment");
+      if (v.graceDebt !== undefined) add("graceDebt", "Grace debt handling does not apply when staging an online payment");
     }
   });
 

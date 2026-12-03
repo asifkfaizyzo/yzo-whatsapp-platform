@@ -1,6 +1,7 @@
 // backend/src/modules/superadmin/tenant/sradmin.tenant.write.schema.js (do not remove this comment)
 import { z } from "zod";
 import { emailRule, passwordRule } from "../../auth/auth.schema.js";
+import { assignPlanSchema } from "../subscriptions/sradmin.subscriptions.schema.js";
 
 export const createTenantBodySchema = z
   .strictObject({
@@ -52,6 +53,8 @@ export const createTenantBodySchema = z
       .optional()
       .transform((p) => (p === "" ? undefined : p)),
     sendWelcomeEmail: z.boolean().default(true),
+    // Optional. Same three modes and rules as POST /subscriptions/:tenantId/assign-plan.
+    planAssignment: assignPlanSchema.optional(),
   })
   .superRefine((val, ctx) => {
     if (val.passwordMode === "TYPE") {

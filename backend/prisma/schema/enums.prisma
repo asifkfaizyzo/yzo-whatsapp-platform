@@ -153,8 +153,7 @@ enum BillingCycle {
 
 enum PlanVisibility {
   PUBLIC
-  HIDDEN_LINK_ONLY
-  ADMIN_ONLY
+  HIDDEN
 }
 
 enum AddOnType {
@@ -208,6 +207,8 @@ enum PaymentFlag {
   NO_INTENT
   PLAN_ARCHIVED
   AMOUNT_MISMATCH
+  ASSIGNMENT_CLEARED
+  MANDATE_MISMATCH
 }
 enum IntentStatus {
   PENDING
@@ -419,6 +420,10 @@ enum AuditAction {
   TENANT_DELETED
   TENANT_BLOCKED
   TENANT_UNBLOCKED
+
+  // Plan assignment (staged online-payment plans)
+  PLAN_ASSIGNMENT_STAGED
+  PLAN_ASSIGNMENT_CLEARED
 
   // User Management
   USER_DEACTIVATED

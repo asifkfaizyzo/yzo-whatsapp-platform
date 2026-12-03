@@ -1,7 +1,13 @@
 // admin-web/src/pages/Tenants/comps/TenantStatsStrip.jsx (do not remove this comment)
 import React from 'react';
 import { motion } from 'framer-motion';
-import { Building2, CreditCard, Clock, ShieldAlert } from 'lucide-react';
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
+import {
+  faBuilding,
+  faCreditCard,
+  faClock,
+  faUserXmark,
+} from '@fortawesome/free-solid-svg-icons';
 
 const TenantStatsStrip = ({
   stats,
@@ -28,7 +34,7 @@ const TenantStatsStrip = ({
       label: 'Total Organizations',
       value: totalOrgs,
       subtext: `${completedOnboarding} onboarded`,
-      icon: Building2,
+      icon: faBuilding,
       iconBg: 'bg-[#125FE2]/10 text-[#125FE2]',
       activeIconBg: 'bg-[#125FE2] text-white shadow-[0_4px_10px_-2px_rgba(18,95,226,0.45)]',
       activeBorder: 'border-[#125FE2]/40 bg-gradient-to-b from-[#125FE2]/[0.03] to-white',
@@ -42,7 +48,7 @@ const TenantStatsStrip = ({
       label: 'Active Subscriptions',
       value: totalActiveSubs,
       subtext: `${activePaid} paid · ${trialing} trial`,
-      icon: CreditCard,
+      icon: faCreditCard,
       iconBg: 'bg-emerald-500/10 text-emerald-600',
       activeIconBg: 'bg-emerald-600 text-white shadow-[0_4px_10px_-2px_rgba(16,185,129,0.45)]',
       activeBorder: 'border-emerald-500/40 bg-gradient-to-b from-emerald-500/[0.03] to-white',
@@ -56,7 +62,7 @@ const TenantStatsStrip = ({
       label: 'Expiring in 7 Days',
       value: expiringCount,
       subtext: `${graceCount} in grace period`,
-      icon: Clock,
+      icon: faClock,
       iconBg:
         expiringCount > 0
           ? 'bg-amber-500/10 text-amber-600'
@@ -77,7 +83,7 @@ const TenantStatsStrip = ({
       label: 'Blocked Accounts',
       value: blockedAccounts,
       subtext: `${neverLoggedIn} never signed in`,
-      icon: ShieldAlert,
+      icon: faUserXmark,
       iconBg:
         blockedAccounts > 0
           ? 'bg-rose-500/10 text-rose-600'
@@ -98,7 +104,6 @@ const TenantStatsStrip = ({
   return (
     <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
       {items.map((item) => {
-        const Icon = item.icon;
         const isSelected = activeStat === item.key;
 
         return (
@@ -154,7 +159,7 @@ const TenantStatsStrip = ({
                   isSelected ? item.activeIconBg : item.iconBg
                 }`}
               >
-                <Icon className="w-4 h-4" strokeWidth={2} />
+                <FontAwesomeIcon icon={item.icon} className="w-4 h-4" />
               </div>
             </div>
 

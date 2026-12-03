@@ -1,6 +1,7 @@
 // backend/src/modules/superadmin/tenant/sradmin.tenant.write.service.js (do not remove this comment)
 import { AuditAction } from "@prisma/client";
 import prisma from "../../../config/prisma.js";
+import logger from "../../../config/logger.js";
 import { hashPassword } from "../../../utils/hash.js";
 import {
   validateUsernameFormat,
@@ -33,6 +34,7 @@ import {
 import { sendTempPasswordEmail } from "../../email/index.js";
 import { getTenantByIdService } from "./sradmin.tenant.service.js";
 import { archiveCustomPlansForTenant } from "../plans/sradmin.plans.service.js";
+import { assignPlanService } from "../subscriptions/sradmin.subscriptions.service.js";
 
 const conflict = (field, message) =>
   new AuthError(message, 409, "CONFLICT", [{ field, message }]);
@@ -154,6 +156,38 @@ export async function createTenantService(input, actor, meta = {}) {
     });
   }
 
+  let planAssignment = { requested: false };
+  if (input.planAssignment) {
+    const mode = input.planAssignment.assignmentMode;
+    try {
+      const result = await assignPlanService(
+        tenant.id,
+        input.planAssignment,
+        { id: actor?.id, name: actor?.name ?? actor?.email ?? null, email: actor?.email ?? null },
+        meta,
+      );
+      planAssignment = {
+        requested: true,
+        applied: true,
+        assignmentMode: mode,
+        activated: result.activated,
+        warnings: result.warnings ?? [],
+      };
+    } catch (err) {
+      logger.warn("[sradmin.tenant.write] plan assignment after tenant creation failed", {
+        tenantId: tenant.id,
+        assignmentMode: mode,
+        error: err?.message,
+      });
+      planAssignment = {
+        requested: true,
+        applied: false,
+        assignmentMode: mode,
+        error: { message: err?.message ?? "Plan assignment failed", code: err?.code ?? null },
+      };
+    }
+  }
+
   const detailed = await getTenantByIdService(tenant.id);
 
   return {
@@ -167,6 +201,7 @@ export async function createTenantService(input, actor, meta = {}) {
       requested: input.sendWelcomeEmail,
       queued: welcomeQueued,
     },
+    planAssignment,
   };
 }
 

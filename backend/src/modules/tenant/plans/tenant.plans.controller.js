@@ -53,7 +53,7 @@ export async function getCurrentSubscriptionSummary(req, res, next) {
   try {
     const sub = await prisma.tenantSubscription.findUnique({
       where: { tenantId: req.tenant.id },
-      include: { plan: true },
+      include: { plan: true, pendingPlan: true },
     });
     const data = formatCurrentSubscriptionSummary(sub);
     return success(res, data, "Subscription summary fetched successfully");

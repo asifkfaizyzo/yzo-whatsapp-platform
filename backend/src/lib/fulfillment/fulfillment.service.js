@@ -60,6 +60,13 @@ const LIVE_AUTOPAY = [
   AUTOPAY.FAILED,
 ];
 const MAX_GRANT = 100_000_000; // mirrors usage.service.js grantCredits
+// Clears a staged (admin-assigned, pay-online) plan. Written inside the payment transaction.
+const CLEAR_PENDING = {
+  pendingPlanId: null,
+  pendingBillingCycle: null,
+  pendingPlanAssignedAt: null,
+  pendingPlanAssignedBy: null,
+};
 const TX_OPTIONS = { maxWait: 5000, timeout: 20000 };
 
 
@@ -582,6 +589,21 @@ export async function fulfillPayment({
         flagNote = `Plan "${planRecord.name}" was ${planRecord.status} after checkout started; fulfilled as paid`;
       }
 
+
+      // A CUSTOM plan is paid for only when it is staged for this tenant or is their current plan.
+      // If the admin cleared the stage after checkout started, the money has moved, so fulfil it
+      // as paid and flag it for review. `sub` was read after the row lock, so this is current.
+      if (
+        !assignment &&
+        planRecord.planType === "CUSTOM" &&
+        sub?.pendingPlanId !== planRecord.id &&
+        sub?.planId !== planRecord.id
+      ) {
+        const note = `Custom plan "${planRecord.name}" was paid for but is not staged for this tenant (the assignment was cleared after checkout started); fulfilled as paid`;
+        flag = flag ?? "ASSIGNMENT_CLEARED";
+        flagNote = flagNote ? `${flagNote}. ${note}` : note;
+      }
+
       if (product.renewal) {
         if (sub?.razorpaySubscriptionId !== razorpaySubscriptionId) {
           return record("NO_INTENT", "Charge from a mandate that is no longer attached to this tenant");
@@ -692,6 +714,27 @@ export async function fulfillPayment({
       };
     }
 
+    // ── 5b. Plan payments the subscription cannot absorb: stored and flagged, nothing activated ──
+    if (purchaseType === "PLAN") {
+      if (sub?.subscriptionStatus === SUBSCRIPTION.BLOCKED) {
+        return record(
+          "CHARGE_AFTER_BLOCK",
+          product.renewal
+            ? "Recurring charge arrived while the subscription was blocked"
+            : "Plan payment arrived while the subscription was blocked",
+        );
+      }
+      // The mandate belongs to a plan the tenant is no longer on. Without this guard the charge
+      // would resolve to the old plan and silently switch the tenant back to it.
+      if (product.renewal && sub?.planId && sub.planId !== planRecord.id) {
+        return record(
+          "MANDATE_MISMATCH",
+          `Recurring charge for "${planRecord.name}" but the tenant is now on a different plan; that mandate should have been cancelled`,
+        );
+      }
+    }
+
+
     // ── 6. Amount ──
     const expected = product.expectedAmount;
     const paid = Number.isInteger(amountPaise)
@@ -728,6 +771,8 @@ export async function fulfillPayment({
     let planCycle = null;
     let graceDaysDeducted = 0;
     let graceDaysForgiven = 0;
+    let forgivenGraceDebtDays = 0;
+    let pendingCleared = false;
 
     // Payment row first (CREATED -> CAPTURED through the writer).
     if (purchaseType === "PLAN") {
@@ -814,6 +859,26 @@ export async function fulfillPayment({
         now,
       );
       wasRenewal = Boolean(activation.wasRenewal);
+
+
+      // Staged-plan housekeeping, atomic with the payment and the activation.
+      if (assignment) {
+        // The admin chose the end date, so any grace debt is forgiven.
+        const cleared = await tx.tenantSubscription.updateMany({
+          where: { tenantId, graceDebtDays: { gt: 0 } },
+          data: { graceDebtDays: 0, graceDebtPlanPrice: null },
+        });
+        if (cleared.count > 0) forgivenGraceDebtDays = sub?.graceDebtDays ?? 0;
+      }
+      // An admin assignment supersedes any staged plan. A normal purchase clears it only
+      // when the plan paid for is the staged one; paying for a different plan keeps it.
+      if (assignment || (sub?.pendingPlanId && sub.pendingPlanId === planRecord.id)) {
+        const cleared = await tx.tenantSubscription.updateMany({
+          where: { tenantId, pendingPlanId: assignment ? { not: null } : planRecord.id },
+          data: CLEAR_PENDING,
+        });
+        pendingCleared = cleared.count > 0;
+      }
 
       if (razorpaySubscriptionId) {
         const queued = await bindPlanMandate(tx, tenantId, razorpaySubscriptionId, paymentMethod);
@@ -923,6 +988,8 @@ export async function fulfillPayment({
       wasRenewal,
       graceDaysDeducted,
       graceDaysForgiven,
+      forgivenGraceDebtDays,
+      pendingCleared,
       flag,
       cancelQueued,
     };
@@ -1068,6 +1135,8 @@ export async function fulfillPayment({
         graceDaysDeducted: result.graceDaysDeducted ?? 0,
         graceDaysForgiven: result.graceDaysForgiven ?? 0,
         adminAssigned: Boolean(assignment),
+        pendingCleared: result.pendingCleared ?? false,
+        forgivenGraceDebtDays: result.forgivenGraceDebtDays ?? 0,
         flag: result.flag,
         razorpayPaymentId,
         razorpayOrderId,

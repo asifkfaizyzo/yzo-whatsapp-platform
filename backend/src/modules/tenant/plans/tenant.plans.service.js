@@ -28,8 +28,13 @@ import { createSuperAdminNotification } from "../../superadmin-notifications/sup
 const MIN_CHARGE_PAISE = 100;
 
 // Flags that mean the money was recorded but nothing was activated.
-// PLAN_ARCHIVED is informational only: the plan is still activated.
-const NON_ACTIVATING_FLAGS = new Set(["CHARGE_AFTER_BLOCK", "NO_INTENT", "AMOUNT_MISMATCH"]);
+// PLAN_ARCHIVED and ASSIGNMENT_CLEARED are informational only: the plan is still activated.
+const NON_ACTIVATING_FLAGS = new Set([
+  "CHARGE_AFTER_BLOCK",
+  "NO_INTENT",
+  "AMOUNT_MISMATCH",
+  "MANDATE_MISMATCH",
+]);
 
 /* ───────────────────────── helpers ───────────────────────── */
 
@@ -66,6 +71,7 @@ function formatPlanForDisplay(plan, gstConfig) {
     visibility: plan.visibility,
     badgeText: plan.badgeText,
     renewalOnly: false,
+    lockedBillingCycle: null,
     sortOrder: plan.sortOrder,
     hasTrial: plan.hasTrial,
     trialDays: plan.trialDays,
@@ -88,7 +94,10 @@ function formatPlanForDisplay(plan, gstConfig) {
  */
 async function loadPurchaseContext(tenantId, planId, billingCycle, now) {
   const [tenant, plan] = await Promise.all([
-    prisma.tenant.findUnique({ where: { id: tenantId }, include: { subscription: true } }),
+    prisma.tenant.findUnique({
+      where: { id: tenantId },
+      include: { subscription: true },
+    }),
     prisma.subscriptionPlan.findUnique({ where: { id: planId } }),
   ]);
 
@@ -98,16 +107,57 @@ async function loadPurchaseContext(tenantId, planId, billingCycle, now) {
   }
   if (!plan) throw new HttpError(404, "Plan not found", "PLAN_NOT_FOUND");
 
-  // Only a subscriber who is still paying (active or in grace) may renew a deprecated plan.
-  const eff = effectiveSubscription(tenant.subscription, now);
-  const renewingPlanId =
-    tenant.subscription?.subscriptionStatus === SUBSCRIPTION.ACTIVE &&
-    eff.state !== SUBSCRIPTION.EXPIRED
-      ? tenant.subscription.planId
-      : null;
+  // Signup must be finished before any purchase (mirrors evaluateAccess step 4).
+  if (
+    tenant.onboardingStatus === "PENDING" ||
+    (tenant.onboardingStatus === "ONBOARDING" && (tenant.onboardingStep || 1) < 6)
+  ) {
+    throw new HttpError(
+      403,
+      "Complete your signup before choosing a plan.",
+      "SETUP_REQUIRED",
+    );
+  }
 
 
-  assertPlanPurchasable(plan, billingCycle, tenantId, now, renewingPlanId);
+  const sub = tenant.subscription;
+
+
+  // A blocked subscription is lifted only by an admin. No purchase can clear it.
+  if (sub?.subscriptionStatus === SUBSCRIPTION.BLOCKED) {
+    throw new HttpError(
+      403,
+      "Account blocked. Please contact support.",
+      "SUBSCRIPTION_BLOCKED",
+    );
+  }
+
+
+  // A live mandate keeps charging the old plan after a new purchase and would
+  // silently revert the tenant. The tenant must cancel AutoPay first.
+  if ([AUTOPAY.ENABLED, AUTOPAY.PAUSED].includes(sub?.autopayStatus)) {
+    throw new HttpError(
+      409,
+      "AutoPay is active on your account. Cancel AutoPay first (choose cancel now to stop it immediately; your access continues until your plan period ends), then buy the new plan.",
+      "AUTOPAY_ACTIVE",
+    );
+  }
+
+
+  // Only a subscriber who is still paying (active or in grace) may renew a
+  // deprecated plan or a CUSTOM plan.
+  const eff = effectiveSubscription(sub, now);
+  const isPaying =
+    sub?.subscriptionStatus === SUBSCRIPTION.ACTIVE &&
+    eff.state !== SUBSCRIPTION.EXPIRED;
+
+  assertPlanPurchasable(plan, billingCycle, {
+    now,
+    currentPlanId: isPaying ? sub.planId : null,
+    currentBillingCycle: isPaying ? sub.billingCycle : null,
+    pendingPlanId: sub?.pendingPlanId ?? null,
+    pendingBillingCycle: sub?.pendingBillingCycle ?? null,
+  });
 
   return { tenant, plan };
 }
@@ -128,7 +178,10 @@ export async function abandonIntent(intentId, err) {
       error: describeError(cleanupErr),
     });
   }
-  logger.warn("Plan checkout abandoned", { intentId, error: describeError(err) });
+  logger.warn("Plan checkout abandoned", {
+    intentId,
+    error: describeError(err),
+  });
 }
 
 export async function fetchRazorpayPayment(paymentId) {
@@ -158,7 +211,11 @@ export function assertPaymentCaptured(rzpPayment) {
   if (status === "authorized" || status === "created") return false;
 
   if (status === "failed") {
-    throw new HttpError(400, "The payment failed. No money was taken.", "PAYMENT_FAILED");
+    throw new HttpError(
+      400,
+      "The payment failed. No money was taken.",
+      "PAYMENT_FAILED",
+    );
   }
 
   throw new HttpError(
@@ -239,6 +296,7 @@ export async function listPublicPlansService() {
     where: {
       status: "ACTIVE",
       visibility: "PUBLIC",
+      planType: { not: "CUSTOM" },
     },
     orderBy: [{ sortOrder: "asc" }, { monthlyPrice: "asc" }],
   });
@@ -247,7 +305,8 @@ export async function listPublicPlansService() {
 }
 
 /**
- * Public single plan fetch
+ * Public single plan fetch. A PUBLIC or HIDDEN plan is reachable by its id (shareable link).
+ * CUSTOM plans are never public: they answer 404 like a missing plan.
  */
 export async function getPublicPlanByIdService(planId) {
   const gstConfig = await getGSTConfig();
@@ -255,7 +314,11 @@ export async function getPublicPlanByIdService(planId) {
     where: { id: planId },
   });
 
-  if (!plan || plan.status !== "ACTIVE" || plan.visibility !== "PUBLIC") {
+  if (
+    !plan ||
+    plan.status !== "ACTIVE" ||
+    plan.planType === "CUSTOM"
+  ) {
     throw new HttpError(404, "Plan not found", "PLAN_NOT_FOUND");
   }
 
@@ -263,9 +326,32 @@ export async function getPublicPlanByIdService(planId) {
 }
 
 /**
+ * The plan an admin staged for this tenant, or null.
+ * Returned only while the staged plan is ACTIVE. The subscription must have been
+ * loaded with `include: { pendingPlan: true }`, otherwise this returns null.
+ */
+export function formatPendingPlan(subscription) {
+  const pending = subscription?.pendingPlan;
+  if (!subscription?.pendingPlanId || !pending || pending.status !== "ACTIVE") {
+    return null;
+  }
+  return {
+    id: pending.id,
+    name: pending.name,
+    planType: pending.planType,
+    billingCycle: subscription.pendingBillingCycle,
+    assignedAt: subscription.pendingPlanAssignedAt,
+  };
+}
+
+
+/**
  * Formats clean subscription summary for a tenant
  */
-export function formatCurrentSubscriptionSummary(subscription, now = new Date()) {
+export function formatCurrentSubscriptionSummary(
+  subscription,
+  now = new Date(),
+) {
   if (!subscription) {
     return {
       status: SUBSCRIPTION.NONE,
@@ -277,13 +363,16 @@ export function formatCurrentSubscriptionSummary(subscription, now = new Date())
       autopayStatus: AUTOPAY.NOT_APPLICABLE,
       hasMandate: false,
       graceDaysOverdue: 0,
+      pendingPlan: null,
     };
   }
 
   const eff = effectiveSubscription(subscription, now);
   const hasMandate = Boolean(
     subscription.razorpaySubscriptionId &&
-      [AUTOPAY.ENABLED, AUTOPAY.PENDING, AUTOPAY.PAUSED].includes(subscription.autopayStatus),
+    [AUTOPAY.ENABLED, AUTOPAY.PENDING, AUTOPAY.PAUSED].includes(
+      subscription.autopayStatus,
+    ),
   );
 
   return {
@@ -309,13 +398,17 @@ export function formatCurrentSubscriptionSummary(subscription, now = new Date())
       eff.inGrace && subscription.planPeriodEnd
         ? Math.max(
             0,
-            Math.ceil((now.getTime() - new Date(subscription.planPeriodEnd).getTime()) / 86_400_000),
+            Math.ceil(
+              (now.getTime() - new Date(subscription.planPeriodEnd).getTime()) /
+                86_400_000,
+            ),
           )
         : 0,
     autopayStatus: subscription.autopayStatus,
     autopayMethod: subscription.autopayMethod,
     hasMandate,
     cancelRequestedAt: subscription.cancelRequestedAt,
+    pendingPlan: formatPendingPlan(subscription),
   };
 }
 
@@ -329,7 +422,7 @@ export async function listTenantPlansService(tenantId) {
       where: { id: tenantId },
       include: {
         subscription: {
-          include: { plan: true },
+          include: { plan: true, pendingPlan: true },
         },
       },
     }),
@@ -351,31 +444,57 @@ export async function listTenantPlansService(tenantId) {
   const plans = await prisma.subscriptionPlan.findMany({
     where: {
       status: "ACTIVE",
-      OR: [
-        { visibility: "PUBLIC" },
-        { visibility: "HIDDEN_LINK_ONLY" },
-        { planType: "CUSTOM", customTenantId: tenantId },
-      ],
+      visibility: "PUBLIC",
+      planType: { not: "CUSTOM" },
     },
     orderBy: [{ sortOrder: "asc" }, { monthlyPrice: "asc" }],
   });
 
-  // A tenant still paying on a deprecated plan keeps seeing it, marked renewal-only,
-  // so they can renew at their current price. New buyers never see it.
   const items = plans.map((p) => formatPlanForDisplay(p, gstConfig));
-  const currentPlan = tenant.subscription?.plan;
-  if (
-    currentPlan?.status === "INACTIVE" &&
-    tenant.subscription.subscriptionStatus === SUBSCRIPTION.ACTIVE &&
-    eff.state !== SUBSCRIPTION.EXPIRED
-  ) {
-    items.push({ ...formatPlanForDisplay(currentPlan, gstConfig), renewalOnly: true });
+  const sub = tenant.subscription;
+  const isPaying =
+    sub?.subscriptionStatus === SUBSCRIPTION.ACTIVE &&
+    eff.state !== SUBSCRIPTION.EXPIRED;
+  const isListed = (id) => items.some((item) => item.id === id);
+
+
+  // The plan an admin staged for this tenant is shown while it is ACTIVE, even when it
+  // is CUSTOM or HIDDEN. For a CUSTOM plan the staged cycle is binding.
+  const staged = sub?.pendingPlan;
+  if (sub?.pendingPlanId && staged?.status === "ACTIVE" && !isListed(staged.id)) {
+    items.push({
+      ...formatPlanForDisplay(staged, gstConfig),
+      lockedBillingCycle:
+        staged.planType === "CUSTOM" ? sub.pendingBillingCycle : null,
+    });
   }
 
 
+  // A tenant still paying on a deprecated plan or a CUSTOM plan keeps seeing it, marked
+  // renewal-only, so they can renew at their current price. New buyers never see it.
+  // A CUSTOM renewal is locked to the cycle the subscription is on now.
+  const currentPlan = sub?.plan;
+  if (
+    isPaying &&
+    currentPlan &&
+    (currentPlan.status === "INACTIVE" ||
+      (currentPlan.planType === "CUSTOM" && currentPlan.status === "ACTIVE")) &&
+    !isListed(currentPlan.id)
+  ) {
+    items.push({
+      ...formatPlanForDisplay(currentPlan, gstConfig),
+      renewalOnly: true,
+      lockedBillingCycle:
+        currentPlan.planType === "CUSTOM" ? sub.billingCycle : null,
+    });
+  }
+
   return {
     plans: items,
-    currentSubscription: formatCurrentSubscriptionSummary(tenant.subscription, now),
+    currentSubscription: formatCurrentSubscriptionSummary(
+      tenant.subscription,
+      now,
+    ),
     canTrial,
     taxConfig: {
       gstPercent: gstConfig.gstPercent,
@@ -437,8 +556,9 @@ export async function startTrialService(tenantId, { planId }, meta = {}) {
   if (!plan || plan.status !== "ACTIVE" || !plan.hasTrial) {
     throw new HttpError(400, "This plan does not offer a free trial", "TRIAL_NOT_AVAILABLE");
   }
-  if (plan.planType === "CUSTOM" && plan.customTenantId !== tenantId) {
-    throw new HttpError(404, "Plan not found", "PLAN_NOT_FOUND");
+  // CUSTOM plans can never be trialled. Same answer as a plan without a trial.
+  if (plan.planType === "CUSTOM") {
+    throw new HttpError(400, "This plan does not offer a free trial", "TRIAL_NOT_AVAILABLE");
   }
 
   const trialDays = plan.trialDays || 14;
@@ -476,7 +596,7 @@ export async function startTrialService(tenantId, { planId }, meta = {}) {
 
   const subscription = await prisma.tenantSubscription.findUnique({
     where: { tenantId },
-    include: { plan: true },
+    include: { plan: true, pendingPlan: true },
   });
 
   await safely("Trial audit log", () =>
@@ -523,9 +643,17 @@ export async function startTrialService(tenantId, { planId }, meta = {}) {
  * Creates a one-time Razorpay order for a prepaid plan purchase.
  * The server derives the price from the plan; the client sends only ids.
  */
-export async function createPlanOrderService(tenantId, { planId, billingCycle = "MONTHLY" }) {
+export async function createPlanOrderService(
+  tenantId,
+  { planId, billingCycle = "MONTHLY" },
+) {
   const now = new Date();
-  const { tenant, plan } = await loadPurchaseContext(tenantId, planId, billingCycle, now);
+  const { tenant, plan } = await loadPurchaseContext(
+    tenantId,
+    planId,
+    billingCycle,
+    now,
+  );
 
   const { intent, tax } = await createSubscriptionIntent({
     tenantId,
@@ -648,7 +776,11 @@ export async function verifyPlanOrderService(
     throw new HttpError(404, "Order not found", "ORDER_NOT_FOUND");
   }
   if (paymentRow.purchaseType !== "PLAN") {
-    throw new HttpError(400, "This order is not a plan purchase", "WRONG_ORDER_TYPE");
+    throw new HttpError(
+      400,
+      "This order is not a plan purchase",
+      "WRONG_ORDER_TYPE",
+    );
   }
 
   const rzpPayment = await fetchRazorpayPayment(razorpay_payment_id);
@@ -689,10 +821,18 @@ export async function createPlanSubscriptionService(
   { planId, billingCycle = "MONTHLY" },
 ) {
   const now = new Date();
-  const { tenant, plan } = await loadPurchaseContext(tenantId, planId, billingCycle, now);
+  const { tenant, plan } = await loadPurchaseContext(
+    tenantId,
+    planId,
+    billingCycle,
+    now,
+  );
 
   // Created before the intent so a provider failure here leaves nothing behind.
-  const rzpPlanId = await getOrCreateRazorpayPlanForSubscriptionPlan(plan, billingCycle);
+  const rzpPlanId = await getOrCreateRazorpayPlanForSubscriptionPlan(
+    plan,
+    billingCycle,
+  );
 
   const { intent, tax } = await createSubscriptionIntent({
     tenantId,
@@ -703,7 +843,8 @@ export async function createPlanSubscriptionService(
     isTrial: false,
   });
 
-  const totalCount = billingCycle === "ANNUAL" ? 5 : billingCycle === "QUARTERLY" ? 20 : 60;
+  const totalCount =
+    billingCycle === "ANNUAL" ? 5 : billingCycle === "QUARTERLY" ? 20 : 60;
 
   let rzpSubscription;
   try {
@@ -785,7 +926,11 @@ export async function verifyPlanSubscriptionService(
     where: { razorpaySubscriptionId: razorpay_subscription_id },
   });
   if (!intent || intent.tenantId !== tenantId) {
-    throw new HttpError(404, "Subscription checkout not found", "INTENT_NOT_FOUND");
+    throw new HttpError(
+      404,
+      "Subscription checkout not found",
+      "INTENT_NOT_FOUND",
+    );
   }
   if (intent.purchaseType !== "PLAN") {
     throw new HttpError(

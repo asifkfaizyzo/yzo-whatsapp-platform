@@ -1,11 +1,50 @@
-// admin-web/src/components/common/StyledDateFilter.jsx
+// admin-web/src/components/common/StyledDateFilter.jsx (do not remove this comment)
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { Calendar as CalendarIcon, X, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 
-const StyledDateFilter = ({ label, date, setDate, formatLabel }) => {
+const parseYearMonthDay = (value) => {
+  if (!value) return null;
+  const s = String(value).slice(0, 10);
+  const parts = s.split('-');
+  if (parts.length !== 3) return null;
+  const y = parseInt(parts[0], 10);
+  const m = parseInt(parts[1], 10);
+  const d = parseInt(parts[2], 10);
+  if (Number.isNaN(y) || Number.isNaN(m) || Number.isNaN(d)) return null;
+  return { y, m, d, str: s };
+};
+
+const StyledDateFilter = ({
+  label,
+  date,
+  setDate,
+  formatLabel,
+  minYear,
+  maxYear,
+  minDate,
+  maxDate,
+  hasError = false,
+  disabled = false,
+  placeholder = 'Select Date',
+  triggerClassName = '',
+}) => {
+  const normalizedDate = date ? String(date).slice(0, 10) : '';
+  const normalizedMinDate = minDate ? String(minDate).slice(0, 10) : '';
+  const normalizedMaxDate = maxDate ? String(maxDate).slice(0, 10) : '';
+
+  const todayYear = new Date().getFullYear();
+  const startYear = minYear ?? 1900;
+  const endYear = maxYear ?? todayYear + 1;
+
   const [isOpen, setIsOpen] = useState(false);
-  const [currentMonth, setCurrentMonth] = useState(new Date());
+  const [currentMonth, setCurrentMonth] = useState(() => {
+    const parsed = parseYearMonthDay(normalizedDate);
+    if (parsed && parsed.y >= startYear && parsed.y <= endYear) {
+      return new Date(parsed.y, parsed.m - 1, 1);
+    }
+    return new Date();
+  });
   const [dropdownPosition, setDropdownPosition] = useState(null);
   const [positionAbove, setPositionAbove] = useState(false);
   const triggerRef = useRef(null);
@@ -34,7 +73,14 @@ const StyledDateFilter = ({ label, date, setDate, formatLabel }) => {
   }, []);
 
   const handleToggle = () => {
-    if (!isOpen) updatePosition();
+    if (disabled) return;
+    if (!isOpen) {
+      const parsed = parseYearMonthDay(normalizedDate);
+      if (parsed && parsed.y >= startYear && parsed.y <= endYear) {
+        setCurrentMonth(new Date(parsed.y, parsed.m - 1, 1));
+      }
+      updatePosition();
+    }
     setIsOpen((prev) => !prev);
   };
 
@@ -69,6 +115,14 @@ const StyledDateFilter = ({ label, date, setDate, formatLabel }) => {
 
   const formatDateDisplay = (dateString) => {
     if (!dateString) return null;
+    const parsed = parseYearMonthDay(dateString);
+    if (parsed) {
+      return new Date(parsed.y, parsed.m - 1, parsed.d).toLocaleDateString('en-US', {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+      });
+    }
     return new Date(dateString).toLocaleDateString('en-US', {
       year: 'numeric',
       month: 'short',
@@ -76,55 +130,70 @@ const StyledDateFilter = ({ label, date, setDate, formatLabel }) => {
     });
   };
 
+  const isDateDisabled = (dateStr) => {
+    if (normalizedMinDate && dateStr < normalizedMinDate) return true;
+    if (normalizedMaxDate && dateStr > normalizedMaxDate) return true;
+    return false;
+  };
+
   const handleDateClick = (day) => {
-    const newDate = new Date(currentMonth.getFullYear(), currentMonth.getMonth(), day);
-    const offset = newDate.getTimezoneOffset();
-    const adjustedDate = new Date(newDate.getTime() - offset * 60 * 1000);
-    setDate(adjustedDate.toISOString().split('T')[0]);
+    if (disabled) return;
+    const y = currentMonth.getFullYear();
+    const m = currentMonth.getMonth() + 1;
+    const dateStr = `${y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    if (isDateDisabled(dateStr)) return;
+    setDate(dateStr);
     setIsOpen(false);
   };
 
   const handleClear = (e) => {
-    e.stopPropagation();
+    if (e) e.stopPropagation();
+    if (disabled) return;
     setDate('');
     setIsOpen(false);
   };
 
   const changeMonth = (offset) => {
-    setCurrentMonth(new Date(currentMonth.getFullYear(), currentMonth.getMonth() + offset, 1));
+    const next = new Date(currentMonth.getFullYear(), currentMonth.getMonth() + offset, 1);
+    if (next.getFullYear() < startYear || next.getFullYear() > endYear) return;
+    setCurrentMonth(next);
   };
 
   const handleYearChange = (year) => {
     const y = parseInt(year, 10);
     if (Number.isNaN(y)) return;
-    setCurrentMonth(new Date(y, currentMonth.getMonth(), 1));
+    const clamped = Math.min(endYear, Math.max(startYear, y));
+    setCurrentMonth(new Date(clamped, currentMonth.getMonth(), 1));
   };
 
   const renderCalendar = () => {
     const totalDays = daysInMonth(currentMonth);
     const startDay = firstDayOfMonth(currentMonth);
     const days = [];
+    const todayStr = new Date().toLocaleDateString('en-CA');
+    const baseYear = currentMonth.getFullYear();
+    const baseMonth = currentMonth.getMonth() + 1;
     for (let i = 0; i < startDay; i++) {
       days.push(<div key={`empty-${i}`} className="h-8" />);
     }
     for (let i = 1; i <= totalDays; i++) {
-      const tempDate = new Date(currentMonth.getFullYear(), currentMonth.getMonth(), i);
-      const isSelected =
-        date &&
-        parseInt(date.split('-')[2], 10) === i &&
-        parseInt(date.split('-')[1], 10) === currentMonth.getMonth() + 1 &&
-        parseInt(date.split('-')[0], 10) === currentMonth.getFullYear();
-      const isToday = new Date().toDateString() === tempDate.toDateString();
+      const dateStr = `${baseYear}-${String(baseMonth).padStart(2, '0')}-${String(i).padStart(2, '0')}`;
+      const isSelected = normalizedDate === dateStr;
+      const isToday = todayStr === dateStr;
+      const isDisabled = isDateDisabled(dateStr);
       days.push(
         <button
           key={i}
           type="button"
+          disabled={isDisabled}
           onClick={() => handleDateClick(i)}
           className={`h-8 w-8 rounded-full text-xs font-medium flex items-center justify-center transition-all ${
             isSelected
               ? 'bg-[#125FE2] text-white shadow-md'
-              : 'text-slate-700 hover:bg-[#125FE2]/[0.08] hover:text-[#125FE2]'
-          } ${!isSelected && isToday ? 'border border-[#125FE2] text-[#125FE2] font-bold' : ''}`}
+              : isDisabled
+                ? 'text-slate-300 cursor-not-allowed'
+                : 'text-slate-700 hover:bg-[#125FE2]/[0.08] hover:text-[#125FE2]'
+          } ${!isSelected && !isDisabled && isToday ? 'border border-[#125FE2] text-[#125FE2] font-bold' : ''}`}
         >
           {i}
         </button>
@@ -133,9 +202,9 @@ const StyledDateFilter = ({ label, date, setDate, formatLabel }) => {
     return days;
   };
 
-  const isActive = Boolean(date);
+  const isActive = Boolean(normalizedDate);
   const displayText =
-    (formatLabel && formatLabel(date)) || (isActive ? formatDateDisplay(date) : 'Select Date');
+    (formatLabel && formatLabel(normalizedDate || date)) || (isActive ? formatDateDisplay(normalizedDate) : placeholder);
 
   const getPositionStyle = () => {
     if (!dropdownPosition) return {};
@@ -146,10 +215,11 @@ const StyledDateFilter = ({ label, date, setDate, formatLabel }) => {
   };
 
   const currentYear = currentMonth.getFullYear();
-  const startYear = 1900;
-  const endYear = new Date().getFullYear() + 1;
   const yearOptions = [];
   for (let y = endYear; y >= startYear; y--) yearOptions.push(y);
+
+  const todayStrFull = new Date().toLocaleDateString('en-CA');
+  const isTodayDisabled = isDateDisabled(todayStrFull);
 
   const dropdown =
     isOpen && dropdownPosition
@@ -220,19 +290,19 @@ const StyledDateFilter = ({ label, date, setDate, formatLabel }) => {
             <div className="mt-3 pt-3 border-t border-slate-100 flex justify-between">
               <button
                 type="button"
+                disabled={isTodayDisabled}
                 onClick={() => {
+                  if (isTodayDisabled) return;
                   const today = new Date();
-                  const offset = today.getTimezoneOffset();
-                  const adjustedDate = new Date(today.getTime() - offset * 60 * 1000);
-                  setDate(adjustedDate.toISOString().split('T')[0]);
-                  setCurrentMonth(today);
+                  setDate(today.toLocaleDateString('en-CA'));
+                  setCurrentMonth(new Date(today.getFullYear(), today.getMonth(), 1));
                   setIsOpen(false);
                 }}
-                className="text-xs text-[#125FE2] hover:text-[#1054C7] font-medium"
+                className={`text-xs font-medium ${isTodayDisabled ? 'text-slate-300 cursor-not-allowed' : 'text-[#125FE2] hover:text-[#1054C7]'}`}
               >
                 Today
               </button>
-              {date && (
+              {normalizedDate && (
                 <button
                   type="button"
                   onClick={handleClear}
@@ -253,21 +323,24 @@ const StyledDateFilter = ({ label, date, setDate, formatLabel }) => {
       <button
         ref={triggerRef}
         type="button"
+        disabled={disabled}
         onClick={handleToggle}
-        className={`w-full h-10 px-3 border rounded-lg text-sm text-left flex items-center justify-between gap-2 shadow-sm focus:outline-none focus:ring-2 focus:ring-[#125FE2]/20 focus:border-[#125FE2] transition-all duration-200 ${
-          isActive
-            ? 'bg-[#125FE2]/[0.06] border-[#125FE2]/30 text-[#125FE2] font-medium'
-            : 'bg-white border-[#E5E9F0] text-slate-700 hover:bg-slate-50'
-        }`}
+        className={`w-full h-10 px-3 border rounded-lg text-sm text-left flex items-center justify-between gap-2 shadow-sm focus:outline-none focus:ring-2 transition-all duration-200 ${triggerClassName} ${
+          hasError
+            ? 'bg-rose-50/40 border-rose-300 text-slate-700 focus:ring-rose-500/15 focus:border-rose-500'
+            : isActive
+              ? 'bg-[#125FE2]/[0.06] border-[#125FE2]/30 text-[#125FE2] font-medium focus:ring-[#125FE2]/20 focus:border-[#125FE2]'
+              : 'bg-white border-[#E5E9F0] text-slate-700 hover:bg-slate-50 focus:ring-[#125FE2]/20 focus:border-[#125FE2]'
+        } ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}
       >
         <span className={`flex-1 truncate flex items-center gap-2 ${isActive ? '' : 'text-slate-400'}`}>
-          <CalendarIcon size={16} className={`flex-shrink-0 ${isActive ? 'text-[#125FE2]' : 'text-slate-400'}`} />
+          <CalendarIcon size={16} className={`flex-shrink-0 ${hasError ? 'text-rose-400' : isActive ? 'text-[#125FE2]' : 'text-slate-400'}`} />
           <span>{displayText}</span>
         </span>
         {isActive ? (
           <span
             role="button"
-            tabIndex={0}
+            tabIndex={disabled ? -1 : 0}
             onClick={handleClear}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {

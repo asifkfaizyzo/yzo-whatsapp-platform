@@ -132,8 +132,8 @@ export const createPlan = handle(async (req, res) => {
     metadata: {
       priceUnit: "paise",
       planType: plan.planType,
+      isPromo: plan.isPromo,
       visibility: plan.visibility,
-      customTenantId: plan.customTenantId,
       monthlyPrice: plan.monthlyPrice,
       quarterlyPrice: plan.quarterlyPrice,
       annualPrice: plan.annualPrice,

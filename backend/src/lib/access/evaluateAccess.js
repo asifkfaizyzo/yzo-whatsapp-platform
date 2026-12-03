@@ -195,7 +195,7 @@ export function evaluateAccess(tenant, subscription, now = new Date(), actor = {
     canUseBilling: true,
     code,
     message: blocked
-      ? "Your subscription has been blocked. Choose another plan to continue."
+      ? "Account blocked. Please contact support."
       : "Your plan has expired. Renew to continue.",
   });
 }

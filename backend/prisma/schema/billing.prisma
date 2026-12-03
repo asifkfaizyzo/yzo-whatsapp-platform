@@ -8,13 +8,12 @@ model SubscriptionPlan {
   id                      String         @id @default(cuid())
   name                    String         @unique
   description             String?        @db.Text
-
   status                  PlanStatus     @default(ACTIVE)
-  planType                String         @default("REGULAR") // REGULAR | CUSTOM | PROMO
+  planType                String         @default("REGULAR") // REGULAR | CUSTOM
+  isPromo                 Boolean        @default(false)
   visibility              PlanVisibility @default(PUBLIC)
   sortOrder               Int            @default(0)
   badgeText               String?
-  customTenantId          String?        // set only when planType = CUSTOM
   archivedAt              DateTime?
   archivedBy              String?
 
@@ -38,10 +37,9 @@ model SubscriptionPlan {
   // Dynamic entitlements — validated against backend/src/lib/entitlements/registry.js
   // INT: -1 = unlimited, 0 = blocked, absent key = registry default
   entitlements            Json           @default("{}")
-
   tenantSubscriptions     TenantSubscription[] @relation("CurrentPlan")
+  pendingSubscriptions    TenantSubscription[] @relation("PendingPlan")
   
-
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -60,16 +58,20 @@ model SubscriptionPlan {
 model TenantSubscription {
   tenantId             String              @id @unique
   tenant               Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-
   // Plan
   planId               String?
   plan                 SubscriptionPlan?   @relation("CurrentPlan", fields: [planId], references: [id])
   planActivatedAt      DateTime?
   billingCycle         BillingCycle        @default(MONTHLY)
   currentPlan          String?             // plan name snapshot for emails/display
-
-
+  // Staged Plan Assignment (Mode 3: Require Online Payment)
+  pendingPlanId        String?
+  pendingPlan          SubscriptionPlan?   @relation("PendingPlan", fields: [pendingPlanId], references: [id], onDelete: SetNull)
+  pendingBillingCycle  BillingCycle?
+  pendingPlanAssignedAt DateTime?
+  pendingPlanAssignedBy String?
   // Lifecycle (stored: NONE | TRIALING | ACTIVE | BLOCKED | EXPIRED)
+
   subscriptionStatus   SubscriptionStatus  @default(NONE)
   planSource           PlanSource?         // null while NONE
   moneyReceived        Boolean             @default(false)
@@ -122,6 +124,7 @@ model TenantSubscription {
 
   @@index([razorpayAccountId])
   @@index([planId])
+  @@index([pendingPlanId])
   @@index([subscriptionStatus])
   @@index([planPeriodEnd])
   @@index([graceEndsAt])

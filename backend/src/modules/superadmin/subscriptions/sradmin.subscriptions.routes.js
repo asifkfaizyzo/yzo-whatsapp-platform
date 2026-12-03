@@ -14,6 +14,7 @@ import {
   updateLimits,
   grantAddOn,
   revokeAddOn,
+  clearPendingPlan,
 } from "./sradmin.subscriptions.controller.js";
 
 
@@ -28,6 +29,7 @@ router.get("/:tenantId", getSubscription);
 
 
 router.post("/:tenantId/assign-plan", assignPlan);
+router.delete("/:tenantId/pending-plan", clearPendingPlan);
 router.post("/:tenantId/extend", extendSubscription);
 router.put("/:tenantId/grace", updateGrace);
 router.post("/:tenantId/block", blockSubscription);

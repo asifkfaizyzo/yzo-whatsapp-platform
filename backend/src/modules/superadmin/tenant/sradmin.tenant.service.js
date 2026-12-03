@@ -35,6 +35,10 @@ const LIST_SUBSCRIPTION_SELECT = {
   autopayStatus: true,
   autopayMethod: true,
   plan: { select: { id: true, name: true, planType: true } },
+  pendingPlanId: true,
+  pendingBillingCycle: true,
+  pendingPlanAssignedAt: true,
+  pendingPlan: { select: { id: true, name: true, planType: true } },
 };
 
 const DETAIL_SUBSCRIPTION_SELECT = {
@@ -44,6 +48,7 @@ const DETAIL_SUBSCRIPTION_SELECT = {
   graceDebtDays: true,
   customLimitsOverride: true,
   subscriptionBlockedBy: true,
+  pendingPlanAssignedBy: true,
 };
 
 const TENANT_BASE_SELECT = {
@@ -337,6 +342,11 @@ const shapeTenant = (t, now, { detail = false } = {}) => {
       graceEndsAt: sub?.graceEndsAt ?? null,
       graceDaysOverride: sub?.gracePeriodDays ?? null,
       cancelRequestedAt: sub?.cancelRequestedAt ?? null,
+      pendingPlan: sub?.pendingPlan
+        ? { id: sub.pendingPlan.id, name: sub.pendingPlan.name, planType: sub.pendingPlan.planType }
+        : null,
+      pendingBillingCycle: sub?.pendingBillingCycle ?? null,
+      pendingPlanAssignedAt: sub?.pendingPlanAssignedAt ?? null,
       block:
         sub?.subscriptionStatus === SUBSCRIPTION.BLOCKED
           ? {
@@ -375,6 +385,7 @@ const shapeTenant = (t, now, { detail = false } = {}) => {
   out.credentials.passwordChangedAt = t.passwordChangedAt;
   out.credentials.revealAvailable = tempActive && !!t.tempPasswordEnc;
   out.subscription.planActivatedAt = sub?.planActivatedAt ?? null;
+  out.subscription.pendingPlanAssignedBy = sub?.pendingPlanAssignedBy ?? null;
   out.subscription.dataDeletionDate = sub?.dataDeletionDate ?? null;
   out.subscription.graceDebtDays = sub?.graceDebtDays ?? 0;
   out.subscription.customLimitsOverride = sub?.customLimitsOverride ?? {};

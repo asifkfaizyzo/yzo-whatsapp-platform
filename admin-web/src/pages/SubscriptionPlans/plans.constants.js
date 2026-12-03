@@ -9,9 +9,9 @@ export const PLAN_TYPES = {
 };
 
 export const PLAN_VISIBILITIES = {
-  PUBLIC: { label: 'Public (Self-Serve)', description: 'Visible on pricing page' },
-  HIDDEN_LINK_ONLY: { label: 'Hidden (Direct Link)', description: 'Only accessible via direct URL' },
-  ADMIN_ONLY: { label: 'Admin Only', description: 'Assigned manually by SuperAdmin' },
+  PUBLIC: { label: 'Public (Visible on pricing page)', description: '' },
+  HIDDEN_LINK_ONLY: { label: 'Hidden (Only accessible via direct URL)', description: '' },
+  ADMIN_ONLY: { label: 'Admin Only (Assigned by SR_Admin)', description: '' },
 };
 
 export const PLAN_STATUSES = {
