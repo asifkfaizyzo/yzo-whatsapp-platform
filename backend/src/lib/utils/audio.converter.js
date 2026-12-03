@@ -142,7 +142,7 @@ const convertToOggOpus = async (inputPath, originalName) => {
   const ffmpegPath = process.env.FFMPEG_PATH || "ffmpeg";
 
   try {
-   console.log(`🎤 Converting voice note to WhatsApp PTT OGG/Opus Mono: ${inputPath}`);
+    console.log(`🎤 Converting voice note to WhatsApp PTT OGG/Opus Mono: ${inputPath}`);
     await runCommand(ffmpegPath, [
       "-y",
       "-fflags",
@@ -151,9 +151,9 @@ const convertToOggOpus = async (inputPath, originalName) => {
       resolvedInputPath,
       "-vn",
       "-ac",
-      "1", // Force Mono (1 channel) — Required by WhatsApp for PTT waveform voice notes
+      "1", // 👈 Force Mono (1 channel) — Required by WhatsApp for PTT waveform voice notes
       "-ar",
-      "48000", // 48 kHz Opus clock rate — Required by WhatsApp native CoreAudio (iOS) & ExoPlayer (Android)
+      "48000", // 👈 48 kHz Opus clock rate — WhatsApp native standard
       "-c:a",
       "libopus",
       "-b:a",

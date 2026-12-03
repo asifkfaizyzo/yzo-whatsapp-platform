@@ -845,8 +845,9 @@ export const sendMediaMessageService = async ({
   caption,
   isVoiceNote = false,
 }) => {
+  const isVoice = isVoiceNote === true || isVoiceNote === "true" || isVoiceNote === 1;
   const mediaMimeType = normalizeMimeType(file.mimetype);
-  const mediaType = detectMediaType(mediaMimeType);
+  const mediaType = isVoice ? "AUDIO" : detectMediaType(mediaMimeType);
 
   if (!mediaType) {
     if (fs.existsSync(file.path)) fs.unlinkSync(file.path);
@@ -970,11 +971,11 @@ export const sendMediaMessageService = async ({
   } else if (process.env.MOCK_WHATSAPP === "true") {
     waMessageId = `mock_wamid_${Date.now()}`;
     msgStatus = "sent";
-  } else if (tenant?.whatsappPhoneId && tenant?.whatsappAccessToken) {
+} else if (tenant?.whatsappPhoneId && tenant?.whatsappAccessToken) {
     let whatsappFile = file;
     try {
       if (mediaType === "AUDIO") {
-        whatsappFile = await processWhatsAppAudio(file, isVoiceNote);
+        whatsappFile = await processWhatsAppAudio(file, isVoice);
       }
 
       const result = await sendWhatsAppMedia({
@@ -983,7 +984,7 @@ export const sendMediaMessageService = async ({
         file: whatsappFile,
         caption,
         mediaType,
-        isVoiceNote,
+        isVoiceNote: isVoice,
         audioAlreadyProcessed: mediaType === "AUDIO",
       });
 

@@ -14,6 +14,8 @@ import {
   Copy,
   CheckCheck,
   Check,
+  AlertCircle,
+  Clock,
   Ban,
   Building2,
   User,
@@ -264,7 +266,7 @@ export default function ChatFeed({
                     </p>
                   )}
 
-                               {/* SHARED CONTACT CARD (Native WhatsApp Style) */}
+                {/* SHARED CONTACT CARD (Native WhatsApp Style) */}
                 {(() => {
                   const shared = parseSharedContact(msg.text);
                   if (!shared && msg.type !== "CONTACT") return null;
@@ -418,12 +420,20 @@ export default function ChatFeed({
                   </div>
                 )}
 
-                {/* AUDIO */}
+                  {/* AUDIO */}
                 {msg.type === "AUDIO" && msg.mediaUrl && (
                   <div className="mb-1">
                     <audio
                       src={getMediaUrl(msg.mediaUrl)}
                       controls
+                      onPlay={(e) => {
+                        // Pause all other active audio elements in the chat
+                        document.querySelectorAll("audio").forEach((el) => {
+                          if (el !== e.currentTarget && !el.paused) {
+                            el.pause();
+                          }
+                        });
+                      }}
                       style={{ maxWidth: "220px" }}
                     />
                   </div>
@@ -702,22 +712,27 @@ export default function ChatFeed({
                   );
                 })()}
 
-                {/* Time + Ticks */}
+                  {/* Time + Ticks */}
                 <div className="mt-1 flex items-center gap-1 justify-end text-[10px] text-[#667781]">
                   <span>{timeStr}</span>
                   {isAgent && (
                     <>
+                      {(msg.status === "pending" || (!msg.status && !msg.isRead)) && (
+                        <Clock size={12} className="text-[#667781] animate-pulse" title="Sending..." />
+                      )}
                       {msg.status === "sent" && (
-                        <Check size={14} className="text-[#667781]" />
+                        <Check size={14} className="text-[#667781]" title="Sent" />
                       )}
                       {msg.status === "delivered" && (
-                        <CheckCheck size={14} className="text-[#667781]" />
+                        <CheckCheck size={14} className="text-[#667781]" title="Delivered" />
                       )}
                       {(msg.status === "read" || msg.isRead) && (
-                        <CheckCheck size={14} className="text-[#53BDEB]" />
+                        <CheckCheck size={14} className="text-[#53BDEB]" title="Read" />
                       )}
-                      {!msg.status && !msg.isRead && (
-                        <CheckCheck size={14} className="text-[#667781]" />
+                      {msg.status === "failed" && (
+                        <span title={msg.failureReason || "Message failed to send"}>
+                          <AlertCircle size={13} className="text-red-500 cursor-pointer" />
+                        </span>
                       )}
                     </>
                   )}

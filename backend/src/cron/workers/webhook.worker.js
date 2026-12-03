@@ -900,24 +900,49 @@ export const processWebhookJob = async (job) => {
 
       // Also keep corresponding conversation Message status in sync if wamid matches
       try {
-        await prisma.message.updateMany({
+        const matchingMsg = await prisma.message.findFirst({
           where: { wamid },
-          data: {
-            status: status,
-            isRead: status === "read",
-            ...(updateData.deliveredAt
-              ? { deliveredAt: updateData.deliveredAt }
-              : {}),
-            ...(updateData.readAt ? { readAt: updateData.readAt } : {}),
-            ...(updateData.failedAt ? { failedAt: updateData.failedAt } : {}),
-            ...(updateData.errorCode
-              ? { failureCode: parseInt(updateData.errorCode, 10) || null }
-              : {}),
-            ...(updateData.errorMessage
-              ? { failureReason: updateData.errorMessage }
-              : {}),
-          },
+          include: { conversation: true },
         });
+
+        if (matchingMsg) {
+          const statusRank = { pending: 0, sent: 1, delivered: 2, read: 3, failed: 4 };
+          const currentRank = statusRank[matchingMsg.status?.toLowerCase()] || 0;
+          const newRank = statusRank[status?.toLowerCase()] || 0;
+
+          if (status === "failed" || newRank >= currentRank) {
+            await prisma.message.update({
+              where: { id: matchingMsg.id },
+              data: {
+                status: status,
+                isRead: matchingMsg.isRead || status === "read",
+                ...(updateData.deliveredAt
+                  ? { deliveredAt: updateData.deliveredAt }
+                  : {}),
+                ...(updateData.readAt ? { readAt: updateData.readAt } : {}),
+                ...(updateData.failedAt ? { failedAt: updateData.failedAt } : {}),
+                ...(updateData.errorCode
+                  ? { failureCode: parseInt(updateData.errorCode, 10) || null }
+                  : {}),
+                ...(updateData.errorMessage
+                  ? { failureReason: updateData.errorMessage }
+                  : {}),
+              },
+            });
+
+            if (matchingMsg.conversation?.tenantId) {
+              emitToTenant(matchingMsg.conversation.tenantId, "message_status_update", {
+                messageId: matchingMsg.id,
+                conversationId: matchingMsg.conversationId,
+                wamid,
+                status,
+                deliveredAt: updateData.deliveredAt || matchingMsg.deliveredAt || null,
+                readAt: updateData.readAt || matchingMsg.readAt || null,
+                failureReason: updateData.errorMessage || null,
+              });
+            }
+          }
+        }
       } catch (err) {
         console.warn(
           `[webhookWorker] Could not sync message status for wamid ${wamid}:`,
@@ -943,27 +968,50 @@ export const processWebhookJob = async (job) => {
         failed: broadcast.failed,
         status: broadcast.status,
       });
+   // REPLACE WITH:
     } else {
       // ── Handle 1-on-1 Message Status Receipt ──
-      const messageToUpdate = await prisma.message.findUnique({
+      const messageToUpdate = await prisma.message.findFirst({
         where: { wamid },
         include: { conversation: true },
       });
+
       if (messageToUpdate) {
+        const statusRank = { pending: 0, sent: 1, delivered: 2, read: 3, failed: 4 };
+        const currentRank = statusRank[messageToUpdate.status?.toLowerCase()] || 0;
+        const newRank = statusRank[status?.toLowerCase()] || 0;
+
+        // Prevent status regressions from out-of-order webhooks (e.g., delivered arriving after read)
+        let targetStatus = messageToUpdate.status;
+        if (status === "failed" || newRank >= currentRank) {
+          targetStatus = status;
+        }
+
         const msgUpdateData = {
-          status,
-          isRead: status === "read",
+          status: targetStatus,
+          isRead: messageToUpdate.isRead || status === "read",
         };
-        if (status === "delivered") msgUpdateData.deliveredAt = new Date();
-        if (status === "read") msgUpdateData.readAt = new Date();
+
+        if (status === "delivered" && !messageToUpdate.deliveredAt) {
+          msgUpdateData.deliveredAt = new Date();
+        }
+        if (status === "read") {
+          if (!messageToUpdate.readAt) msgUpdateData.readAt = new Date();
+          if (!messageToUpdate.deliveredAt) msgUpdateData.deliveredAt = new Date();
+        }
         if (status === "failed") {
           msgUpdateData.failedAt = new Date();
-          msgUpdateData.failureCode = statusUpdate.errors?.[0]?.code || null;
+          const errObj = statusUpdate.errors?.[0];
+          msgUpdateData.failureCode = errObj?.code ? parseInt(errObj.code, 10) : null;
           msgUpdateData.failureReason =
-            statusUpdate.errors?.[0]?.title || "Send Failure";
+            errObj?.details ||
+            errObj?.message ||
+            errObj?.title ||
+            "Send Failure";
         }
+
         await prisma.message.update({
-          where: { wamid },
+          where: { id: messageToUpdate.id },
           data: msgUpdateData,
         });
 
@@ -974,10 +1022,10 @@ export const processWebhookJob = async (job) => {
             messageId: messageToUpdate.id,
             conversationId: messageToUpdate.conversationId,
             wamid,
-            status,
-            deliveredAt: msgUpdateData.deliveredAt || null,
-            readAt: msgUpdateData.readAt || null,
-            failureReason: msgUpdateData.failureReason || null,
+            status: targetStatus,
+            deliveredAt: msgUpdateData.deliveredAt || messageToUpdate.deliveredAt || null,
+            readAt: msgUpdateData.readAt || messageToUpdate.readAt || null,
+            failureReason: msgUpdateData.failureReason || messageToUpdate.failureReason || null,
           };
 
           emitToTenant(tenantId, "message_status_update", statusPayload);

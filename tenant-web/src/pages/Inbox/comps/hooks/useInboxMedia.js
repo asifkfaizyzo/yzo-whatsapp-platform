@@ -226,7 +226,7 @@ export const useInboxMedia = ({ activeChatId, activeChat }) => {
     setUploadingFile(false);
   };
 
-  // ── Voice Recording ──
+   // ── Voice Recording ──
   const handleStartRecording = async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -257,7 +257,7 @@ export const useInboxMedia = ({ activeChatId, activeChat }) => {
         await sendVoiceMessage(audioBlob);
       };
       mediaRecorderRef.current = mediaRecorder;
-      // 250ms timeslice ensures continuous header/cluster generation and avoids unfinalized WebM chunks
+      // 250ms timeslice ensures proper cluster framing and demuxing
       mediaRecorder.start(250);
       setIsRecording(true);
       setRecordingTime(0);
@@ -299,9 +299,9 @@ export const useInboxMedia = ({ activeChatId, activeChat }) => {
     }
   };
 
-     const sendVoiceMessage = async (audioBlob) => {
+  const sendVoiceMessage = async (audioBlob) => {
     if (!activeChatId || !activeChat?.contact?.id) return;
-    // Guard against corrupt micro-recordings under 500 bytes that break demuxers
+    // Guard against corrupt micro-recordings under 500 bytes
     if (!audioBlob || audioBlob.size < 500) {
       toast.warning("Voice recording was too short.");
       return;
