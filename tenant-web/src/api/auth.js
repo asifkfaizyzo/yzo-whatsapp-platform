@@ -250,9 +250,12 @@ export const reactivateTenantUser = async (userId) => {
 };
 
 // Delete user under this Tenant
-export const deleteTenantUser = async (userId) => {
+export const deleteTenantUser = async (userId, reassignToUserId = null) => {
   try {
-    const response = await api.delete(`/delete-user/${userId}`);
+    const response = await api.delete(`/delete-user/${userId}`, {
+      data: reassignToUserId ? { reassignToUserId } : {},
+      params: reassignToUserId ? { reassignToUserId } : {},
+    });
     return {
       success: true,
       data: response.data,

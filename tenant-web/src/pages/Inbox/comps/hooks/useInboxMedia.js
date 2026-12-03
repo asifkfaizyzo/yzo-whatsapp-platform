@@ -39,6 +39,7 @@ export const useInboxMedia = ({ activeChatId, activeChat }) => {
   const mediaRecorderRef = useRef(null);
   const recordingTimerRef = useRef(null);
   const audioChunksRef = useRef([]);
+  const recordingMimeTypeRef = useRef("audio/webm");
 
   // ── Attach Menu ──
   const [showAttachMenu, setShowAttachMenu] = useState(false);
@@ -231,22 +232,33 @@ export const useInboxMedia = ({ activeChatId, activeChat }) => {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: true,
       });
-      const mediaRecorder = new MediaRecorder(stream, {
-        mimeType: "audio/webm",
-      });
+      const supportedMime = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/ogg;codecs=opus",
+        "audio/ogg",
+        "audio/mp4",
+      ].find((type) => typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(type)) || "";
+
+      const options = supportedMime ? { mimeType: supportedMime } : {};
+      const mediaRecorder = new MediaRecorder(stream, options);
+      recordingMimeTypeRef.current = mediaRecorder.mimeType || supportedMime || "audio/webm";
+
       audioChunksRef.current = [];
       mediaRecorder.ondataavailable = (e) => {
         if (e.data.size > 0) audioChunksRef.current.push(e.data);
       };
       mediaRecorder.onstop = async () => {
         stream.getTracks().forEach((track) => track.stop());
+        const mime = recordingMimeTypeRef.current;
         const audioBlob = new Blob(audioChunksRef.current, {
-          type: "audio/webm",
+          type: mime,
         });
         await sendVoiceMessage(audioBlob);
       };
       mediaRecorderRef.current = mediaRecorder;
-      mediaRecorder.start();
+      // 250ms timeslice ensures continuous header/cluster generation and avoids unfinalized WebM chunks
+      mediaRecorder.start(250);
       setIsRecording(true);
       setRecordingTime(0);
       recordingTimerRef.current = setInterval(() => {
@@ -258,6 +270,7 @@ export const useInboxMedia = ({ activeChatId, activeChat }) => {
       );
     }
   };
+ 
 
   const handleStopRecording = () => {
     if (mediaRecorderRef.current && isRecording) {
@@ -286,13 +299,19 @@ export const useInboxMedia = ({ activeChatId, activeChat }) => {
     }
   };
 
-  const sendVoiceMessage = async (audioBlob) => {
+     const sendVoiceMessage = async (audioBlob) => {
     if (!activeChatId || !activeChat?.contact?.id) return;
-    if (audioBlob.size === 0) return;
+    // Guard against corrupt micro-recordings under 500 bytes that break demuxers
+    if (!audioBlob || audioBlob.size < 500) {
+      toast.warning("Voice recording was too short.");
+      return;
+    }
     try {
-      const fileName = `voice_${Date.now()}.webm`;
+      const mime = audioBlob.type || recordingMimeTypeRef.current || "audio/webm";
+      const ext = mime.includes("ogg") ? "ogg" : mime.includes("mp4") ? "mp4" : "webm";
+      const fileName = `voice_${Date.now()}.${ext}`;
       const file = new File([audioBlob], fileName, {
-        type: "audio/webm",
+        type: mime,
       });
       const formData = new FormData();
       formData.append("file", file);

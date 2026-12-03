@@ -12,6 +12,7 @@ import {
   Edit2,
   RefreshCw,
   AlertCircle,
+  AlertTriangle,
   Check,
   Copy,
   KeyRound,
@@ -70,6 +71,13 @@ export default function Team() {
   // Active Action State
   const [modalLoading, setModalLoading] = useState(false);
   const [modalError, setModalError] = useState("");
+
+  // Delete & Reassign Modal State
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deletingAgent, setDeletingAgent] = useState(null);
+  const [reassignOption, setReassignOption] = useState("reassign"); // "reassign" | "unassign"
+  const [selectedTargetAgentId, setSelectedTargetAgentId] = useState("");
+  const [deleteLoading, setDeleteLoading] = useState(false);
 
   // We still keep editingAgent.id to track which user we are editing
   const [editingAgent, setEditingAgent] = useState({
@@ -132,16 +140,17 @@ export default function Team() {
         }
       }
 
-            // 2️⃣ Fetch actual User records from backend
+      // 2️⃣ Fetch actual User records from backend
       const res = await getTenantUsers();
       if (res.success && res.data?.users) {
-        const fetchedAgents = res.data.users.map((u) => ({
+                const fetchedAgents = res.data.users.map((u) => ({
           id: u.id,
           name: u.name,
           email: u.email,
           role: "agent", // Users automatically default to support agents
           status: u.isActive ? "active" : "offline",
           isActive: u.isActive,
+          assignedContactCount: u.assignedContactCount || 0,
           activeChats: 0,
           maxChats: 15,
           passwordChangeRequested: Boolean(u.passwordChangeRequested),
@@ -394,28 +403,47 @@ export default function Team() {
     }
   };
 
-  // Delete Agent Handler
-  const handleDelete = async (agentId, name) => {
-    const ok = await confirm({
-      type: "danger",
-      title: "Delete Agent?",
-      message: `Permanently delete agent "${name}"?`,
-      detail: "This action cannot be undone.",
-      confirmLabel: "Delete Agent",
-    });
-    if (ok) {
-      try {
-        const res = await deleteTenantUser(agentId);
-        if (res.success) {
-          toast.success(`Agent "${name}" removed successfully.`);
-          fetchTeam();
-        } else {
-          toast.error(res.message || "Failed to delete agent.");
-        }
-      } catch (err) {
-        console.error(err);
-        toast.error("Error executing delete action.");
+    // Open Delete Agent Modal
+  const openDeleteModal = (agent) => {
+    const otherActiveAgents = agents.filter(
+      (a) => !a.isOwner && a.isActive && a.id !== agent.id,
+    );
+    setDeletingAgent(agent);
+    if (otherActiveAgents.length > 0) {
+      setReassignOption("reassign");
+      setSelectedTargetAgentId(otherActiveAgents[0].id);
+    } else {
+      setReassignOption("unassign");
+      setSelectedTargetAgentId("");
+    }
+    setShowDeleteModal(true);
+  };
+
+  // Confirm Delete Agent
+  const handleConfirmDelete = async () => {
+    if (!deletingAgent) return;
+
+    const reassignTo =
+      reassignOption === "reassign" && selectedTargetAgentId
+        ? selectedTargetAgentId
+        : null;
+
+    setDeleteLoading(true);
+    try {
+      const res = await deleteTenantUser(deletingAgent.id, reassignTo);
+      if (res.success) {
+        toast.success(`Agent "${deletingAgent.name}" deleted successfully.`);
+        setShowDeleteModal(false);
+        setDeletingAgent(null);
+        fetchTeam();
+      } else {
+        toast.error(res.message || "Failed to delete agent.");
       }
+    } catch (err) {
+      console.error(err);
+      toast.error("Error executing delete action.");
+    } finally {
+      setDeleteLoading(false);
     }
   };
 
@@ -736,7 +764,7 @@ export default function Team() {
                           </button>
 
                           <button
-                            onClick={() => handleDelete(agent.id, agent.name)}
+                            onClick={() => openDeleteModal(agent)}
                             className="text-slate-400 hover:text-rose-600 p-1.5 rounded-lg hover:bg-rose-50 border border-transparent hover:border-rose-150 transition"
                             title="Delete Agent"
                           >
@@ -981,7 +1009,149 @@ export default function Team() {
                       : "Save Changes"}
                   </button>
                 </div>
-              </form>
+                           </form>
+            </div>
+          </div>,
+          document.body,
+        )}
+
+      {/* ── Compact Delete & Reassign Modal ── */}
+      {showDeleteModal &&
+        deletingAgent &&
+        createPortal(
+          <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl border border-slate-100 shadow-xl w-full max-w-sm overflow-hidden animate-in zoom-in-95 duration-150">
+              {/* Header */}
+              <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+                <div className="flex items-center gap-2 text-rose-600">
+                  <AlertTriangle size={16} />
+                  <h3 className="text-sm font-bold text-slate-800">
+                    Delete Agent
+                  </h3>
+                </div>
+                <button
+                  onClick={() => {
+                    if (!deleteLoading) {
+                      setShowDeleteModal(false);
+                      setDeletingAgent(null);
+                    }
+                  }}
+                  disabled={deleteLoading}
+                  className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-50 transition disabled:opacity-50"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              {/* Body */}
+              <div className="p-5 space-y-4 text-xs">
+                <p className="text-slate-700 leading-relaxed">
+                  Are you sure you want to permanently delete{" "}
+                  <strong className="text-slate-900">{deletingAgent.name}</strong>?
+                </p>
+
+                {/* Contact Count Display */}
+                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200/70 text-slate-600 leading-relaxed">
+                  There are{" "}
+                  <strong className="text-[#125EF2]">
+                    {deletingAgent.assignedContactCount}
+                  </strong>{" "}
+                  contacts assigned under this agent.
+                </div>
+
+                {/* Reassignment options if other active agents exist */}
+                {agents.filter((a) => !a.isOwner && a.isActive && a.id !== deletingAgent.id).length > 0 ? (
+                  <div className="space-y-2 pt-1">
+                    <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide block">
+                      Reassign Contacts
+                    </label>
+
+                    <label className="flex items-center gap-2 cursor-pointer font-medium text-slate-700">
+                      <input
+                        type="radio"
+                        name="reassignOption"
+                        value="reassign"
+                        checked={reassignOption === "reassign"}
+                        onChange={() => setReassignOption("reassign")}
+                        className="text-[#125EF2] focus:ring-[#125EF2]"
+                      />
+                      <span>Reassign to another agent</span>
+                    </label>
+
+                    {reassignOption === "reassign" && (
+                      <select
+                        value={selectedTargetAgentId}
+                        onChange={(e) => setSelectedTargetAgentId(e.target.value)}
+                        className="input text-xs bg-white font-medium w-full mt-1"
+                      >
+                        {agents
+                          .filter(
+                            (a) => !a.isOwner && a.isActive && a.id !== deletingAgent.id,
+                          )
+                          .map((agent) => (
+                            <option key={agent.id} value={agent.id}>
+                              {agent.name} ({agent.email})
+                            </option>
+                          ))}
+                      </select>
+                    )}
+
+                    <label className="flex items-center gap-2 cursor-pointer font-medium text-slate-700 pt-1">
+                      <input
+                        type="radio"
+                        name="reassignOption"
+                        value="unassign"
+                        checked={reassignOption === "unassign"}
+                        onChange={() => setReassignOption("unassign")}
+                        className="text-[#125EF2] focus:ring-[#125EF2]"
+                      />
+                      <span>Leave contacts unassigned</span>
+                    </label>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-slate-500 italic">
+                    No other active agents available. Contacts will be moved to unassigned.
+                  </p>
+                )}
+
+                {/* Footer Buttons */}
+                <div className="pt-3 flex items-center justify-end gap-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowDeleteModal(false);
+                      setDeletingAgent(null);
+                    }}
+                    disabled={deleteLoading}
+                    className="btn-secondary py-1.5 px-3 text-xs font-semibold disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleConfirmDelete}
+                    disabled={
+                      deleteLoading ||
+                      (reassignOption === "reassign" &&
+                        agents.filter((a) => !a.isOwner && a.isActive && a.id !== deletingAgent.id).length > 0 &&
+                        !selectedTargetAgentId)
+                    }
+                    className="py-1.5 px-3.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 disabled:opacity-50 shadow-sm"
+                  >
+                    {deleteLoading ? (
+                      <>
+                        <RefreshCw size={12} className="animate-spin" />
+                        <span>Deleting...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Trash2 size={12} />
+                        <span>Delete</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
             </div>
           </div>,
           document.body,

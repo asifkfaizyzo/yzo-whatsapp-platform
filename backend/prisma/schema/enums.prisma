@@ -322,6 +322,7 @@ enum AuditAction {
   // User Management
   USER_DEACTIVATED
   USER_REACTIVATED
+  USER_DELETED
 
   // Billing
   PAYMENT_SUCCESS
