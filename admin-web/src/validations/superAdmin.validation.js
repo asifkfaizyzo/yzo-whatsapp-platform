@@ -1,4 +1,6 @@
 // admin-web/src/validations/superAdmin.validation.js (do not remove this comment)
+import { istInputToIso } from "../pages/SubscriptionPlans/plans.constants";
+
 
 class ValidationError extends Error {
   constructor(inner) {
@@ -9,16 +11,18 @@ class ValidationError extends Error {
 }
 /**
  * Native V2 Subscription Plan Form Validator
- * Matches backend Zod schema constraints (sradmin.plans.schema.js)
+ * Matches backend Zod schema constraints (sradmin.plans.schema.js + sradmin.plans.service.js rules)
  * Converts input prices (Rupees) to integer Paise for backend persistence.
+ * Only sends keys the strict backend schemas accept.
  * @param {Object} data Raw form input data
  * @param {Object} [options]
- * @param {boolean} [options.isUpdate=false] When true, strips immutable planType and customTenantId for strict PUT schema
+ * @param {boolean} [options.isUpdate=false] When true, omits the immutable planType (strict update schema rejects it)
  */
 const validatePlan = (data, options = {}) => {
   const errors = [];
   const sanitized = {};
   const isUpdate = Boolean(options.isUpdate || data._isUpdate);
+
 
   // 1. Plan Name
   const name = typeof data.name === "string" ? data.name.trim() : "";
@@ -31,33 +35,28 @@ const validatePlan = (data, options = {}) => {
   }
   sanitized.name = name;
 
+
   // 2. Plan Type (Creation only - immutable on backend)
-  const validPlanTypes = ["REGULAR", "CUSTOM", "PROMO"];
+  const validPlanTypes = ["REGULAR", "CUSTOM"];
   const planType = validPlanTypes.includes(data.planType) ? data.planType : "REGULAR";
+  const isCustom = planType === "CUSTOM";
   if (!isUpdate) {
     sanitized.planType = planType;
   }
 
-  // 3. Custom Tenant ID (Creation only - immutable on backend)
-  const customTenantId = typeof data.customTenantId === "string" ? data.customTenantId.trim() : "";
-  if (!isUpdate) {
-    if (planType === "CUSTOM") {
-      if (!customTenantId) {
-        errors.push({ path: "customTenantId", message: "Tenant selection is required for custom plans" });
-      }
-      sanitized.customTenantId = customTenantId || null;
-    } else {
-      sanitized.customTenantId = null;
-    }
-  }
 
-  // 4. Visibility Mode
-  const validVisibilities = ["PUBLIC", "HIDDEN_LINK_ONLY", "ADMIN_ONLY"];
+  // 3. Visibility Mode (CUSTOM plans are always HIDDEN)
+  const validVisibilities = ["PUBLIC", "HIDDEN"];
   let visibility = validVisibilities.includes(data.visibility) ? data.visibility : "PUBLIC";
-  if (planType === "CUSTOM") {
-    visibility = "ADMIN_ONLY";
+  if (isCustom) {
+    visibility = "HIDDEN";
   }
   sanitized.visibility = visibility;
+
+
+  // 4. Promotional flag (REGULAR only)
+  sanitized.isPromo = isCustom ? false : Boolean(data.isPromo);
+
 
   // 5. Sort Order
   const sortOrder = Number.isInteger(Number(data.sortOrder)) ? Number(data.sortOrder) : 0;
@@ -66,6 +65,7 @@ const validatePlan = (data, options = {}) => {
   }
   sanitized.sortOrder = sortOrder;
 
+
   // 6. Badge Text
   const badgeText = typeof data.badgeText === "string" ? data.badgeText.trim() : "";
   if (badgeText.length > 40) {
@@ -73,16 +73,21 @@ const validatePlan = (data, options = {}) => {
   }
   sanitized.badgeText = badgeText || null;
 
-  // 7. Monthly Price (Input is in Rupees, persist in integer Paise: min ₹1 or free, max ₹1,00,00,000)
+
+  // 7. Monthly Price (Input is in Rupees, persist in integer Paise)
+  //    REGULAR: at least ₹1. CUSTOM: ₹0 (free) or at least ₹1. Backend rejects non-zero prices under 100 paise.
   const monthlyPriceRupees = Number(data.monthlyPrice);
   if (isNaN(monthlyPriceRupees) || monthlyPriceRupees < 0) {
     errors.push({ path: "monthlyPrice", message: "Monthly price must be 0 or greater" });
-  } else if ((planType === "REGULAR" || planType === "PROMO") && monthlyPriceRupees < 1) {
-    errors.push({ path: "monthlyPrice", message: "Monthly price must be at least ₹1 for Regular/Promo plans" });
+  } else if (!isCustom && monthlyPriceRupees < 1) {
+    errors.push({ path: "monthlyPrice", message: "Monthly price must be at least ₹1 for Regular plans" });
+  } else if (isCustom && monthlyPriceRupees > 0 && monthlyPriceRupees < 1) {
+    errors.push({ path: "monthlyPrice", message: "Monthly price must be ₹0 (free) or at least ₹1" });
   } else if (monthlyPriceRupees > 10000000) {
     errors.push({ path: "monthlyPrice", message: "Monthly price exceeds maximum allowed (₹10,000,000)" });
   }
   sanitized.monthlyPrice = isNaN(monthlyPriceRupees) ? 0 : Math.round(monthlyPriceRupees * 100);
+
 
   // 8. Quarterly Price (Input in Rupees, stored in Paise)
   if (data.quarterlyPrice !== null && data.quarterlyPrice !== undefined && data.quarterlyPrice !== "") {
@@ -97,6 +102,7 @@ const validatePlan = (data, options = {}) => {
     sanitized.quarterlyPrice = null;
   }
 
+
   // 9. Annual Price (Input in Rupees, stored in Paise)
   if (data.annualPrice !== null && data.annualPrice !== undefined && data.annualPrice !== "") {
     const aPriceRupees = Number(data.annualPrice);
@@ -110,12 +116,13 @@ const validatePlan = (data, options = {}) => {
     sanitized.annualPrice = null;
   }
 
+
   // 10. Original Price (Input in Rupees, stored in Paise)
   if (data.originalPrice !== null && data.originalPrice !== undefined && data.originalPrice !== "") {
     const oPriceRupees = Number(data.originalPrice);
     if (isNaN(oPriceRupees) || oPriceRupees < 1) {
       errors.push({ path: "originalPrice", message: "Original price must be at least ₹1 when set" });
-    } else if (monthlyPriceRupees > 0 && oPriceRupees <= monthlyPriceRupees) {
+    } else if (oPriceRupees <= monthlyPriceRupees) {
       errors.push({ path: "originalPrice", message: "Original price must be greater than monthly price" });
     } else if (oPriceRupees > 10000000) {
       errors.push({ path: "originalPrice", message: "Original price exceeds maximum allowed (₹10,000,000)" });
@@ -125,34 +132,42 @@ const validatePlan = (data, options = {}) => {
     sanitized.originalPrice = null;
   }
 
-  // 11. Offer Valid Until (Must be future ISO date)
+
+  // 11. Offer Valid Until
+  //     The form value is an Indian-time (IST) "datetime-local" string, converted to a UTC ISO string.
+  //     Must be in the future (backend rejects past dates).
   if (data.offerValidUntil) {
-    const d = new Date(data.offerValidUntil);
-    if (isNaN(d.getTime())) {
+    const iso = istInputToIso(data.offerValidUntil);
+    const ts = iso ? new Date(iso).getTime() : NaN;
+    if (Number.isNaN(ts)) {
       errors.push({ path: "offerValidUntil", message: "Invalid offer validity date" });
       sanitized.offerValidUntil = null;
-    } else if (d.getTime() <= Date.now()) {
-      errors.push({ path: "offerValidUntil", message: "Offer validity date must be in the future" });
+    } else if (ts <= Date.now()) {
+      errors.push({ path: "offerValidUntil", message: "Offer validity date must be in the future (Indian time)" });
       sanitized.offerValidUntil = null;
     } else {
-      sanitized.offerValidUntil = d.toISOString();
+      sanitized.offerValidUntil = iso;
     }
   } else {
     sanitized.offerValidUntil = null;
   }
 
-  // 12. Free Trial & Trial Days
-  let hasTrial = Boolean(data.hasTrial);
-  if (planType === "CUSTOM") {
-    hasTrial = false;
-  }
+
+  // 12. Free Trial & Trial Days (CUSTOM plans can never have a trial)
+  const hasTrial = isCustom ? false : Boolean(data.hasTrial);
   sanitized.hasTrial = hasTrial;
 
-  const trialDays = Number.isInteger(Number(data.trialDays)) ? Number(data.trialDays) : 14;
-  if (hasTrial && (trialDays < 1 || trialDays > 365)) {
-    errors.push({ path: "trialDays", message: "Trial days must be between 1 and 365" });
+
+  let trialDays = Number.isInteger(Number(data.trialDays)) ? Number(data.trialDays) : 14;
+  if (trialDays < 1 || trialDays > 365) {
+    if (hasTrial) {
+      errors.push({ path: "trialDays", message: "Trial days must be between 1 and 365" });
+    } else {
+      trialDays = 14;
+    }
   }
   sanitized.trialDays = trialDays;
+
 
   // 13. Description
   const description = typeof data.description === "string" ? data.description.trim() : "";
@@ -161,20 +176,25 @@ const validatePlan = (data, options = {}) => {
   }
   sanitized.description = description || null;
 
+
   // 14. Entitlements Payload
   sanitized.entitlements = data.entitlements && typeof data.entitlements === "object" ? data.entitlements : {};
+
 
   if (errors.length > 0) {
     throw new ValidationError(errors);
   }
 
+
   return sanitized;
 };
+
 
 
 export const planSchema = {
   validate: async (data, options = {}) => validatePlan(data, options),
 };
+
 
 export const loginSchema = {
   validate: async (data) => {
@@ -187,6 +207,7 @@ export const loginSchema = {
     return { email, password };
   },
 };
+
 
 export const tenantSchema = {
   validate: async (data) => {

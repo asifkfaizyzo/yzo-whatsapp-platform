@@ -1,7 +1,13 @@
 // admin-web/src/pages/SubscriptionPlans/comps/PlanStatsCards.jsx (do not remove this comment)
 import React from 'react';
 import { motion } from 'framer-motion';
-import { Layers, CheckCircle2, Sparkles, UserCheck } from 'lucide-react';
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
+import {
+  faLayerGroup,
+  faCircleCheck,
+  faWandMagicSparkles,
+  faUserCheck,
+} from '@fortawesome/free-solid-svg-icons';
 
 export const PlanStatsCards = ({
   plans = [],
@@ -11,12 +17,13 @@ export const PlanStatsCards = ({
 }) => {
   const totalPlans = plans.length;
   const publicPlans = plans.filter((p) => p.visibility === 'PUBLIC').length;
+  const hiddenPlans = plans.filter((p) => p.visibility === 'HIDDEN').length;
 
   const activePlans = plans.filter((p) => p.status === 'ACTIVE').length;
   const inactivePlans = plans.filter((p) => p.status === 'INACTIVE').length;
 
   const customPlans = plans.filter((p) => p.planType === 'CUSTOM').length;
-  const promoPlans = plans.filter((p) => p.planType === 'PROMO').length;
+  const promoPlans = plans.filter((p) => Boolean(p.isPromo)).length;
 
   const totalSubscribers = plans.reduce(
     (acc, p) => acc + (Number(p.activeSubscribers) || 0),
@@ -31,8 +38,8 @@ export const PlanStatsCards = ({
       key: 'ALL',
       label: 'Total Plans',
       value: totalPlans,
-      subtext: `${publicPlans} public · ${totalPlans - publicPlans} private`,
-      icon: Layers,
+      subtext: `${publicPlans} public · ${hiddenPlans} hidden`,
+      icon: faLayerGroup,
       iconBg: 'bg-[#125FE2]/10 text-[#125FE2]',
       activeIconBg:
         'bg-[#125FE2] text-white shadow-[0_4px_10px_-2px_rgba(18,95,226,0.45)]',
@@ -48,7 +55,7 @@ export const PlanStatsCards = ({
       label: 'Active Plans',
       value: activePlans,
       subtext: `${inactivePlans} deprecated`,
-      icon: CheckCircle2,
+      icon: faCircleCheck,
       iconBg: 'bg-emerald-500/10 text-emerald-600',
       activeIconBg:
         'bg-emerald-600 text-white shadow-[0_4px_10px_-2px_rgba(16,185,129,0.45)]',
@@ -62,10 +69,10 @@ export const PlanStatsCards = ({
     },
     {
       key: 'CUSTOM',
-      label: 'Custom Tenant Plans',
+      label: 'Custom Plans',
       value: customPlans,
       subtext: `${promoPlans} promotional`,
-      icon: Sparkles,
+      icon: faWandMagicSparkles,
       iconBg: 'bg-violet-500/10 text-violet-600',
       activeIconBg:
         'bg-violet-600 text-white shadow-[0_4px_10px_-2px_rgba(124,58,237,0.45)]',
@@ -84,7 +91,7 @@ export const PlanStatsCards = ({
       subtext: `across ${plansWithSubscribers} ${
         plansWithSubscribers === 1 ? 'plan' : 'plans'
       }`,
-      icon: UserCheck,
+      icon: faUserCheck,
       iconBg: 'bg-amber-500/10 text-amber-600',
       activeIconBg:
         'bg-amber-500 text-white shadow-[0_4px_10px_-2px_rgba(245,158,11,0.45)]',
@@ -100,7 +107,6 @@ export const PlanStatsCards = ({
   return (
     <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
       {items.map((item) => {
-        const Icon = item.icon;
         const isSelected = activeStat === item.key;
 
         return (
@@ -155,7 +161,7 @@ export const PlanStatsCards = ({
                   isSelected ? item.activeIconBg : item.iconBg
                 }`}
               >
-                <Icon className="w-4 h-4" strokeWidth={2} />
+                <FontAwesomeIcon icon={item.icon} className="text-[15px]" />
               </div>
             </div>
 

@@ -202,3 +202,131 @@ PHASE 4: Tenant Discovery, Checkout Guards, Fulfillment & Onboarding Finalizatio
 ├── backend/src/lib/fulfillment/fulfillment.service.js [MODIFY]
 ├── backend/src/modules/tenant/auth/tenant.auth.service.js [MODIFY]
 └── backend/src/modules/tenant/profile/tenant.profile.controller.js [MODIFY]
+
+
+
+# Backend closed, frontend plan
+
+`transitions.js` shows `PENDING`, `PAUSED`, `FAILED` and `ENABLED` can all move to `CANCELLED`. A cancelled mandate can't get stuck behind `AUTOPAY_ACTIVE`, so the backend is closed on my side. I'm assuming the migration ran and tests 1-15 passed. Tell me if any failed, because the frontend is built on those behaviours.
+
+## 1. The pasted plan is the old draft; don't build the frontend from it
+
+| Old draft says | What is actually built |
+|---|---|
+| Mode 1 creates a ₹0 audit invoice | **No invoice.** The `PLAN_ASSIGNED` audit row is the record. |
+| `CUSTOM_PLAN_NOT_ASSIGNED` | `CUSTOM_PLAN_UNAUTHORIZED`, plus `CYCLE_LOCKED` |
+| Catalog is "REGULAR PUBLIC only" | Catalog is PUBLIC and non-CUSTOM. A HIDDEN regular plan is reachable by direct link. |
+| CUSTOM checkout only if staged | Staged, **or** a renewal of the current plan, only while ACTIVE or in grace |
+| `isPromo` in the auth payload | **Not exposed** (see decision 2) |
+| Nothing on AutoPay | `AUTOPAY_ACTIVE` blocks checkout, and cancel-now exists |
+| Nothing on blocked subscriptions | `SUBSCRIPTION_BLOCKED` on tenant purchases and admin assignment |
+
+## 2. Backend contract the frontend consumes
+
+**Tenant `pendingPlan`**
+- Shape: `{ id, name, planType, billingCycle, assignedAt }`, or `null`.
+- It appears in login, `/me`, `/plans/current`, billing overview and details, the trial response and the plans list.
+- It is `null` when the staged plan is not ACTIVE.
+- The raw `pendingPlanId`, `pendingBillingCycle` and `pendingPlanAssignedAt` never leak.
+
+**Admin `pendingPlan`**
+- Shape: `{ planId, planName, planType, billingCycle, assignedAt, assignedBy }`.
+- It uses `planId`, not `id`, so the two shapes differ. The UI needs separate types.
+
+**Tenant plan list items**
+- `lockedBillingCycle` is set for CUSTOM plans only. When set, the cycle selector is read-only.
+- `renewalOnly` marks the current plan when it is deprecated, or CUSTOM and not otherwise listed.
+- The public catalog never contains CUSTOM plans.
+- `GET` of a single public plan returns 404 for CUSTOM or non-ACTIVE plans, and 200 for HIDDEN regular plans.
+
+**Tenant error codes** (the UI should key on `code`, not the HTTP status)
+
+| Code | UI response |
+|---|---|
+| `SETUP_REQUIRED` | Send the user back to onboarding |
+| `SUBSCRIPTION_BLOCKED` | "Account blocked. Please contact support." No retry |
+| `AUTOPAY_ACTIVE` | Open the cancel-AutoPay dialog |
+| `CUSTOM_PLAN_UNAUTHORIZED` | "This plan isn't available to you." |
+| `CYCLE_LOCKED` | Reset the selector to the locked cycle |
+| `CYCLE_NOT_OFFERED`, `PLAN_NOT_ACTIVE`, `PLAN_OFFER_EXPIRED` | Refresh the plan list |
+| `TRIAL_NOT_AVAILABLE` | Hide or disable the trial button for CUSTOM plans |
+| `ACCOUNT_INACTIVE` | Existing account-inactive handling |
+
+**Cancel AutoPay**
+- Endpoint: `POST /tenant/billing/cancel-autopay`, body `{ reason?, immediate? }`. Response adds `immediate: boolean`.
+- Error codes: `ALREADY_CANCELLED`, `NO_ACTIVE_MANDATE`, `ALREADY_CANCELLING`.
+- After cancel-now, `autopayStatus` stays `ENABLED` until Razorpay's webhook confirms. Usually that takes seconds, but the UI has to handle the gap.
+
+**Admin assign plan**
+- Request fields: `assignmentMode`, `planId`, `billingCycle`, `periodEnd` or `noExpiry`, `graceDays`, `graceDebt` (`FORGIVE` or `DEDUCT`), `payment { method, reference, amountPaise, paidAt }` for Mode 2, and `reason`.
+- Response fields: `activated`, `warnings[]`, `forgivenGraceDebtDays`, `mandatesQueuedForCancel` and `graceDaysDeducted`.
+- Mode 3 returns `activated: false`.
+- Admin error codes: `SUBSCRIPTION_BLOCKED`, `ACCOUNT_BLOCKED`, `ACCOUNT_NOT_OPERATIONAL`, `PLAN_NOT_ASSIGNABLE`, `DUPLICATE_PAYMENT_REFERENCE`, `PAYMENT_RECORDED_NOT_APPLIED`, `NO_PENDING_PLAN`.
+- Other admin endpoints: `DELETE /:tenantId/pending-plan`, and migrate with `dryRun` and `expectedAmountPaise` (returns `PRICE_CHANGED`).
+
+**Payment flags needing display labels:** `ASSIGNMENT_CLEARED`, `MANDATE_MISMATCH`, `CHARGE_AFTER_BLOCK`.
+
+## 3. Frontend surfaces
+
+**Admin**
+- **A. Plan management form:** `planType` (REGULAR or CUSTOM), `visibility` (PUBLIC or HIDDEN), `isPromo`. CUSTOM forces HIDDEN and promo off. Remove `customTenantId` and the old enum values. Show a "copy link" action for HIDDEN regular plans only, never for CUSTOM.
+- **B. Assign Plan dialog:**
+  - 3-mode selector.
+  - Cycle.
+  - Expiry as cycle default, manual date or no expiry.
+  - Offline payment fields for Mode 2 only.
+  - Grace-debt choice.
+  - Render `warnings[]`.
+  - Handle `SUBSCRIPTION_BLOCKED` with an "Unblock first" prompt.
+- **C. Subscription list and detail:**
+  - Staged-plan row with the assigner.
+  - "Clear staged plan" button.
+  - Payment-flag labels.
+- **D. Migrate dialog:** dry-run preview, then confirm with `expectedAmountPaise`.
+
+**Tenant**
+- **E. Session store and types:** add `pendingPlan`. Make sure nothing reads the old plan fields.
+- **F. Onboarding Step 6 and plan selection:** staged-plan card, locked cycle, trial hidden for CUSTOM, `SETUP_REQUIRED` handling.
+- **G. Plans and checkout:** `lockedBillingCycle`, a renewal-only badge, HIDDEN direct link, error-code handling.
+- **H. Billing page:**
+  - Staged-plan card.
+  - Cancel dialog with two paths.
+  - A "cancellation confirming" state after cancel-now.
+  - A blocked banner.
+
+## 4. Proposed split (at most 4 files per subpart, same rule as the backend)
+
+| Phase | Scope | Why this order |
+|---|---|---|
+| **F1** | Shared foundation: API client calls, types and constants, error-code map, session store | Everything else depends on it |
+| **F2** | Admin: plan form (A), assign dialog (B), subscription views (C, D) | Admin creates the staged states the tenant side consumes, so you can test end to end |
+| **F3** | Tenant: onboarding, plans and checkout (E, F, G) | |
+| **F4** | Tenant billing and AutoPay cancel (H), then the frontend regression pass | |
+
+F2 and F3 will probably each split into 2-3 subparts.
+
+## 5. Decisions and risks (my recommendations are marked)
+
+1. **Cancel dialog.** For `ENABLED` mandates, offer "Cancel at cycle end" and "Cancel now to switch plans". For `PENDING`, `PAUSED` and `FAILED` there is only one path, because they already cancel immediately. *Recommend: when the user hit `AUTOPAY_ACTIVE`, preselect cancel-now.*
+2. **Promo badge.** Tenant plan payloads don't expose `isPromo`. If tenants should see a "Limited offer" badge, that is a small backend add. *Recommend: expose it, since it's one field.* Otherwise the badge is admin-only.
+3. **After cancel-now, the UI has a gap.** Buying stays blocked until the webhook lands. I haven't seen whether the billing summary exposes `autopayStatus` or `cancelRequestedAt`. If it does, the frontend can show "Cancellation confirming" and refetch every few seconds. If not, a small backend add is needed. I need to see the `formatCurrentSubscriptionSummary` output shape.
+4. **Tenant creation with an initial plan.** The old draft assumed the admin create-tenant flow takes a plan. I haven't seen that file or confirmed it was aligned to the 3 modes. Tell me whether that flow exists in the UI, and if it does, paste `sradmin.tenant.write.service.js` and its schema. Treat this as a possible backend gap, not a frontend one.
+5. **Pending-fields visibility on admin lists.** Mode 3 stays admin-only until paid. *Recommend: a small "Awaiting payment" badge in the admin list, driven by `pendingPlan`.*
+6. **Optional backend one-liner still open.** The migration dry-run `LIVE_MANDATE_STATES` is missing `"FAILED"`. It is display-only. Say the word and I'll give you the Find/Replace.
+
+## 6. What I need from you (don't assume, I haven't seen any frontend code)
+
+Run these first. Replace `frontend` with your actual folder name if it differs.
+
+```powershell
+Get-ChildItem -Directory | Select-Object Name
+Get-ChildItem -Path frontend\src -Recurse -Include *.js,*.jsx,*.ts,*.tsx | Select-String -Pattern "HIDDEN_LINK_ONLY|ADMIN_ONLY|PROMO|customTenantId"
+Get-ChildItem -Path frontend\src -Recurse -Include *.js,*.jsx,*.ts,*.tsx | Select-String -Pattern "cancel-autopay|billing/cancel|pending-plan|assign|migrate|billing/overview|/plans"
+```
+
+Then confirm:
+- Which framework and language the frontend uses (React with JS or TS, and the state library).
+- The answers to decisions 1-5.
+- Whether the billing summary exposes `autopayStatus`. Paste `formatCurrentSubscriptionSummary` if you're unsure.
+
+Once I have the grep output, I'll map surfaces A-H to real file paths, lock the F1-F4 file lists and ask for the files one phase at a time. I won't write any frontend code until you say "Proceed with F1".

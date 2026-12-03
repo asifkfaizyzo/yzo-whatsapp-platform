@@ -11,7 +11,7 @@ export const getRegistry = async () => {
 
 /**
  * List all subscription plans with optional filter query parameters
- * @param {Object} params { status, planType, visibility, customTenantId, search }
+ * @param {Object} params { status, planType, visibility, isPromo, search, includeArchived }
  */
 export const getPlans = async (params = {}) => {
   const response = await api.get('/plans', { params });

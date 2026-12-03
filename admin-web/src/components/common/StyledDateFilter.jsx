@@ -1,7 +1,7 @@
 // admin-web/src/components/common/StyledDateFilter.jsx (do not remove this comment)
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { Calendar as CalendarIcon, X, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Calendar as CalendarIcon, X, ChevronDown, ChevronLeft, ChevronRight, Clock } from 'lucide-react';
 
 const parseYearMonthDay = (value) => {
   if (!value) return null;
@@ -13,6 +13,29 @@ const parseYearMonthDay = (value) => {
   const d = parseInt(parts[2], 10);
   if (Number.isNaN(y) || Number.isNaN(m) || Number.isNaN(d)) return null;
   return { y, m, d, str: s };
+};
+
+const to12Hour = (time24) => {
+  if (!time24 || typeof time24 !== 'string') {
+    return { hour: '11', minute: '59', period: 'PM' };
+  }
+  const parts = time24.split(':');
+  let h = parseInt(parts[0], 10);
+  const m = parts[1] ? String(parseInt(parts[1], 10)).padStart(2, '0') : '00';
+  if (Number.isNaN(h)) return { hour: '11', minute: '59', period: 'PM' };
+  const period = h >= 12 ? 'PM' : 'AM';
+  h = h % 12;
+  if (h === 0) h = 12;
+  return { hour: String(h).padStart(2, '0'), minute: m, period };
+};
+
+const to24Hour = (hour12, minute, period) => {
+  let h = parseInt(hour12, 10);
+  if (Number.isNaN(h)) h = 12;
+  if (period === 'PM' && h < 12) h += 12;
+  if (period === 'AM' && h === 12) h = 0;
+  const m = String(parseInt(minute, 10) || 0).padStart(2, '0');
+  return `${String(h).padStart(2, '0')}:${m}`;
 };
 
 const StyledDateFilter = ({
@@ -28,16 +51,33 @@ const StyledDateFilter = ({
   disabled = false,
   placeholder = 'Select Date',
   triggerClassName = '',
+  enableTime = false,
+  defaultTime = '23:59',
 }) => {
-  const normalizedDate = date ? String(date).slice(0, 10) : '';
+  const parsedDateTime = useMemo(() => {
+    if (!date) return { dateStr: '', timeStr: '' };
+    const str = String(date);
+    if (str.includes('T')) {
+      const [d, t] = str.split('T');
+      return { dateStr: d.slice(0, 10), timeStr: (t || '').slice(0, 5) };
+    }
+    return { dateStr: str.slice(0, 10), timeStr: '' };
+  }, [date]);
+
+  const normalizedDate = parsedDateTime.dateStr;
   const normalizedMinDate = minDate ? String(minDate).slice(0, 10) : '';
   const normalizedMaxDate = maxDate ? String(maxDate).slice(0, 10) : '';
+  const minTimeStr = minDate && String(minDate).includes('T') ? String(minDate).split('T')[1].slice(0, 5) : '';
 
   const todayYear = new Date().getFullYear();
   const startYear = minYear ?? 1900;
-  const endYear = maxYear ?? todayYear + 1;
+  const endYear = maxYear ?? todayYear + 10;
 
   const [isOpen, setIsOpen] = useState(false);
+  const [dropdownPosition, setDropdownPosition] = useState(null);
+  const triggerRef = useRef(null);
+  const dropdownRef = useRef(null);
+
   const [currentMonth, setCurrentMonth] = useState(() => {
     const parsed = parseYearMonthDay(normalizedDate);
     if (parsed && parsed.y >= startYear && parsed.y <= endYear) {
@@ -45,32 +85,43 @@ const StyledDateFilter = ({
     }
     return new Date();
   });
-  const [dropdownPosition, setDropdownPosition] = useState(null);
-  const [positionAbove, setPositionAbove] = useState(false);
-  const triggerRef = useRef(null);
-  const dropdownRef = useRef(null);
 
-  const DROPDOWN_HEIGHT = 320;
+  const [timeState, setTimeState] = useState(() => {
+    const initialTime = parsedDateTime.timeStr || defaultTime;
+    return to12Hour(initialTime);
+  });
+
+  useEffect(() => {
+    if (parsedDateTime.timeStr) {
+      setTimeState(to12Hour(parsedDateTime.timeStr));
+    }
+  }, [parsedDateTime.timeStr]);
 
   const updatePosition = useCallback(() => {
     if (!triggerRef.current) return;
     const rect = triggerRef.current.getBoundingClientRect();
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const spaceAbove = rect.top;
-    const shouldPositionAbove = spaceBelow < DROPDOWN_HEIGHT && spaceAbove > spaceBelow;
-    setPositionAbove(shouldPositionAbove);
-    if (shouldPositionAbove) {
-      setDropdownPosition({
-        bottom: window.innerHeight - rect.top + 4,
-        left: rect.left,
-      });
-    } else {
-      setDropdownPosition({
-        top: rect.bottom + 4,
-        left: rect.left,
-      });
-    }
-  }, []);
+    const viewportHeight = window.innerHeight;
+    const viewportWidth = window.innerWidth;
+    const DROPDOWN_WIDTH = 296;
+    const DROPDOWN_HEIGHT = enableTime ? 395 : 325;
+    const MARGIN = 6;
+
+    const spaceBelow = viewportHeight - rect.bottom - MARGIN;
+    const spaceAbove = rect.top - MARGIN;
+    const openUpward = spaceBelow < DROPDOWN_HEIGHT && spaceAbove > spaceBelow;
+
+    const clampedLeft = Math.min(rect.left, viewportWidth - DROPDOWN_WIDTH - 12);
+    const finalLeft = Math.max(12, clampedLeft);
+
+    setDropdownPosition({
+      width: DROPDOWN_WIDTH,
+      left: finalLeft,
+      openUpward,
+      ...(openUpward
+        ? { bottom: viewportHeight - rect.top + MARGIN, top: 'auto' }
+        : { top: rect.bottom + MARGIN, bottom: 'auto' }),
+    });
+  }, [enableTime]);
 
   const handleToggle = () => {
     if (disabled) return;
@@ -88,8 +139,10 @@ const StyledDateFilter = ({
     if (!isOpen) return;
     const handleClickOutside = (e) => {
       if (
-        triggerRef.current && !triggerRef.current.contains(e.target) &&
-        dropdownRef.current && !dropdownRef.current.contains(e.target)
+        triggerRef.current &&
+        !triggerRef.current.contains(e.target) &&
+        dropdownRef.current &&
+        !dropdownRef.current.contains(e.target)
       ) {
         setIsOpen(false);
       }
@@ -100,7 +153,10 @@ const StyledDateFilter = ({
 
   useEffect(() => {
     if (!isOpen) return;
-    const handleScroll = () => setIsOpen(false);
+    const handleScroll = (e) => {
+      if (dropdownRef.current && dropdownRef.current.contains(e.target)) return;
+      setIsOpen(false);
+    };
     const handleResize = () => updatePosition();
     window.addEventListener('scroll', handleScroll, true);
     window.addEventListener('resize', handleResize);
@@ -113,21 +169,22 @@ const StyledDateFilter = ({
   const daysInMonth = (d) => new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
   const firstDayOfMonth = (d) => new Date(d.getFullYear(), d.getMonth(), 1).getDay();
 
-  const formatDateDisplay = (dateString) => {
+  const formatDateDisplay = (dateString, timeString) => {
     if (!dateString) return null;
     const parsed = parseYearMonthDay(dateString);
-    if (parsed) {
-      return new Date(parsed.y, parsed.m - 1, parsed.d).toLocaleDateString('en-US', {
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric',
-      });
-    }
-    return new Date(dateString).toLocaleDateString('en-US', {
+    if (!parsed) return dateString;
+
+    const formattedDate = new Date(parsed.y, parsed.m - 1, parsed.d).toLocaleDateString('en-US', {
       year: 'numeric',
       month: 'short',
       day: 'numeric',
     });
+
+    if (enableTime && timeString) {
+      const { hour, minute, period } = to12Hour(timeString);
+      return `${formattedDate}, ${parseInt(hour, 10)}:${minute} ${period}`;
+    }
+    return formattedDate;
   };
 
   const isDateDisabled = (dateStr) => {
@@ -136,14 +193,40 @@ const StyledDateFilter = ({
     return false;
   };
 
+  const emitDateTime = (dateStr, hour12, minute, period) => {
+    let time24 = to24Hour(hour12, minute, period);
+    if (normalizedMinDate && dateStr === normalizedMinDate && minTimeStr) {
+      if (time24 < minTimeStr) {
+        time24 = minTimeStr;
+        setTimeState(to12Hour(minTimeStr));
+      }
+    }
+    setDate(`${dateStr}T${time24}`);
+  };
+
   const handleDateClick = (day) => {
     if (disabled) return;
     const y = currentMonth.getFullYear();
     const m = currentMonth.getMonth() + 1;
     const dateStr = `${y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
     if (isDateDisabled(dateStr)) return;
-    setDate(dateStr);
-    setIsOpen(false);
+
+    if (!enableTime) {
+      setDate(dateStr);
+      setIsOpen(false);
+    } else {
+      emitDateTime(dateStr, timeState.hour, timeState.minute, timeState.period);
+    }
+  };
+
+  const handleTimeChange = (field, val) => {
+    const nextTimeState = { ...timeState, [field]: val };
+    setTimeState(nextTimeState);
+
+    const baseDate = normalizedDate || new Date().toLocaleDateString('en-CA');
+    if (!isDateDisabled(baseDate)) {
+      emitDateTime(baseDate, nextTimeState.hour, nextTimeState.minute, nextTimeState.period);
+    }
   };
 
   const handleClear = (e) => {
@@ -173,14 +256,17 @@ const StyledDateFilter = ({
     const todayStr = new Date().toLocaleDateString('en-CA');
     const baseYear = currentMonth.getFullYear();
     const baseMonth = currentMonth.getMonth() + 1;
+
     for (let i = 0; i < startDay; i++) {
       days.push(<div key={`empty-${i}`} className="h-8" />);
     }
+
     for (let i = 1; i <= totalDays; i++) {
       const dateStr = `${baseYear}-${String(baseMonth).padStart(2, '0')}-${String(i).padStart(2, '0')}`;
       const isSelected = normalizedDate === dateStr;
       const isToday = todayStr === dateStr;
       const isDisabled = isDateDisabled(dateStr);
+
       days.push(
         <button
           key={i}
@@ -191,8 +277,8 @@ const StyledDateFilter = ({
             isSelected
               ? 'bg-[#125FE2] text-white shadow-md'
               : isDisabled
-                ? 'text-slate-300 cursor-not-allowed'
-                : 'text-slate-700 hover:bg-[#125FE2]/[0.08] hover:text-[#125FE2]'
+              ? 'text-slate-300 cursor-not-allowed'
+              : 'text-slate-700 hover:bg-[#125FE2]/[0.08] hover:text-[#125FE2]'
           } ${!isSelected && !isDisabled && isToday ? 'border border-[#125FE2] text-[#125FE2] font-bold' : ''}`}
         >
           {i}
@@ -204,15 +290,8 @@ const StyledDateFilter = ({
 
   const isActive = Boolean(normalizedDate);
   const displayText =
-    (formatLabel && formatLabel(normalizedDate || date)) || (isActive ? formatDateDisplay(normalizedDate) : placeholder);
-
-  const getPositionStyle = () => {
-    if (!dropdownPosition) return {};
-    if (positionAbove) {
-      return { bottom: dropdownPosition.bottom, left: dropdownPosition.left };
-    }
-    return { top: dropdownPosition.top, left: dropdownPosition.left };
-  };
+    (formatLabel && formatLabel(date)) ||
+    (isActive ? formatDateDisplay(normalizedDate, parsedDateTime.timeStr) : placeholder);
 
   const currentYear = currentMonth.getFullYear();
   const yearOptions = [];
@@ -226,15 +305,21 @@ const StyledDateFilter = ({
       ? createPortal(
           <div
             ref={dropdownRef}
-            className="fixed z-[9999] p-4 w-72 bg-white border border-[#E5E9F0] rounded-xl shadow-2xl"
-            style={getPositionStyle()}
+            className="fixed z-[9999] p-3.5 w-[296px] bg-white border border-slate-200/90 rounded-xl shadow-[0_14px_34px_-6px_rgba(15,23,42,0.14),0_4px_12px_-2px_rgba(15,23,42,0.06)] flex flex-col"
+            style={{
+              top: dropdownPosition.openUpward ? 'auto' : dropdownPosition.top,
+              bottom: dropdownPosition.openUpward ? dropdownPosition.bottom : 'auto',
+              left: dropdownPosition.left,
+            }}
           >
-            <div className="flex items-center justify-between mb-3 gap-2">
-              <div className="flex items-center gap-1">
+            {/* Header: Months & Years */}
+            <div className="flex items-center justify-between mb-2.5 gap-1.5">
+              <div className="flex items-center gap-0.5">
                 <button
                   type="button"
                   onClick={() => changeMonth(-12)}
-                  className="px-1 py-0.5 text-xs text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-md transition"
+                  className="px-1 py-0.5 text-xs text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded transition"
+                  title="Previous Year"
                 >
                   «
                 </button>
@@ -242,18 +327,20 @@ const StyledDateFilter = ({
                   type="button"
                   onClick={() => changeMonth(-1)}
                   className="p-1 hover:bg-slate-100 rounded-full text-slate-500 hover:text-slate-900 transition"
+                  title="Previous Month"
                 >
-                  <ChevronLeft size={18} />
+                  <ChevronLeft size={16} />
                 </button>
               </div>
-              <div className="flex items-center gap-2">
-                <span className="text-sm font-semibold text-slate-800">
-                  {currentMonth.toLocaleDateString('en-US', { month: 'long' })}
+
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-bold text-slate-800">
+                  {currentMonth.toLocaleDateString('en-US', { month: 'short' })}
                 </span>
                 <select
                   value={currentYear}
                   onChange={(e) => handleYearChange(e.target.value)}
-                  className="text-xs border border-[#E5E9F0] rounded-md px-2 py-1 bg-white text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#125FE2]"
+                  className="text-xs font-semibold border border-slate-200 rounded-md px-1.5 py-0.5 bg-white text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#125FE2]"
                 >
                   {yearOptions.map((y) => (
                     <option key={y} value={y}>
@@ -262,55 +349,138 @@ const StyledDateFilter = ({
                   ))}
                 </select>
               </div>
-              <div className="flex items-center gap-1">
+
+              <div className="flex items-center gap-0.5">
                 <button
                   type="button"
                   onClick={() => changeMonth(1)}
                   className="p-1 hover:bg-slate-100 rounded-full text-slate-500 hover:text-slate-900 transition"
+                  title="Next Month"
                 >
-                  <ChevronRight size={18} />
+                  <ChevronRight size={16} />
                 </button>
                 <button
                   type="button"
                   onClick={() => changeMonth(12)}
-                  className="px-1 py-0.5 text-xs text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-md transition"
+                  className="px-1 py-0.5 text-xs text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded transition"
+                  title="Next Year"
                 >
                   »
                 </button>
               </div>
             </div>
-            <div className="grid grid-cols-7 mb-2 text-center">
+
+            {/* Days Header */}
+            <div className="grid grid-cols-7 mb-1 text-center">
               {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((day) => (
-                <span key={day} className="text-xs font-medium text-slate-400">
+                <span key={day} className="text-[11px] font-bold text-slate-400">
                   {day}
                 </span>
               ))}
             </div>
-            <div className="grid grid-cols-7 gap-y-1 justify-items-center">{renderCalendar()}</div>
-            <div className="mt-3 pt-3 border-t border-slate-100 flex justify-between">
+
+            {/* Calendar Grid */}
+            <div className="grid grid-cols-7 gap-y-0.5 justify-items-center">
+              {renderCalendar()}
+            </div>
+
+            {/* Optional Time Picker Row */}
+            {enableTime && (
+              <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5 text-xs text-slate-500 font-semibold">
+                  <Clock size={13} className="text-slate-400 shrink-0" />
+                  <span>Time</span>
+                </div>
+                <div className="flex items-center gap-1">
+                  <select
+                    value={timeState.hour}
+                    onChange={(e) => handleTimeChange('hour', e.target.value)}
+                    className="text-xs font-semibold border border-slate-200 rounded-md px-1 py-0.5 bg-slate-50 text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#125FE2]"
+                  >
+                    {Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0')).map((h) => (
+                      <option key={h} value={h}>
+                        {h}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="text-slate-400 font-bold">:</span>
+                  <select
+                    value={timeState.minute}
+                    onChange={(e) => handleTimeChange('minute', e.target.value)}
+                    className="text-xs font-semibold border border-slate-200 rounded-md px-1 py-0.5 bg-slate-50 text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#125FE2]"
+                  >
+                    {Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0')).map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="inline-flex rounded-md border border-slate-200 p-0.5 bg-slate-100/80 ml-0.5">
+                    {['AM', 'PM'].map((p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => handleTimeChange('period', p)}
+                        className={`px-1.5 py-0.5 text-[10px] font-bold rounded ${
+                          timeState.period === p
+                            ? 'bg-white text-[#125FE2] shadow-xs'
+                            : 'text-slate-500 hover:text-slate-800'
+                        }`}
+                      >
+                        {p}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Bottom Actions */}
+            <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between">
               <button
                 type="button"
                 disabled={isTodayDisabled}
                 onClick={() => {
                   if (isTodayDisabled) return;
                   const today = new Date();
-                  setDate(today.toLocaleDateString('en-CA'));
+                  const todayStr = today.toLocaleDateString('en-CA');
                   setCurrentMonth(new Date(today.getFullYear(), today.getMonth(), 1));
-                  setIsOpen(false);
+                  if (!enableTime) {
+                    setDate(todayStr);
+                    setIsOpen(false);
+                  } else {
+                    emitDateTime(todayStr, timeState.hour, timeState.minute, timeState.period);
+                  }
                 }}
-                className={`text-xs font-medium ${isTodayDisabled ? 'text-slate-300 cursor-not-allowed' : 'text-[#125FE2] hover:text-[#1054C7]'}`}
+                className={`text-xs font-semibold ${
+                  isTodayDisabled
+                    ? 'text-slate-300 cursor-not-allowed'
+                    : 'text-[#125FE2] hover:text-[#1054C7]'
+                }`}
               >
                 Today
               </button>
-              {normalizedDate && (
-                <button
-                  type="button"
-                  onClick={handleClear}
-                  className="text-xs text-slate-500 hover:text-rose-600 font-medium"
-                >
-                  Clear
-                </button>
-              )}
+
+              <div className="flex items-center gap-2">
+                {normalizedDate && (
+                  <button
+                    type="button"
+                    onClick={handleClear}
+                    className="text-xs text-slate-400 hover:text-rose-600 font-semibold"
+                  >
+                    Clear
+                  </button>
+                )}
+                {enableTime && (
+                  <button
+                    type="button"
+                    onClick={() => setIsOpen(false)}
+                    className="px-2.5 py-1 bg-[#125FE2] hover:bg-[#0f4fc0] text-white text-xs font-bold rounded-lg shadow-xs transition-colors"
+                  >
+                    Done
+                  </button>
+                )}
+              </div>
             </div>
           </div>,
           document.body
@@ -329,12 +499,15 @@ const StyledDateFilter = ({
           hasError
             ? 'bg-rose-50/40 border-rose-300 text-slate-700 focus:ring-rose-500/15 focus:border-rose-500'
             : isActive
-              ? 'bg-[#125FE2]/[0.06] border-[#125FE2]/30 text-[#125FE2] font-medium focus:ring-[#125FE2]/20 focus:border-[#125FE2]'
-              : 'bg-white border-[#E5E9F0] text-slate-700 hover:bg-slate-50 focus:ring-[#125FE2]/20 focus:border-[#125FE2]'
+            ? 'bg-[#125FE2]/[0.06] border-[#125FE2]/30 text-[#125FE2] font-medium focus:ring-[#125FE2]/20 focus:border-[#125FE2]'
+            : 'bg-white border-[#E5E9F0] text-slate-700 hover:bg-slate-50 focus:ring-[#125FE2]/20 focus:border-[#125FE2]'
         } ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}
       >
         <span className={`flex-1 truncate flex items-center gap-2 ${isActive ? '' : 'text-slate-400'}`}>
-          <CalendarIcon size={16} className={`flex-shrink-0 ${hasError ? 'text-rose-400' : isActive ? 'text-[#125FE2]' : 'text-slate-400'}`} />
+          <CalendarIcon
+            size={16}
+            className={`flex-shrink-0 ${hasError ? 'text-rose-400' : isActive ? 'text-[#125FE2]' : 'text-slate-400'}`}
+          />
           <span>{displayText}</span>
         </span>
         {isActive ? (
@@ -353,7 +526,12 @@ const StyledDateFilter = ({
             <X size={14} strokeWidth={2.5} />
           </span>
         ) : (
-          <ChevronDown size={16} className={`flex-shrink-0 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''} text-slate-400`} />
+          <ChevronDown
+            size={16}
+            className={`flex-shrink-0 transition-transform duration-200 ${
+              isOpen ? 'rotate-180 text-[#125FE2]' : 'text-slate-400'
+            }`}
+          />
         )}
       </button>
       {dropdown}

@@ -1,23 +1,32 @@
 // admin-web/src/pages/SubscriptionPlans/comps/PlanRow.jsx (do not remove this comment)
 import React from 'react';
-import { Users, Sparkles, Clock, Globe, Link2, Lock, Tag } from 'lucide-react';
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
+import {
+  faUsers,
+  faWandMagicSparkles,
+  faClock,
+  faGlobe,
+  faLink,
+  faLock,
+  faTag,
+} from '@fortawesome/free-solid-svg-icons';
 import { PlanActionsMenu } from './PlanActionsMenu';
 import { formatRupees } from '../plans.constants';
 
 const VISIBILITY_META = {
   PUBLIC: {
     label: 'Public',
-    icon: Globe,
+    icon: faGlobe,
     badgeClass: 'bg-slate-100 text-slate-700 border-slate-200/80',
   },
-  HIDDEN_LINK_ONLY: {
-    label: 'Hidden Link',
-    icon: Link2,
+  HIDDEN: {
+    label: 'Hidden',
+    icon: faLink,
     badgeClass: 'bg-amber-50 text-amber-700 border-amber-200/80',
   },
   ADMIN_ONLY: {
     label: 'Admin Only',
-    icon: Lock,
+    icon: faLock,
     badgeClass: 'bg-violet-50 text-violet-700 border-violet-200/80',
   },
 };
@@ -31,13 +40,15 @@ export const PlanRow = ({
   onClone,
 }) => {
   const isCustom = plan.planType === 'CUSTOM';
-  const isPromo = plan.planType === 'PROMO';
+  const isPromo = Boolean(plan.isPromo);
   const isActive = plan.status === 'ACTIVE';
   const isInactive = plan.status === 'INACTIVE';
   const isArchived = plan.status === 'ARCHIVED';
 
-  const visMeta = VISIBILITY_META[plan.visibility] || VISIBILITY_META.PUBLIC;
-  const VisIcon = visMeta.icon;
+  // CUSTOM plans are always hidden from the catalog, so they keep the "Admin Only" badge
+  const visMeta = isCustom
+    ? VISIBILITY_META.ADMIN_ONLY
+    : VISIBILITY_META[plan.visibility] || VISIBILITY_META.PUBLIC;
 
   return (
     <tr
@@ -59,25 +70,25 @@ export const PlanRow = ({
 
             {isCustom && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-full bg-violet-50 text-violet-700 border border-violet-200/80">
-                <Sparkles className="w-2.5 h-2.5" /> Custom
+                <FontAwesomeIcon icon={faWandMagicSparkles} className="w-2.5 h-2.5" /> Custom
               </span>
             )}
 
             {isPromo && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-full bg-amber-50 text-amber-700 border border-amber-200/80">
-                <Sparkles className="w-2.5 h-2.5" /> Promo
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-full bg-fuchsia-50 text-fuchsia-700 border border-fuchsia-200/80">
+                <FontAwesomeIcon icon={faWandMagicSparkles} className="w-2.5 h-2.5" /> Promo
               </span>
             )}
 
             {plan.isOfferExpired && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-full bg-rose-50 text-rose-600 border border-rose-200">
-                <Clock className="w-2.5 h-2.5" /> Expired
+                <FontAwesomeIcon icon={faClock} className="w-2.5 h-2.5" /> Expired
               </span>
             )}
 
             {plan.badgeText && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded-full bg-[#125FE2]/10 text-[#125FE2] border border-[#125FE2]/20">
-                <Tag className="w-2.5 h-2.5" /> {plan.badgeText}
+                <FontAwesomeIcon icon={faTag} className="w-2.5 h-2.5" /> {plan.badgeText}
               </span>
             )}
           </div>
@@ -95,7 +106,7 @@ export const PlanRow = ({
         <span
           className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[11px] font-semibold rounded-md border ${visMeta.badgeClass}`}
         >
-          <VisIcon className="w-3 h-3" />
+          <FontAwesomeIcon icon={visMeta.icon} className="w-3 h-3" />
           <span>{visMeta.label}</span>
         </span>
       </td>
@@ -129,7 +140,7 @@ export const PlanRow = ({
       {/* Active Subscribers */}
       <td className="px-5 py-3.5 whitespace-nowrap text-xs font-semibold text-slate-700 tabular-nums">
         <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F8FAFC] border border-slate-200/80">
-          <Users className="w-3.5 h-3.5 text-slate-400" />
+          <FontAwesomeIcon icon={faUsers} className="w-3.5 h-3.5 text-slate-400" />
           <span>{plan.activeSubscribers || 0}</span>
         </div>
       </td>

@@ -62,7 +62,13 @@ export const usePlans = () => {
       if (filters.status) {
         activeFilters.status = filters.status;
       }
-      if (filters.planType) activeFilters.planType = filters.planType;
+      // "PROMO" is a UI-only dropdown option: the backend has no PROMO plan type,
+      // promotional is a flag, so it is sent as isPromo=true instead of planType.
+      if (filters.planType === 'PROMO') {
+        activeFilters.isPromo = 'true';
+      } else if (filters.planType) {
+        activeFilters.planType = filters.planType;
+      }
       if (filters.visibility) activeFilters.visibility = filters.visibility;
       if (filters.search) activeFilters.search = filters.search.trim();
 
@@ -235,7 +241,7 @@ export const usePlans = () => {
         name: `${source.name} (Copy)`,
         description: source.description || '',
         planType: source.planType || 'REGULAR',
-        customTenantId: source.customTenantId || '',
+        isPromo: Boolean(source.isPromo),
         visibility: source.visibility || 'PUBLIC',
         sortOrder: (source.sortOrder || 0) + 1,
         badgeText: source.badgeText || '',

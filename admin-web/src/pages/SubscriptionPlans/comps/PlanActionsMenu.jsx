@@ -237,7 +237,7 @@ export const PlanActionsMenu = ({
                 {/* Archived Notice */}
                 {isArchived && (
                   <div className="px-3 py-2 flex items-start gap-2 text-[11px] text-slate-400">
-                    <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                    <FontAwesomeIcon icon={faLock} className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
                     <span>
                       Archived plans are immutable and cannot be reactivated.
                     </span>

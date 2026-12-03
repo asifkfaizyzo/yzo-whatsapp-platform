@@ -1,42 +1,54 @@
 // admin-web/src/pages/SubscriptionPlans/modals/PlanFormModal.jsx (do not remove this comment)
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion } from 'framer-motion';
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
-  X,
-  Check,
-  AlertCircle,
-  Sparkles,
-  Lock,
-  Percent,
-  Search,
-  Loader2,
-  Building2,
-  Mail,
-  Layers,
-  Sliders,
-  Tag,
-  Eye,
-  Coins,
-  Calendar,
-  ArrowRight,
-  ArrowLeft,
-} from 'lucide-react';
+  faTimes,
+  faCheck,
+  faExclamationCircle,
+  faLock,
+  faPercent,
+  faLayerGroup,
+  faSliders,
+  faTag,
+  faEye,
+  faCoins,
+  faCalendarDays,
+  faArrowRight,
+  faArrowLeft,
+} from '@fortawesome/free-solid-svg-icons';
 import { planSchema } from '../../../validations/superAdmin.validation';
 import {
   DEFAULT_PLAN_FORM_VALUES,
   PLAN_TYPES,
   PLAN_VISIBILITIES,
   paiseToRupees,
+  isoToIstInput,
+  nowIstInput,
 } from '../plans.constants';
 import { EntitlementEditor } from './EntitlementEditor';
 import StyledSelect from '../../../components/common/StyledSelect';
-import * as tenantApi from '../../../api/tenants';
+import StyledDateFilter from '../../../components/common/StyledDateFilter';
+
+
+// StyledSelect renders its `icon` prop as <Icon size={15} className="..." />.
+// These adapters let it render FontAwesome icons without touching StyledSelect.
+const makeSelectIcon = (icon) => {
+  const SelectIcon = ({ size = 15, className = '' }) => (
+    <FontAwesomeIcon icon={icon} className={className} style={{ fontSize: size }} />
+  );
+  return SelectIcon;
+};
+
+const PlanTypeSelectIcon = makeSelectIcon(faLayerGroup);
+const VisibilitySelectIcon = makeSelectIcon(faEye);
+
 
 const BASIC_TAB_FIELDS = new Set([
   'name',
   'description',
   'planType',
-  'customTenantId',
+  'isPromo',
   'visibility',
   'sortOrder',
   'badgeText',
@@ -49,20 +61,22 @@ const BASIC_TAB_FIELDS = new Set([
   'trialDays',
 ]);
 
+
 const MODAL_TABS = [
   {
     id: 'BASIC',
     step: '01',
     label: 'Basic & Pricing Settings',
-    icon: Coins,
+    icon: faCoins,
   },
   {
     id: 'ENTITLEMENTS',
     step: '02',
     label: 'Entitlement Quotas & Features',
-    icon: Sliders,
+    icon: faSliders,
   },
 ];
+
 
 export const PlanFormModal = ({
   isOpen,
@@ -76,23 +90,19 @@ export const PlanFormModal = ({
   const [errors, setErrors] = useState({});
   const [bannerError, setBannerError] = useState('');
   const [activeTab, setActiveTab] = useState('BASIC');
+  const [offerExpiredNote, setOfferExpiredNote] = useState(false);
   const scrollBodyRef = useRef(null);
 
-  // Tenant search combobox state (for CUSTOM plans)
-  const [tenantQuery, setTenantQuery] = useState('');
-  const [tenantResults, setTenantResults] = useState([]);
-  const [tenantLoading, setTenantLoading] = useState(false);
-  const [selectedTenant, setSelectedTenant] = useState(null);
-  const [isTenantDropdownOpen, setIsTenantDropdownOpen] = useState(false);
-  const tenantSearchRef = useRef(null);
 
   // Clone flag check: If _isClone is true, treat as a fresh creation
   const isClone = Boolean(editingPlan?._isClone);
   const isEditing = Boolean(editingPlan && !isClone);
 
+
   // Live edit locks from backend
   const editLocked = Boolean(isEditing && editingPlan?.locks?.editLocked);
   const locks = editingPlan?.locks || {};
+
 
   // Check if specific cycles existed previously (backend forbids modifying existing cycle prices when locked)
   const hadMonthlyPrice =
@@ -108,6 +118,7 @@ export const PlanFormModal = ({
     editingPlan?.annualPrice !== null &&
     editingPlan?.annualPrice !== undefined;
 
+
   const planTypeOptions = useMemo(
     () =>
       Object.entries(PLAN_TYPES).map(([key, item]) => ({
@@ -118,24 +129,48 @@ export const PlanFormModal = ({
     []
   );
 
-  const visibilityOptions = useMemo(
-    () =>
-      Object.entries(PLAN_VISIBILITIES).map(([key, item]) => ({
-        value: key,
-        label: item.label,
-        meta: item.description,
-      })),
-    []
-  );
+
+  // CUSTOM plans can only ever be HIDDEN (they are never bought by link),
+  // so the dropdown shows a single, accurate option for them.
+  const visibilityOptions = useMemo(() => {
+    if (formData.planType === 'CUSTOM') {
+      return [
+        {
+          value: 'HIDDEN',
+          label: 'Hidden (Assigned by admin only)',
+          meta: 'HIDDEN',
+        },
+      ];
+    }
+    return Object.entries(PLAN_VISIBILITIES).map(([key, item]) => ({
+      value: key,
+      label: item.label,
+      meta: item.description,
+    }));
+  }, [formData.planType]);
+
 
   useEffect(() => {
     if (editingPlan) {
+      // A past offer date can never be saved (validator and backend both reject it),
+      // so an expired offer loads as empty and is cleared on save.
+      const offerExpired =
+        Boolean(editingPlan.offerValidUntil) &&
+        (Boolean(editingPlan.isOfferExpired) ||
+          new Date(editingPlan.offerValidUntil).getTime() <= Date.now());
+
       setFormData({
         name: editingPlan.name || '',
         description: editingPlan.description || '',
         planType: editingPlan.planType || 'REGULAR',
-        customTenantId: editingPlan.customTenantId || '',
-        visibility: editingPlan.visibility || 'PUBLIC',
+        isPromo:
+          editingPlan.planType === 'CUSTOM'
+            ? false
+            : Boolean(editingPlan.isPromo),
+        visibility:
+          editingPlan.planType === 'CUSTOM'
+            ? 'HIDDEN'
+            : editingPlan.visibility || 'PUBLIC',
         sortOrder: editingPlan.sortOrder ?? 0,
         badgeText: editingPlan.badgeText || '',
         // Convert integer Paise from backend to Rupees for form inputs
@@ -143,35 +178,29 @@ export const PlanFormModal = ({
         quarterlyPrice: paiseToRupees(editingPlan.quarterlyPrice),
         annualPrice: paiseToRupees(editingPlan.annualPrice),
         originalPrice: paiseToRupees(editingPlan.originalPrice),
-        offerValidUntil: editingPlan.offerValidUntil
-          ? new Date(editingPlan.offerValidUntil).toISOString().slice(0, 16)
-          : null,
-        hasTrial: editingPlan.hasTrial ?? false,
+        // Offer dates are always edited in Indian time (IST)
+        offerValidUntil: offerExpired
+          ? null
+          : isoToIstInput(editingPlan.offerValidUntil) || null,
+        hasTrial:
+          editingPlan.planType === 'CUSTOM'
+            ? false
+            : editingPlan.hasTrial ?? false,
         trialDays: editingPlan.trialDays ?? 14,
         entitlements: editingPlan.entitlements
           ? { ...editingPlan.entitlements }
           : {},
       });
-
-      if (editingPlan.customTenantId) {
-        setSelectedTenant({
-          id: editingPlan.customTenantId,
-          name: editingPlan.tenant?.name || editingPlan.customTenantId,
-          email: editingPlan.tenant?.email || '',
-        });
-      } else {
-        setSelectedTenant(null);
-      }
+      setOfferExpiredNote(offerExpired);
     } else {
       setFormData(DEFAULT_PLAN_FORM_VALUES);
-      setSelectedTenant(null);
+      setOfferExpiredNote(false);
     }
     setErrors({});
     setBannerError('');
     setActiveTab('BASIC');
-    setTenantQuery('');
-    setTenantResults([]);
   }, [editingPlan, isOpen]);
+
 
   useEffect(() => {
     if (scrollBodyRef.current) {
@@ -179,59 +208,6 @@ export const PlanFormModal = ({
     }
   }, [activeTab]);
 
-  // Close tenant dropdown on outside click
-  useEffect(() => {
-    const handleClickOutside = (e) => {
-      if (
-        tenantSearchRef.current &&
-        !tenantSearchRef.current.contains(e.target)
-      ) {
-        setIsTenantDropdownOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
-
-  // Debounced tenant search
-  useEffect(() => {
-    if (!isOpen || formData.planType !== 'CUSTOM' || isEditing) return;
-    if (!tenantQuery || tenantQuery.trim().length < 2) {
-      setTenantResults([]);
-      return;
-    }
-
-    const timer = setTimeout(async () => {
-      try {
-        setTenantLoading(true);
-        let res = null;
-        if (typeof tenantApi.getTenants === 'function') {
-          res = await tenantApi.getTenants({
-            search: tenantQuery.trim(),
-            limit: 8,
-          });
-        } else if (
-          tenantApi.default &&
-          typeof tenantApi.default.getTenants === 'function'
-        ) {
-          res = await tenantApi.default.getTenants({
-            search: tenantQuery.trim(),
-            limit: 8,
-          });
-        }
-        const list =
-          res?.data || res?.tenants || (Array.isArray(res) ? res : []);
-        setTenantResults(list);
-        setIsTenantDropdownOpen(true);
-      } catch (err) {
-        console.error('Failed to search tenants:', err);
-      } finally {
-        setTenantLoading(false);
-      }
-    }, 300);
-
-    return () => clearTimeout(timer);
-  }, [tenantQuery, formData.planType, isEditing, isOpen]);
 
   // Calculate cycle discount percentages vs monthly
   const monthlyRupees = Number(formData.monthlyPrice) || 0;
@@ -243,6 +219,7 @@ export const PlanFormModal = ({
     return Math.round(((base - current) / base) * 100);
   }, [monthlyRupees, formData.quarterlyPrice]);
 
+
   const annualDiscount = useMemo(() => {
     if (monthlyRupees <= 0 || !formData.annualPrice) return null;
     const base = monthlyRupees * 12;
@@ -251,25 +228,31 @@ export const PlanFormModal = ({
     return Math.round(((base - current) / base) * 100);
   }, [monthlyRupees, formData.annualPrice]);
 
+
   if (!isOpen) return null;
+
 
   const handleInputChange = (field, value) => {
     setFormData((prev) => {
       const next = { ...prev, [field]: value };
 
+
       if (field === 'planType') {
         if (value === 'CUSTOM') {
-          next.visibility = 'ADMIN_ONLY';
+          next.visibility = 'HIDDEN';
           next.hasTrial = false;
+          next.isPromo = false;
         } else if (prev.planType === 'CUSTOM') {
-          next.customTenantId = '';
           next.visibility = 'PUBLIC';
-          setSelectedTenant(null);
         }
       }
       return next;
     });
 
+
+    if (field === 'offerValidUntil') {
+      setOfferExpiredNote(false);
+    }
     if (errors[field]) {
       setErrors((prev) => ({ ...prev, [field]: null }));
     }
@@ -278,20 +261,11 @@ export const PlanFormModal = ({
     }
   };
 
-  const handleSelectTenant = (tenant) => {
-    setSelectedTenant(tenant);
-    handleInputChange('customTenantId', tenant.id);
-    setIsTenantDropdownOpen(false);
-    setTenantQuery('');
-  };
 
   const handleNextStep = () => {
     const stepErrors = {};
     if (!formData.name || !formData.name.trim()) {
       stepErrors.name = 'Plan name is required';
-    }
-    if (formData.planType === 'CUSTOM' && !formData.customTenantId) {
-      stepErrors.customTenantId = 'Please select a target tenant for this Custom Plan';
     }
     if (
       formData.planType !== 'CUSTOM' &&
@@ -299,8 +273,9 @@ export const PlanFormModal = ({
         formData.monthlyPrice === undefined ||
         Number(formData.monthlyPrice) < 1)
     ) {
-      stepErrors.monthlyPrice = 'Regular and Promo plans require a monthly price ≥ ₹1';
+      stepErrors.monthlyPrice = 'Regular plans require a monthly price of at least ₹1';
     }
+
 
     if (Object.keys(stepErrors).length > 0) {
       setErrors(stepErrors);
@@ -308,18 +283,22 @@ export const PlanFormModal = ({
       return;
     }
 
+
     setErrors({});
     setBannerError('');
     setActiveTab('ENTITLEMENTS');
   };
 
+
   const handleSubmit = async (e) => {
     if (e) e.preventDefault();
+
 
     if (activeTab === 'BASIC') {
       handleNextStep();
       return;
     }
+
 
     try {
       setErrors({});
@@ -328,6 +307,7 @@ export const PlanFormModal = ({
         ...formData,
         _isUpdate: isEditing,
       };
+
 
       // Native validator converts Rupees to Paise and strips immutable fields for updates
       const validated = await planSchema.validate(payload, {
@@ -338,6 +318,7 @@ export const PlanFormModal = ({
       if (err.name === 'ValidationError') {
         const validationErrors = {};
         let hasBasicError = false;
+
 
         if (Array.isArray(err.inner) && err.inner.length > 0) {
           err.inner.forEach((error) => {
@@ -355,10 +336,12 @@ export const PlanFormModal = ({
           }
         }
 
+
         setErrors(validationErrors);
         setBannerError(
           err.errors?.[0] || 'Please fix the highlighted validation errors.'
         );
+
 
         if (hasBasicError) {
           setActiveTab('BASIC');
@@ -367,9 +350,12 @@ export const PlanFormModal = ({
     }
   };
 
-  const basicStepComplete =
-    Boolean(formData.name?.trim()) &&
-    (formData.planType !== 'CUSTOM' || Boolean(formData.customTenantId));
+
+  const basicStepComplete = Boolean(formData.name?.trim());
+
+  // Offer date picker minimum, always in Indian time
+  const offerMin = nowIstInput();
+
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6">
@@ -381,6 +367,7 @@ export const PlanFormModal = ({
         onClick={!loading ? onClose : undefined}
         className="fixed inset-0 bg-slate-900/45 backdrop-blur-[2px]"
       />
+
 
       {/* Locked-Height Modal Container */}
       <motion.div
@@ -394,7 +381,7 @@ export const PlanFormModal = ({
         <div className="px-6 py-4 bg-white border-b border-slate-200/80 flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-[#125FE2]/10 border border-[#125FE2]/20 flex items-center justify-center text-[#125FE2] shrink-0">
-              <Layers className="w-5 h-5" />
+              <FontAwesomeIcon icon={faLayerGroup} className="text-[20px]" />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
@@ -410,7 +397,7 @@ export const PlanFormModal = ({
                 </span>
                 {editLocked && (
                   <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-md">
-                    <Lock className="w-3 h-3" /> Edit Locked
+                    <FontAwesomeIcon icon={faLock} className="text-[12px]" /> Edit Locked
                   </span>
                 )}
               </div>
@@ -420,26 +407,28 @@ export const PlanFormModal = ({
             </div>
           </div>
 
+
           <button
             type="button"
             onClick={onClose}
             disabled={loading}
             className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition-colors disabled:opacity-50 shrink-0"
           >
-            <X className="w-5 h-5" />
+            <FontAwesomeIcon icon={faTimes} className="text-[20px]" />
           </button>
         </div>
+
 
         {/* Recessed Step Switcher Bar */}
         <div className="px-6 py-2.5 bg-[#F8FAFC] border-b border-slate-200/80 shrink-0">
           <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-200/70 rounded-xl border border-slate-200/80">
             {MODAL_TABS.map((tab) => {
-              const Icon = tab.icon;
               const isActive = activeTab === tab.id;
               const isCompleted =
                 tab.id === 'BASIC' &&
                 basicStepComplete &&
                 activeTab === 'ENTITLEMENTS';
+
 
               return (
                 <button
@@ -469,16 +458,17 @@ export const PlanFormModal = ({
                     }`}
                   >
                     {isCompleted ? (
-                      <Check className="w-3 h-3 stroke-[2.5]" />
+                      <FontAwesomeIcon icon={faCheck} className="text-[12px]" />
                     ) : (
                       tab.step
                     )}
                   </span>
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <FontAwesomeIcon icon={tab.icon} className="text-[14px] shrink-0" />
                   <span className="truncate">{tab.label}</span>
                   {tab.id === 'ENTITLEMENTS' && editLocked && (
-                    <Lock
-                      className={`w-3 h-3 shrink-0 ${
+                    <FontAwesomeIcon
+                      icon={faLock}
+                      className={`text-[12px] shrink-0 ${
                         isActive ? 'text-white/80' : 'text-amber-600'
                       }`}
                     />
@@ -489,15 +479,17 @@ export const PlanFormModal = ({
           </div>
         </div>
 
+
         {/* Pinned Validation Error Banner */}
         {bannerError && (
           <div className="px-6 pt-3 bg-[#F8FAFC] shrink-0">
             <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
-              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+              <FontAwesomeIcon icon={faExclamationCircle} className="text-[16px] text-rose-600 shrink-0" />
               <span className="flex-1">{bannerError}</span>
             </div>
           </div>
         )}
+
 
         {/* Form Body */}
         <form
@@ -519,7 +511,7 @@ export const PlanFormModal = ({
                 {editLocked && (
                   <div className="bg-amber-50/90 border border-amber-200/90 rounded-xl px-4 py-3 flex items-start gap-3 text-xs text-amber-900">
                     <div className="w-7 h-7 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center shrink-0 mt-0.5">
-                      <Lock className="w-3.5 h-3.5" />
+                      <FontAwesomeIcon icon={faLock} className="text-[14px]" />
                     </div>
                     <div>
                       <p className="font-bold">
@@ -533,6 +525,7 @@ export const PlanFormModal = ({
                   </div>
                 )}
 
+
                 {/* Card 1: Plan Classification & Identity */}
                 <div className="bg-white rounded-xl border border-slate-200/85 shadow-[0_1px_3px_rgba(15,23,42,0.03)] p-4 space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
@@ -542,21 +535,23 @@ export const PlanFormModal = ({
                       }
                       required
                       disabled={isEditing}
-                      icon={Layers}
+                      icon={PlanTypeSelectIcon}
                       value={formData.planType}
                       onChange={(val) => handleInputChange('planType', val)}
                       options={planTypeOptions}
                     />
 
+
                     <StyledSelect
                       label="Visibility Mode"
                       required
                       disabled={formData.planType === 'CUSTOM'}
-                      icon={Eye}
+                      icon={VisibilitySelectIcon}
                       value={formData.visibility}
                       onChange={(val) => handleInputChange('visibility', val)}
                       options={visibilityOptions}
                     />
+
 
                     <div>
                       <div className="flex items-center justify-between mb-1.5">
@@ -568,7 +563,10 @@ export const PlanFormModal = ({
                         </span>
                       </div>
                       <div className="relative">
-                        <Tag className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <FontAwesomeIcon
+                          icon={faTag}
+                          className="text-[14px] text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                        />
                         <input
                           type="text"
                           maxLength={28}
@@ -588,129 +586,6 @@ export const PlanFormModal = ({
                     </div>
                   </div>
 
-                  {/* Custom Tenant Combobox (Only when CUSTOM planType is selected) */}
-                  {formData.planType === 'CUSTOM' && (
-                    <div
-                      className="p-3.5 bg-violet-50/60 border border-violet-200/90 rounded-xl space-y-2.5"
-                      ref={tenantSearchRef}
-                    >
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-1.5 text-violet-900 text-xs font-bold">
-                          <Sparkles className="w-3.5 h-3.5 text-violet-600" />
-                          <span>
-                            Dedicated Tenant Assignment{' '}
-                            {isEditing && '(Immutable)'}
-                          </span>
-                        </div>
-                        <span className="text-[11px] font-medium text-violet-700">
-                          Forced to Admin-Only visibility · ₹0 price allowed
-                        </span>
-                      </div>
-
-                      {selectedTenant ? (
-                        <div className="flex items-center justify-between p-3 bg-white rounded-xl border border-violet-200/90 shadow-2xs">
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-9 h-9 rounded-xl bg-violet-500/10 border border-violet-500/20 text-violet-600 flex items-center justify-center shrink-0">
-                              <Building2 className="w-4 h-4" />
-                            </div>
-                            <div className="min-w-0">
-                              <p className="text-xs font-bold text-slate-900 truncate">
-                                {selectedTenant.name}
-                              </p>
-                              <div className="flex items-center gap-2 text-[11px] text-slate-500 truncate">
-                                {selectedTenant.email && (
-                                  <span className="inline-flex items-center gap-1 truncate">
-                                    <Mail className="w-3 h-3 text-slate-400" />
-                                    {selectedTenant.email}
-                                  </span>
-                                )}
-                                <span className="font-mono text-violet-600 text-[10px]">
-                                  ID: {selectedTenant.id}
-                                </span>
-                              </div>
-                            </div>
-                          </div>
-
-                          {!isEditing && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedTenant(null);
-                                handleInputChange('customTenantId', '');
-                              }}
-                              className="text-xs text-rose-600 hover:text-rose-700 font-bold px-2.5 py-1 rounded-lg hover:bg-rose-50 transition-colors shrink-0"
-                            >
-                              Change
-                            </button>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="relative">
-                          <div className="relative flex items-center">
-                            <Search className="w-4 h-4 text-violet-400 absolute left-3.5 pointer-events-none" />
-                            <input
-                              type="text"
-                              placeholder="Search active tenant by organization name, email, or username..."
-                              value={tenantQuery}
-                              onChange={(e) => setTenantQuery(e.target.value)}
-                              onFocus={() => {
-                                if (tenantResults.length > 0)
-                                  setIsTenantDropdownOpen(true);
-                              }}
-                              className="w-full pl-10 pr-9 py-2 text-xs font-semibold border border-violet-300 rounded-xl focus:outline-none focus:border-violet-600 focus:ring-2 focus:ring-violet-500/15 bg-white"
-                            />
-                            {tenantLoading && (
-                              <Loader2 className="w-4 h-4 text-violet-500 animate-spin absolute right-3.5" />
-                            )}
-                          </div>
-
-                          {isTenantDropdownOpen && tenantResults.length > 0 && (
-                            <div className="absolute top-full left-0 right-0 mt-1.5 max-h-52 overflow-y-auto bg-white rounded-xl shadow-xl border border-slate-200/90 z-30 divide-y divide-slate-100">
-                              {tenantResults.map((t) => (
-                                <button
-                                  key={t.id}
-                                  type="button"
-                                  onClick={() => handleSelectTenant(t)}
-                                  className="w-full text-left px-3.5 py-2.5 hover:bg-violet-50/70 flex items-center justify-between transition-colors"
-                                >
-                                  <div className="flex items-center gap-2.5 min-w-0">
-                                    <Building2 className="w-4 h-4 text-violet-600 shrink-0" />
-                                    <div className="min-w-0">
-                                      <p className="text-xs font-bold text-slate-900 truncate">
-                                        {t.name || t.companyName || 'Unnamed'}
-                                      </p>
-                                      <p className="text-[11px] text-slate-500 truncate">
-                                        {t.email}
-                                        {t.username && ` • @${t.username}`}
-                                      </p>
-                                    </div>
-                                  </div>
-                                  <span className="font-mono text-[10px] text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded shrink-0 ml-2">
-                                    {t.id}
-                                  </span>
-                                </button>
-                              ))}
-                            </div>
-                          )}
-
-                          {isTenantDropdownOpen &&
-                            !tenantLoading &&
-                            tenantQuery.trim().length >= 2 &&
-                            tenantResults.length === 0 && (
-                              <div className="absolute top-full left-0 right-0 mt-1.5 p-3 bg-white rounded-xl shadow-lg border border-slate-200 z-30 text-center text-xs text-slate-500">
-                                No matching tenants found.
-                              </div>
-                            )}
-                        </div>
-                      )}
-
-                      {errors.customTenantId && (
-                        <p className="text-[11px] font-semibold text-rose-600">
-                          {errors.customTenantId}
-                        </p>
-                      )}
-                    </div>
-                  )}
 
                   {/* Plan Name & Sort Order */}
                   <div className="grid grid-cols-1 sm:grid-cols-4 gap-3.5">
@@ -744,6 +619,7 @@ export const PlanFormModal = ({
                       )}
                     </div>
 
+
                     <div>
                       <div className="flex items-center justify-between mb-1.5">
                         <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
@@ -765,6 +641,7 @@ export const PlanFormModal = ({
                       />
                     </div>
                   </div>
+
 
                   {/* Description */}
                   <div>
@@ -789,11 +666,12 @@ export const PlanFormModal = ({
                   </div>
                 </div>
 
+
                 {/* Card 2: Pricing Cycles & Promotional Offer */}
                 <div className="bg-white rounded-xl border border-slate-200/85 shadow-[0_1px_3px_rgba(15,23,42,0.03)] p-4 space-y-4">
                   <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
                     <div className="flex items-center gap-2">
-                      <Coins className="w-4 h-4 text-[#125FE2]" />
+                      <FontAwesomeIcon icon={faCoins} className="text-[16px] text-[#125FE2]" />
                       <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
                         Billing Cycles (INR ₹)
                       </h4>
@@ -802,6 +680,7 @@ export const PlanFormModal = ({
                       Entered in Rupees · Stored in integer Paise
                     </span>
                   </div>
+
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                     {/* Monthly Price */}
@@ -812,7 +691,7 @@ export const PlanFormModal = ({
                         </label>
                         {hadMonthlyPrice && editLocked && (
                           <span className="inline-flex items-center gap-0.5 text-[10px] text-amber-700 font-bold">
-                            <Lock className="w-2.5 h-2.5" /> Locked
+                            <FontAwesomeIcon icon={faLock} className="text-[10px]" /> Locked
                           </span>
                         )}
                       </div>
@@ -848,6 +727,7 @@ export const PlanFormModal = ({
                       )}
                     </div>
 
+
                     {/* Quarterly Price */}
                     <div>
                       <div className="flex items-center justify-between mb-1.5">
@@ -856,7 +736,7 @@ export const PlanFormModal = ({
                         </label>
                         {hadQuarterlyPrice && editLocked ? (
                           <span className="inline-flex items-center gap-0.5 text-[10px] text-amber-700 font-bold">
-                            <Lock className="w-2.5 h-2.5" /> Locked
+                            <FontAwesomeIcon icon={faLock} className="text-[10px]" /> Locked
                           </span>
                         ) : !hadQuarterlyPrice && editLocked ? (
                           <span className="text-[10px] text-emerald-600 font-bold">
@@ -890,9 +770,14 @@ export const PlanFormModal = ({
                           className="w-full pl-8 pr-3.5 py-2 bg-[#F8FAFC] border border-slate-200/90 rounded-xl text-xs font-bold text-slate-900 placeholder:text-slate-400 placeholder:font-normal focus:bg-white focus:outline-none focus:border-[#125FE2] focus:ring-2 focus:ring-[#125FE2]/15 transition-all disabled:bg-slate-100 disabled:text-slate-400 tabular-nums"
                         />
                       </div>
+                      {errors.quarterlyPrice && (
+                        <p className="text-[11px] font-semibold text-rose-600 mt-1">
+                          {errors.quarterlyPrice}
+                        </p>
+                      )}
                       {quarterlyDiscount !== null && (
                         <div className="mt-1 flex items-center gap-1 text-[11px]">
-                          <Percent className="w-3 h-3 text-emerald-600 shrink-0" />
+                          <FontAwesomeIcon icon={faPercent} className="text-[12px] text-emerald-600 shrink-0" />
                           <span
                             className={
                               quarterlyDiscount > 0
@@ -908,6 +793,7 @@ export const PlanFormModal = ({
                       )}
                     </div>
 
+
                     {/* Annual Price */}
                     <div>
                       <div className="flex items-center justify-between mb-1.5">
@@ -916,7 +802,7 @@ export const PlanFormModal = ({
                         </label>
                         {hadAnnualPrice && editLocked ? (
                           <span className="inline-flex items-center gap-0.5 text-[10px] text-amber-700 font-bold">
-                            <Lock className="w-2.5 h-2.5" /> Locked
+                            <FontAwesomeIcon icon={faLock} className="text-[10px]" /> Locked
                           </span>
                         ) : !hadAnnualPrice && editLocked ? (
                           <span className="text-[10px] text-emerald-600 font-bold">
@@ -950,9 +836,14 @@ export const PlanFormModal = ({
                           className="w-full pl-8 pr-3.5 py-2 bg-[#F8FAFC] border border-slate-200/90 rounded-xl text-xs font-bold text-slate-900 placeholder:text-slate-400 placeholder:font-normal focus:bg-white focus:outline-none focus:border-[#125FE2] focus:ring-2 focus:ring-[#125FE2]/15 transition-all disabled:bg-slate-100 disabled:text-slate-400 tabular-nums"
                         />
                       </div>
+                      {errors.annualPrice && (
+                        <p className="text-[11px] font-semibold text-rose-600 mt-1">
+                          {errors.annualPrice}
+                        </p>
+                      )}
                       {annualDiscount !== null && (
                         <div className="mt-1 flex items-center gap-1 text-[11px]">
-                          <Percent className="w-3 h-3 text-emerald-600 shrink-0" />
+                          <FontAwesomeIcon icon={faPercent} className="text-[12px] text-emerald-600 shrink-0" />
                           <span
                             className={
                               annualDiscount > 0
@@ -968,6 +859,7 @@ export const PlanFormModal = ({
                       )}
                     </div>
                   </div>
+
 
                   {/* Strikethrough Price & Offer Valid Until */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-3 border-t border-slate-100">
@@ -1008,29 +900,32 @@ export const PlanFormModal = ({
                       )}
                     </div>
 
+
                     <div>
                       <div className="flex items-center justify-between mb-1.5">
                         <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                           Offer Valid Until
                         </label>
                         <span className="text-[10px] font-medium text-slate-400">
-                          Optional expiry timestamp
+                          Optional · IST (Indian time)
                         </span>
                       </div>
-                      <div className="relative">
-                        <Calendar className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                        <input
-                          type="datetime-local"
-                          value={formData.offerValidUntil || ''}
-                          onChange={(e) =>
-                            handleInputChange(
-                              'offerValidUntil',
-                              e.target.value || null
-                            )
-                          }
-                          className="w-full pl-10 pr-3.5 py-2 bg-[#F8FAFC] border border-slate-200/90 rounded-xl text-xs font-semibold text-slate-900 focus:bg-white focus:outline-none focus:border-[#125FE2] focus:ring-2 focus:ring-[#125FE2]/15 transition-all"
-                        />
-                      </div>
+                      <StyledDateFilter
+                        enableTime={true}
+                        date={formData.offerValidUntil || ''}
+                        setDate={(val) =>
+                          handleInputChange('offerValidUntil', val || null)
+                        }
+                        minDate={offerMin}
+                        placeholder="Select offer expiry date & time"
+                        hasError={Boolean(errors.offerValidUntil)}
+                        triggerClassName="!bg-[#F8FAFC] !border-slate-200/90 !rounded-xl !h-[35px] text-xs font-semibold"
+                      />
+                      {offerExpiredNote && !errors.offerValidUntil && (
+                        <p className="text-[11px] font-semibold text-amber-700 mt-1">
+                          The previous offer date has passed and was cleared. Pick a new date or leave it empty.
+                        </p>
+                      )}
                       {errors.offerValidUntil && (
                         <p className="text-[11px] font-semibold text-rose-600 mt-1">
                           {errors.offerValidUntil}
@@ -1040,7 +935,8 @@ export const PlanFormModal = ({
                   </div>
                 </div>
 
-                {/* Card 3: Free Trial Settings */}
+
+                {/* Card 3: Free Trial Settings (REGULAR plans only) */}
                 {formData.planType !== 'CUSTOM' && (
                   <div className="bg-white rounded-xl border border-slate-200/85 shadow-[0_1px_3px_rgba(15,23,42,0.03)] px-4 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                     <div className="flex items-center gap-3">
@@ -1071,6 +967,7 @@ export const PlanFormModal = ({
                       </div>
                     </div>
 
+
                     {formData.hasTrial && (
                       <div className="flex items-center gap-2 sm:pl-4 sm:border-l sm:border-slate-200/80">
                         <span className="text-xs font-semibold text-slate-600">
@@ -1099,6 +996,42 @@ export const PlanFormModal = ({
                     )}
                   </div>
                 )}
+
+
+                {/* Card 4: Promotional Plan flag (REGULAR plans only) */}
+                {formData.planType !== 'CUSTOM' && (
+                  <div
+                    className={`rounded-xl border shadow-[0_1px_3px_rgba(15,23,42,0.03)] px-4 py-3.5 flex items-center gap-3 transition-colors ${
+                      formData.isPromo
+                        ? 'bg-fuchsia-50/60 border-fuchsia-200/90'
+                        : 'bg-white border-slate-200/85'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleInputChange('isPromo', !formData.isPromo)
+                      }
+                      className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none cursor-pointer ${
+                        formData.isPromo ? 'bg-fuchsia-500' : 'bg-slate-300'
+                      }`}
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-xs ring-0 transition duration-200 ease-in-out ${
+                          formData.isPromo ? 'translate-x-4' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                    <div>
+                      <p className="text-xs font-bold text-slate-900">
+                        Mark as Promotional Plan
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        Tags this plan as a limited-time promotion. Pricing and checkout work exactly like any other regular plan
+                      </p>
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
               <EntitlementEditor
@@ -1111,6 +1044,7 @@ export const PlanFormModal = ({
               />
             )}
           </div>
+
 
           {/* Sticky Modal Footer */}
           <div className="px-6 py-3.5 bg-white border-t border-slate-200/80 flex items-center justify-between gap-3 shrink-0">
@@ -1126,6 +1060,7 @@ export const PlanFormModal = ({
               )}
             </div>
 
+
             <div className="flex items-center gap-2.5">
               {activeTab === 'ENTITLEMENTS' ? (
                 <button
@@ -1137,7 +1072,7 @@ export const PlanFormModal = ({
                   disabled={loading}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-200/90 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 transition-all disabled:opacity-50"
                 >
-                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <FontAwesomeIcon icon={faArrowLeft} className="text-[14px]" />
                   Back
                 </button>
               ) : (
@@ -1151,6 +1086,7 @@ export const PlanFormModal = ({
                 </button>
               )}
 
+
               {activeTab === 'BASIC' ? (
                 <button
                   type="button"
@@ -1158,7 +1094,7 @@ export const PlanFormModal = ({
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#125FE2] hover:bg-[#0f4fc0] text-white text-xs font-bold shadow-sm transition-all"
                 >
                   <span>Configure Entitlements</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
+                  <FontAwesomeIcon icon={faArrowRight} className="text-[14px]" />
                 </button>
               ) : (
                 <button
@@ -1173,7 +1109,7 @@ export const PlanFormModal = ({
                     </>
                   ) : (
                     <>
-                      <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                      <FontAwesomeIcon icon={faCheck} className="text-[14px]" />
                       <span>
                         {isClone
                           ? 'Create Cloned Plan'
@@ -1192,5 +1128,6 @@ export const PlanFormModal = ({
     </div>
   );
 };
+
 
 export default PlanFormModal;

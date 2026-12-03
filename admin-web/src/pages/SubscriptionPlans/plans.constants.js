@@ -4,14 +4,12 @@ export const UNLIMITED_VALUE = -1;
 
 export const PLAN_TYPES = {
   REGULAR: { label: 'Regular', color: 'blue' },
-  CUSTOM: { label: 'Custom Tenant', color: 'purple' },
-  PROMO: { label: 'Promotional', color: 'amber' },
+  CUSTOM: { label: 'Custom (admin-assigned)', color: 'purple' },
 };
 
 export const PLAN_VISIBILITIES = {
   PUBLIC: { label: 'Public (Visible on pricing page)', description: '' },
-  HIDDEN_LINK_ONLY: { label: 'Hidden (Only accessible via direct URL)', description: '' },
-  ADMIN_ONLY: { label: 'Admin Only (Assigned by SR_Admin)', description: '' },
+  HIDDEN: { label: 'Hidden (Only accessible via direct link)', description: '' },
 };
 
 export const PLAN_STATUSES = {
@@ -53,6 +51,65 @@ export const formatRupees = (paise, includeSymbol = true) => {
   })}`;
 };
 
+/**
+ * Offer dates are always entered and shown in Indian Standard Time (UTC+5:30),
+ * regardless of the admin's browser timezone. The backend stores UTC ISO strings.
+ */
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+
+
+
+/**
+ * UTC ISO string -> 'YYYY-MM-DDTHH:mm' in IST (value for <input type="datetime-local">)
+ */
+export const isoToIstInput = (iso) => {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (isNaN(date.getTime())) return '';
+  return new Date(date.getTime() + IST_OFFSET_MS).toISOString().slice(0, 16);
+};
+
+
+
+/**
+ * 'YYYY-MM-DDTHH:mm' typed as IST -> UTC ISO string (null when empty or invalid)
+ */
+export const istInputToIso = (value) => {
+  if (!value) return null;
+  const normalized = value.length === 16 ? `${value}:00` : value;
+  const date = new Date(`${normalized}+05:30`);
+  return isNaN(date.getTime()) ? null : date.toISOString();
+};
+
+
+
+/**
+ * Current moment as 'YYYY-MM-DDTHH:mm' in IST (for the "min" attribute of datetime-local)
+ */
+export const nowIstInput = () => isoToIstInput(new Date().toISOString());
+
+
+
+/**
+ * UTC ISO string -> readable IST display, e.g. "12 Mar 2026, 06:30 PM IST"
+ */
+export const formatIstDateTime = (iso) => {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (isNaN(date.getTime())) return '—';
+  return `${date.toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  })} IST`;
+};
+
+
+
 export const INTEGRATION_CATALOG = [
   'SHOPIFY',
   'WOOCOMMERCE',
@@ -85,7 +142,7 @@ export const DEFAULT_PLAN_FORM_VALUES = {
   name: '',
   description: '',
   planType: 'REGULAR',
-  customTenantId: '',
+  isPromo: false,
   visibility: 'PUBLIC',
   sortOrder: 0,
   badgeText: '',

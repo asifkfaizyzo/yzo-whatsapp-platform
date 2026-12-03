@@ -10,7 +10,6 @@ import {
   faGlobe,
   faLink,
   faLock,
-  faBuilding,
   faInfinity,
   faBan,
   faShareNodes,
@@ -20,7 +19,7 @@ import {
   faPenToSquare,
 } from '@fortawesome/free-solid-svg-icons';
 import { PlanActionsMenu } from './PlanActionsMenu';
-import { formatRupees, UNLIMITED_VALUE } from '../plans.constants';
+import { formatRupees, formatIstDateTime, UNLIMITED_VALUE } from '../plans.constants';
 
 const VISIBILITY_META = {
   PUBLIC: {
@@ -28,8 +27,8 @@ const VISIBILITY_META = {
     icon: faGlobe,
     color: 'text-emerald-700 bg-emerald-50 border-emerald-200/80',
   },
-  HIDDEN_LINK_ONLY: {
-    label: 'Hidden Link',
+  HIDDEN: {
+    label: 'Hidden',
     icon: faLink,
     color: 'text-amber-700 bg-amber-50 border-amber-200/80',
   },
@@ -66,7 +65,7 @@ export const PlanCard = ({
   const [activeTab, setActiveTab] = useState('QUOTAS'); // 'QUOTAS' | 'FEATURES' | 'ALL'
 
   const isCustom = plan.planType === 'CUSTOM';
-  const isPromo = plan.planType === 'PROMO';
+  const isPromo = Boolean(plan.isPromo);
   const isActive = plan.status === 'ACTIVE';
   const isInactive = plan.status === 'INACTIVE';
   const isArchived = plan.status === 'ARCHIVED';
@@ -77,7 +76,10 @@ export const PlanCard = ({
     [plan.resolvedEntitlements, plan.entitlements]
   );
 
-  const visMeta = VISIBILITY_META[plan.visibility] || VISIBILITY_META.PUBLIC;
+  // CUSTOM plans are always hidden from the catalog, so they keep the "Admin Only" badge
+  const visMeta = isCustom
+    ? VISIBILITY_META.ADMIN_ONLY
+    : VISIBILITY_META[plan.visibility] || VISIBILITY_META.PUBLIC;
 
   // Promo discount percentage
   const discountPercent = useMemo(() => {
@@ -193,7 +195,7 @@ export const PlanCard = ({
             : isCustom
             ? 'bg-violet-500'
             : isPromo
-            ? 'bg-amber-500'
+            ? 'bg-fuchsia-500'
             : 'bg-[#125FE2]'
         }`}
       />
@@ -254,7 +256,7 @@ export const PlanCard = ({
             )}
 
             {isPromo && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-50 text-amber-700 border border-amber-200/80">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold rounded-full bg-fuchsia-50 text-fuchsia-700 border border-fuchsia-200/80">
                 <FontAwesomeIcon icon={faWandMagicSparkles} className="w-2.5 h-2.5" /> Promo
               </span>
             )}
@@ -318,22 +320,9 @@ export const PlanCard = ({
           </p>
         )}
 
-        {/* Contextual Banner for CUSTOM or PROMO Plans */}
-        {isCustom && plan.customTenantId && (
-          <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px] font-semibold text-violet-700 bg-violet-50/80 border border-violet-200/80 px-2.5 py-1.5 rounded-lg">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <FontAwesomeIcon icon={faBuilding} className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">
-                Assigned Tenant:{' '}
-                <strong className="font-mono">
-                  {plan.customTenant?.name || plan.customTenantId}
-                </strong>
-              </span>
-            </div>
-          </div>
-        )}
+        {/* Offer Validity Banner (shown for any plan that has an offer date) */}
 
-        {isPromo && (plan.offerValidUntil || plan.isOfferExpired) && (
+        {(plan.offerValidUntil || plan.isOfferExpired) && (
           <div
             className={`mt-2.5 flex items-center justify-between gap-2 text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border ${
               plan.isOfferExpired
@@ -345,18 +334,7 @@ export const PlanCard = ({
               <FontAwesomeIcon icon={faCalendarDays} className="w-3.5 h-3.5 shrink-0" />
               <span>
                 {plan.isOfferExpired ? 'Offer Expired:' : 'Valid Until:'}{' '}
-                <strong>
-                  {plan.offerValidUntil
-                    ? new Date(plan.offerValidUntil).toLocaleDateString(
-                        'en-IN',
-                        {
-                          day: 'numeric',
-                          month: 'short',
-                          year: 'numeric',
-                        }
-                      )
-                    : '—'}
-                </strong>
+                <strong>{formatIstDateTime(plan.offerValidUntil)}</strong>
               </span>
             </div>
             {plan.isOfferExpired && (

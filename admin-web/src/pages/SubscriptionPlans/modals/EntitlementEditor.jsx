@@ -1,29 +1,30 @@
 // admin-web/src/pages/SubscriptionPlans/modals/EntitlementEditor.jsx (do not remove this comment)
 import React, { useState, useMemo } from "react";
 import { motion } from "framer-motion";
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
-  Users,
-  UserCheck,
-  Zap,
-  MessageSquare,
-  HardDrive,
-  Code,
-  Bot,
-  Phone,
-  Share2,
-  Layers,
-  Sliders,
-  Check,
-  Lock,
-  Unlock,
-  Infinity as InfinityIcon,
-  Ban,
-  Sparkles,
-  Search,
-  X,
-  RotateCcw,
-  FolderOpen,
-} from "lucide-react";
+  faUsers,
+  faUserCheck,
+  faBolt,
+  faMessage,
+  faHardDrive,
+  faCode,
+  faRobot,
+  faPhone,
+  faShareNodes,
+  faLayerGroup,
+  faSliders,
+  faCheck,
+  faLock,
+  faUnlock,
+  faInfinity,
+  faBan,
+  faWandMagicSparkles,
+  faSearch,
+  faTimes,
+  faRotateLeft,
+  faFolderOpen,
+} from "@fortawesome/free-solid-svg-icons";
 import {
   UNLIMITED_VALUE,
   ENTITLEMENT_CATEGORIES,
@@ -31,19 +32,21 @@ import {
   CHANNEL_CATALOG,
 } from "../plans.constants";
 
+
 const CATEGORY_ICONS = {
-  TEAM: Users,
-  AUDIENCE: UserCheck,
-  AUTOMATION: Zap,
-  MESSAGING: MessageSquare,
-  STORAGE: HardDrive,
-  API: Code,
-  AI: Bot,
-  CALLING: Phone,
-  CHANNELS: Share2,
-  INTEGRATIONS: Layers,
-  FEATURES: Sliders,
+  TEAM: faUsers,
+  AUDIENCE: faUserCheck,
+  AUTOMATION: faBolt,
+  MESSAGING: faMessage,
+  STORAGE: faHardDrive,
+  API: faCode,
+  AI: faRobot,
+  CALLING: faPhone,
+  CHANNELS: faShareNodes,
+  INTEGRATIONS: faLayerGroup,
+  FEATURES: faSliders,
 };
+
 
 const USAGE_META = {
   STATIC: {
@@ -63,6 +66,7 @@ const USAGE_META = {
   },
 };
 
+
 export const EntitlementEditor = ({
   entitlements = {},
   onChange,
@@ -73,10 +77,12 @@ export const EntitlementEditor = ({
   const categoriesList =
     registry?.categories || Object.keys(ENTITLEMENT_CATEGORIES);
 
+
   const [activeCategory, setActiveCategory] = useState(
     categoriesList[0] || "TEAM",
   );
   const [searchQuery, setSearchQuery] = useState("");
+
 
   const getEntitlementValue = (key, meta) => {
     if (entitlements[key] !== undefined && entitlements[key] !== null) {
@@ -92,6 +98,7 @@ export const EntitlementEditor = ({
     );
   };
 
+
   const isCapabilityEnabled = (item) => {
     const val = getEntitlementValue(item.key, item);
     if (item.type === "BOOLEAN") return Boolean(val);
@@ -101,6 +108,7 @@ export const EntitlementEditor = ({
     return false;
   };
 
+
   const handleEntitlementChange = (key, value) => {
     if (disabled) return;
     onChange({
@@ -108,6 +116,7 @@ export const EntitlementEditor = ({
       [key]: value,
     });
   };
+
 
   const handleResetCategoryDefaults = () => {
     if (disabled) return;
@@ -124,7 +133,9 @@ export const EntitlementEditor = ({
     onChange(updated);
   };
 
+
   const isSearching = searchQuery.trim().length > 0;
+
 
   const currentCategoryEntitlements = useMemo(() => {
     if (isSearching) {
@@ -140,7 +151,9 @@ export const EntitlementEditor = ({
     return registryEntitlements.filter((e) => e.category === activeCategory);
   }, [registryEntitlements, activeCategory, searchQuery, isSearching]);
 
-  const ActiveCategoryIcon = CATEGORY_ICONS[activeCategory] || Sliders;
+
+  const activeCategoryIcon = CATEGORY_ICONS[activeCategory] || faSliders;
+
 
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-3.5">
@@ -148,7 +161,7 @@ export const EntitlementEditor = ({
       {disabled && (
         <div className="bg-amber-50/90 border border-amber-200/90 rounded-xl px-4 py-2.5 flex items-center gap-2.5 text-xs text-amber-900 shadow-2xs shrink-0">
           <div className="w-7 h-7 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-            <Lock className="w-3.5 h-3.5" />
+            <FontAwesomeIcon icon={faLock} className="text-[14px]" />
           </div>
           <div>
             <span className="font-bold">Entitlement Quotas Locked:</span>{" "}
@@ -161,6 +174,7 @@ export const EntitlementEditor = ({
         </div>
       )}
 
+
       {/* Split-Pane Directory + Expanded Capability Inspector */}
       <div className="bg-white border border-slate-200/85 rounded-xl shadow-[0_1px_3px_rgba(15,23,42,0.03)] overflow-hidden flex flex-col md:flex-row flex-1 min-h-0">
         {/* LEFT PANE: Vertical Category Directory Sidebar */}
@@ -168,7 +182,10 @@ export const EntitlementEditor = ({
           {/* Quick Search Bar */}
           <div className="p-2.5 border-b border-slate-200/80">
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <FontAwesomeIcon
+                icon={faSearch}
+                className="text-[14px] text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              />
               <input
                 type="text"
                 value={searchQuery}
@@ -182,11 +199,12 @@ export const EntitlementEditor = ({
                   onClick={() => setSearchQuery("")}
                   className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <FontAwesomeIcon icon={faTimes} className="text-[14px]" />
                 </button>
               )}
             </div>
           </div>
+
 
           {/* Directory Section Label */}
           <div className="px-3 pt-2.5 pb-1 flex items-center justify-between">
@@ -198,19 +216,22 @@ export const EntitlementEditor = ({
             </span>
           </div>
 
+
           {/* Vertical Folder List */}
           <div className="p-2 space-y-0.5 flex-1 min-h-0 overflow-y-auto ">
             {categoriesList.map((catKey) => {
               const catMeta = ENTITLEMENT_CATEGORIES[catKey] || {
                 label: catKey,
               };
-              const IconComp = CATEGORY_ICONS[catKey] || Sliders;
+              const catIcon = CATEGORY_ICONS[catKey] || faSliders;
               const isSelected = !isSearching && activeCategory === catKey;
+
 
               const catItems = registryEntitlements.filter(
                 (e) => e.category === catKey,
               );
               const enabledCount = catItems.filter(isCapabilityEnabled).length;
+
 
               return (
                 <button
@@ -238,6 +259,7 @@ export const EntitlementEditor = ({
                     />
                   )}
 
+
                   <div className="relative z-10 flex items-center gap-2.5 min-w-0">
                     <div
                       className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-colors ${
@@ -246,12 +268,13 @@ export const EntitlementEditor = ({
                           : "bg-white border border-slate-200/80 text-slate-500 group-hover:text-[#125FE2] group-hover:border-[#125FE2]/30"
                       }`}
                     >
-                      <IconComp className="w-3.5 h-3.5" />
+                      <FontAwesomeIcon icon={catIcon} className="text-[14px]" />
                     </div>
                     <span className="text-xs font-bold truncate">
                       {catMeta.label}
                     </span>
                   </div>
+
 
                   <span
                     className={`relative z-10 px-1.5 py-0.5 rounded text-[10px] font-bold tabular-nums shrink-0 transition-colors ${
@@ -271,17 +294,17 @@ export const EntitlementEditor = ({
           </div>
         </div>
 
+
         {/* RIGHT PANE: Expanded Capability Inspector */}
         <div className="flex-1 min-w-0 flex flex-col bg-white min-h-0">
           {/* Inspector Header Bar */}
           <div className="px-5 py-3 bg-[#F8FAFC]/80 border-b border-slate-200/85 flex items-center justify-between gap-3 shrink-0">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-7 h-7 rounded-lg bg-[#125FE2]/10 border border-[#125FE2]/20 text-[#125FE2] flex items-center justify-center shrink-0">
-                {isSearching ? (
-                  <Search className="w-3.5 h-3.5" />
-                ) : (
-                  <ActiveCategoryIcon className="w-3.5 h-3.5" />
-                )}
+                <FontAwesomeIcon
+                  icon={isSearching ? faSearch : activeCategoryIcon}
+                  className="text-[14px]"
+                />
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
@@ -303,6 +326,7 @@ export const EntitlementEditor = ({
               </div>
             </div>
 
+
             {!disabled &&
               !isSearching &&
               currentCategoryEntitlements.length > 0 && (
@@ -312,18 +336,19 @@ export const EntitlementEditor = ({
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-slate-500 hover:text-slate-800 hover:bg-slate-100 border border-transparent hover:border-slate-200/80 transition-all cursor-pointer shrink-0"
                   title="Reset this folder to registry defaults"
                 >
-                  <RotateCcw className="w-3 h-3" />
+                  <FontAwesomeIcon icon={faRotateLeft} className="text-[12px]" />
                   <span>Reset Defaults</span>
                 </button>
               )}
           </div>
+
 
           {/* Expanded Capability List */}
           <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-slate-200/75 pb-6">
             {currentCategoryEntitlements.length === 0 ? (
               <div className="py-16 px-4 text-center flex flex-col items-center justify-center gap-2">
                 <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center">
-                  <FolderOpen className="w-4 h-4" />
+                  <FontAwesomeIcon icon={faFolderOpen} className="text-[16px]" />
                 </div>
                 <p className="text-xs font-bold text-slate-600">
                   No matching capabilities found
@@ -342,6 +367,7 @@ export const EntitlementEditor = ({
                 const isZeroBlocked = item.type === "INT" && Number(val) === 0;
                 const usageInfo = USAGE_META[item.usage];
                 const isArrayType = item.type === "STRING_ARRAY";
+
 
                 return (
                   <div
@@ -366,12 +392,14 @@ export const EntitlementEditor = ({
                             {item.label}
                           </span>
 
+
                           {isSearching && (
                             <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200/80">
                               {ENTITLEMENT_CATEGORIES[item.category]?.label ||
                                 item.category}
                             </span>
                           )}
+
 
                           {usageInfo && (
                             <span
@@ -382,22 +410,25 @@ export const EntitlementEditor = ({
                             </span>
                           )}
 
+
                           {item.implemented === false && (
                             <span
                               className="inline-flex items-center gap-0.5 text-[9px] font-bold bg-amber-50 text-amber-700 border border-amber-200/80 px-1.5 py-0.5 rounded uppercase tracking-wider"
                               title="Roadmap placeholder capability (not yet enforced in backend)"
                             >
-                              <Sparkles className="w-2.5 h-2.5" />
+                              <FontAwesomeIcon icon={faWandMagicSparkles} className="text-[10px]" />
                               Roadmap
                             </span>
                           )}
                         </div>
+
 
                         {item.description && (
                           <p className="text-[11px] text-slate-500 leading-relaxed">
                             {item.description}
                           </p>
                         )}
+
 
                         <div className="flex items-center gap-2 pt-0.5 text-[10px] text-slate-400 font-medium">
                           <code className="font-mono text-[10px] text-slate-500 bg-slate-100 px-1.5 py-0.2 rounded">
@@ -418,6 +449,7 @@ export const EntitlementEditor = ({
                         </div>
                       </div>
 
+
                       {/* Right Column / Bottom Tray: Value Controls */}
                       <div className="shrink-0">
                         {/* 1. INT QUOTA CONTROLS */}
@@ -427,7 +459,7 @@ export const EntitlementEditor = ({
                             <div className="relative w-36 sm:w-40">
                               {isUnlimited ? (
                                 <div className="w-full h-8 px-3 bg-[#125FE2]/8 border border-[#125FE2]/25 rounded-lg text-xs font-bold text-[#125FE2] flex items-center gap-1.5">
-                                  <InfinityIcon className="w-3.5 h-3.5 shrink-0" />
+                                  <FontAwesomeIcon icon={faInfinity} className="text-[14px] shrink-0" />
                                   <span>Unlimited</span>
                                 </div>
                               ) : (
@@ -473,6 +505,7 @@ export const EntitlementEditor = ({
                               )}
                             </div>
 
+
                             {/* Quick Block (0) Button */}
                             <button
                               type="button"
@@ -498,9 +531,10 @@ export const EntitlementEditor = ({
                                   : "cursor-pointer"
                               }`}
                             >
-                              <Ban className="w-3 h-3" />
+                              <FontAwesomeIcon icon={faBan} className="text-[12px]" />
                               <span>Block</span>
                             </button>
+
 
                             {/* Unlimited (-1) Pill Button */}
                             <button
@@ -527,11 +561,12 @@ export const EntitlementEditor = ({
                                   : "cursor-pointer"
                               }`}
                             >
-                              <InfinityIcon className="w-3.5 h-3.5" />
+                              <FontAwesomeIcon icon={faInfinity} className="text-[14px]" />
                               <span>Unlimited</span>
                             </button>
                           </div>
                         )}
+
 
                         {/* 2. BOOLEAN SEGMENTED SWITCH */}
                         {item.type === "BOOLEAN" && (
@@ -552,7 +587,7 @@ export const EntitlementEditor = ({
                                   : "cursor-pointer"
                               }`}
                             >
-                              <Lock className="w-3 h-3" />
+                              <FontAwesomeIcon icon={faLock} className="text-[12px]" />
                               <span>Locked</span>
                             </button>
                             <button
@@ -571,11 +606,12 @@ export const EntitlementEditor = ({
                                   : "cursor-pointer"
                               }`}
                             >
-                              <Unlock className="w-3 h-3" />
+                              <FontAwesomeIcon icon={faUnlock} className="text-[12px]" />
                               <span>Unlocked</span>
                             </button>
                           </div>
                         )}
+
 
                         {/* 3. STRING_ARRAY CATALOG WHITELIST */}
                         {item.type === "STRING_ARRAY" &&
@@ -591,6 +627,7 @@ export const EntitlementEditor = ({
                               catalogOptions.every((opt) =>
                                 currentArray.includes(opt),
                               );
+
 
                             return (
                               <div className="bg-[#F8FAFC] border border-slate-200/80 rounded-xl p-3 space-y-2.5">
@@ -617,10 +654,12 @@ export const EntitlementEditor = ({
                                   )}
                                 </div>
 
+
                                 <div className="flex flex-wrap gap-1.5">
                                   {catalogOptions.map((option) => {
                                     const isSelected =
                                       currentArray.includes(option);
+
 
                                     return (
                                       <button
@@ -655,7 +694,7 @@ export const EntitlementEditor = ({
                                               : "bg-slate-100 border-slate-300 text-transparent"
                                           }`}
                                         >
-                                          <Check className="w-2.5 h-2.5 stroke-[3]" />
+                                          <FontAwesomeIcon icon={faCheck} className="text-[10px]" />
                                         </div>
                                         <span>{option.replace(/_/g, " ")}</span>
                                       </button>
@@ -677,5 +716,6 @@ export const EntitlementEditor = ({
     </div>
   );
 };
+
 
 export default EntitlementEditor;
