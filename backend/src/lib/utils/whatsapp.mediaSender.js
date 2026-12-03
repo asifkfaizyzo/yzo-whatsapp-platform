@@ -34,8 +34,14 @@ export const sendWhatsAppMedia = async ({
     : path.resolve(process.cwd(), uploadFile.path);
   const fileBuffer = fs.readFileSync(resolvedFilePath);
 
-  let uploadMimeType =
-    normalizeMimeType(uploadFile.mimetype) || "application/octet-stream";
+   let uploadMimeType =
+    (normalizeMimeType(uploadFile.mimetype) || "application/octet-stream")
+      .split(";")[0]
+      .trim();
+
+  if (isVoiceNote && (uploadMimeType === "audio/opus" || uploadMimeType.startsWith("audio/"))) {
+    uploadMimeType = "audio/ogg";
+  }
   const metaAllowedTypes = [
     "audio/aac",
     "audio/mp4",
@@ -72,8 +78,13 @@ export const sendWhatsAppMedia = async ({
 
   const blob = new Blob([fileBuffer], { type: uploadMimeType });
 
+  const uploadFilename =
+    isVoiceNote && !uploadFile.originalname?.toLowerCase().endsWith(".ogg")
+      ? `${path.parse(uploadFile.originalname || "voice").name}.ogg`
+      : uploadFile.originalname;
+
   const formData = new globalThis.FormData();
-  formData.append("file", blob, uploadFile.originalname);
+  formData.append("file", blob, uploadFilename);
   formData.append("messaging_product", "whatsapp");
 
   const uploadRes = await fetch(

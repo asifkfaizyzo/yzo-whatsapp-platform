@@ -213,10 +213,11 @@ export const useInboxSocket = ({
               updatedAt: msgCreatedAt,
               messages: [
                 {
+                  ...message,
                   id: message.id,
                   text: message.text,
                   createdAt: msgCreatedAt,
-                  isFromCustomer: message.isFromCustomer,
+                  isFromCustomer: isCustomerMsg,
                   direction: message.direction,
                 },
               ],

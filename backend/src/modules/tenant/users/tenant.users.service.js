@@ -260,7 +260,11 @@ export const reactivateUserByIdService = async (userId, tenantId) => {
   return { message: "User reactivated successfully", user: reactivatedUser };
 };
 
-export const deleteUserByIdService = async (userId, tenantId) => {
+export const deleteUserByIdService = async (
+  userId,
+  tenantId,
+  reassignToUserId = null,
+) => {
   if (!userId) throw new Error("User ID is required");
   if (!tenantId) throw new Error("Tenant ID is required");
 
@@ -270,6 +274,21 @@ export const deleteUserByIdService = async (userId, tenantId) => {
 
   if (!existingUser) throw new Error("User not found");
 
+  let targetUser = null;
+  if (reassignToUserId) {
+    if (reassignToUserId === userId) {
+      throw new Error("Cannot reassign contacts to the agent being deleted");
+    }
+
+    targetUser = await prisma.user.findFirst({
+      where: { id: reassignToUserId, tenantId, isActive: true },
+    });
+
+    if (!targetUser) {
+      throw new Error("Target agent for reassignment not found or inactive");
+    }
+  }
+
   await prisma.$transaction(async (tx) => {
     await tx.userTagMapping.deleteMany({ where: { userId } });
     await tx.ticket.updateMany({ where: { userId }, data: { userId: null } });
@@ -277,19 +296,59 @@ export const deleteUserByIdService = async (userId, tenantId) => {
       where: { userId },
       data: { userId: null },
     });
+
+    // Reassign or unassign contacts
     await tx.contact.updateMany({
-      where: { assignedTo: userId },
-      data: { assignedTo: null, assignedAt: null },
+      where: { assignedTo: userId, tenantId },
+      data: {
+        assignedTo: targetUser ? targetUser.id : null,
+        assignedAt: targetUser ? new Date() : null,
+      },
     });
+
+    // Reassign or unassign conversations
     await tx.conversation.updateMany({
-      where: { assignedTo: userId },
-      data: { assignedTo: null },
+      where: { assignedTo: userId, tenantId },
+      data: {
+        assignedTo: targetUser ? targetUser.id : null,
+      },
     });
-      await tx.refreshToken.deleteMany({ where: { userId } });
+
+    await tx.refreshToken.deleteMany({ where: { userId } });
     await tx.user.delete({ where: { id: userId } });
   });
 
-  return { message: "User deleted successfully" };
+    // Audit log for agent deletion
+  const tenant = await prisma.tenant.findUnique({
+    where: { id: tenantId },
+    select: { id: true, email: true, tenantName: true },
+  });
+
+  await createAuditLog({
+    actorId: tenant?.id || tenantId,
+    actorType: "TENANT",
+    actorName: tenant?.tenantName || "Tenant Admin",
+    actorEmail: tenant?.email || "",
+    action: "USER_DELETED",
+    module: "USER",
+    description: targetUser
+      ? `Agent "${existingUser.name}" deleted and contacts reassigned to "${targetUser.name}"`
+      : `Agent "${existingUser.name}" deleted and contacts moved to unassigned`,
+    targetId: existingUser.id,
+    targetType: "USER",
+    targetName: existingUser.name,
+    tenantId,
+    metadata: {
+      reassignedTo: targetUser ? targetUser.id : null,
+      reassignedToName: targetUser ? targetUser.name : null,
+    },
+  });
+
+  return {
+    message: targetUser
+      ? `Agent deleted successfully and contacts reassigned to ${targetUser.name}`
+      : "Agent deleted successfully and contacts moved to unassigned",
+  };
 };
 
 const getTenantActor = async (tenantId) => {

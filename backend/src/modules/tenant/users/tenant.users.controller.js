@@ -129,9 +129,13 @@ export const deleteUserById = async (req, res) => {
   try {
     const { id } = req.params;
     const tenantId = req.tenant.id;
-    const result = await deleteUserByIdService(id, tenantId);
+    const reassignToUserId =
+      req.body?.reassignToUserId || req.query?.reassignToUserId || null;
+
+    const result = await deleteUserByIdService(id, tenantId, reassignToUserId);
     return res.status(200).json({
       success: true,
+      message: result.message,
       data: result,
     });
   } catch (error) {
