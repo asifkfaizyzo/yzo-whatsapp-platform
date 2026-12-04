@@ -140,6 +140,7 @@ export const createPlan = handle(async (req, res) => {
       hasTrial: plan.hasTrial,
       trialDays: plan.trialDays,
       entitlements: plan.entitlements,
+      allowedAddOns: plan.allowedAddOns?.map((a) => a.id) ?? [],
     },
   });
 

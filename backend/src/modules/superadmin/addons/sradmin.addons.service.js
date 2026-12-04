@@ -192,8 +192,15 @@ export const getAddOnUsageMap = async (ids, db = prisma, now = new Date()) => {
 
 const serializeAddOn = (addOn, usage = emptyUsage()) => {
   const meta = ENTITLEMENT_REGISTRY[addOn.entitlementKey];
+  const { plans, ...rest } = addOn;
   return {
-    ...addOn,
+    ...rest,
+    linkedPlans: (plans || []).map((p) => ({
+      id: p.id,
+      name: p.name,
+      planType: p.planType,
+      status: p.status,
+    })),
     entitlementLabel: meta?.label ?? addOn.entitlementKey,
     entitlementUnit: meta?.unit ?? null,
     entitlementImplemented: meta?.implemented ?? false,
@@ -210,7 +217,10 @@ const serializeAddOn = (addOn, usage = emptyUsage()) => {
 };
 
 const findAddOnOrThrow = async (id, db = prisma) => {
-  const addOn = await db.planAddOn.findUnique({ where: { id } });
+  const addOn = await db.planAddOn.findUnique({
+    where: { id },
+    include: { plans: { select: { id: true, name: true, planType: true, status: true } } },
+  });
   if (!addOn) throw new HttpError(404, "Add-on not found");
   return addOn;
 };
@@ -237,6 +247,7 @@ export const listAddOnsService = async ({ type, isActive, search } = {}) => {
 
   const addOns = await prisma.planAddOn.findMany({
     where,
+    include: { plans: { select: { id: true, name: true, planType: true, status: true } } },
     orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
   });
   const usage = await getAddOnUsageMap(addOns.map((a) => a.id));
@@ -265,6 +276,15 @@ export const createAddOnService = async (data, actor, meta) => {
     sortOrder = (agg._max.sortOrder ?? -1) + 1;
   }
 
+  if (data.planIds?.length) {
+    const planCount = await prisma.subscriptionPlan.count({
+      where: { id: { in: data.planIds } },
+    });
+    if (planCount !== data.planIds.length) {
+      throw refuse(404, "PLAN_NOT_FOUND", "One or more plan IDs do not exist");
+    }
+  }
+
   let created;
   try {
     created = await prisma.planAddOn.create({
@@ -279,7 +299,11 @@ export const createAddOnService = async (data, actor, meta) => {
         sortOrder,
         entitlementKey: data.entitlementKey,
         entitlementValue: rules.entitlementValue,
+        ...(data.planIds?.length
+          ? { plans: { connect: data.planIds.map((id) => ({ id })) } }
+          : {}),
       },
+      include: { plans: { select: { id: true, name: true, planType: true, status: true } } },
     });
   } catch (err) {
     if (err.code === "P2002") {
@@ -362,6 +386,22 @@ export const updateAddOnService = async (id, data, actor, meta) => {
       if (keyChanged) updateData.entitlementKey = data.entitlementKey;
       if (valueChanged) updateData.entitlementValue = rules.entitlementValue;
 
+      if (data.planIds !== undefined) {
+        if (data.planIds.length > 0) {
+          const planCount = await tx.subscriptionPlan.count({
+            where: { id: { in: data.planIds } },
+          });
+          if (planCount !== data.planIds.length) {
+            throw refuse(404, "PLAN_NOT_FOUND", "One or more plan IDs do not exist");
+          }
+        }
+        const beforePlanIds = (existing.plans || []).map((p) => p.id).sort();
+        const nextPlanIds = [...new Set(data.planIds)].sort();
+        if (JSON.stringify(beforePlanIds) !== JSON.stringify(nextPlanIds)) {
+          updateData.plans = { set: nextPlanIds.map((pId) => ({ id: pId })) };
+        }
+      }
+
       // Safe here: the lock check above passed, so nothing references the old Razorpay plan.
       const razorpayPlanIdReset =
         (priceChanged || cycleChanged) && existing.razorpayPlanId !== null;
@@ -377,7 +417,11 @@ export const updateAddOnService = async (id, data, actor, meta) => {
         };
       }
 
-      const updated = await tx.planAddOn.update({ where: { id }, data: updateData });
+      const updated = await tx.planAddOn.update({
+        where: { id },
+        data: updateData,
+        include: { plans: { select: { id: true, name: true, planType: true, status: true } } },
+      });
       return {
         existing,
         updated,
@@ -403,13 +447,20 @@ export const updateAddOnService = async (id, data, actor, meta) => {
     };
   }
 
+  const changes = buildChangeSet(existing, updated, AUDITED_FIELDS);
+  const beforePlans = (existing.plans || []).map((p) => p.id).sort();
+  const afterPlans = (updated.plans || []).map((p) => p.id).sort();
+  if (JSON.stringify(beforePlans) !== JSON.stringify(afterPlans)) {
+    changes.planIds = { from: beforePlans, to: afterPlans };
+  }
+
   await logAdminAction(actor, meta, {
     action: "ADDON_UPDATED",
     module: "BILLING",
     description: `SuperAdmin "${actor?.name}" updated add-on "${updated.name}" (${updated.key})`,
     ...auditTarget(updated),
     metadata: {
-      changes: buildChangeSet(existing, updated, AUDITED_FIELDS),
+      changes,
       liveHolders: usage.liveHolders,
     },
   });

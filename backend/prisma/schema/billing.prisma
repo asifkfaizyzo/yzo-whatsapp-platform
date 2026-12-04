@@ -37,6 +37,7 @@ model SubscriptionPlan {
   // Dynamic entitlements — validated against backend/src/lib/entitlements/registry.js
   // INT: -1 = unlimited, 0 = blocked, absent key = registry default
   entitlements            Json           @default("{}")
+  allowedAddOns           PlanAddOn[]    @relation("PlanAllowedAddOns")
   tenantSubscriptions     TenantSubscription[] @relation("CurrentPlan")
   pendingSubscriptions    TenantSubscription[] @relation("PendingPlan")
   
@@ -167,15 +168,12 @@ model PlanAddOn {
   // Entitlement payload — entitlementKey must exist in lib/entitlements/registry.js
   entitlementKey   String
   entitlementValue Json         // INT increment (e.g. 5000) or true (boolean)
-
   razorpayPlanId   String?
-
+  plans            SubscriptionPlan[] @relation("PlanAllowedAddOns")
   tenantAddOns     TenantAddOn[]
   payments         Payment[]
   invoices         Invoice[]
-
   createdAt        DateTime     @default(now())
-  updatedAt        DateTime     @updatedAt
 
   @@index([isActive])
   @@map("plan_add_ons")

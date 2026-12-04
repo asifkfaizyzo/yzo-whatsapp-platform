@@ -333,7 +333,7 @@ export const getSubscriptionDetailService = async (tenantId) => {
   if (!tenant) throw notFound();
 
 
-  const [sub, addOns, payments, invoices, settings] = await Promise.all([
+    const [sub, addOns, payments, invoices, settings] = await Promise.all([
     prisma.tenantSubscription.findUnique({ where: { tenantId }, select: SUB_DETAIL }),
     prisma.tenantAddOn.findMany({
       where: { tenantId },
@@ -349,6 +349,9 @@ export const getSubscriptionDetailService = async (tenantId) => {
             price: true,
             entitlementKey: true,
             entitlementValue: true,
+            plans: {
+              select: { id: true, name: true },
+            },
           },
         },
       },
@@ -395,8 +398,9 @@ export const getSubscriptionDetailService = async (tenantId) => {
   ]);
 
 
+
   // The detail view must survive an engine hiccup.
-  const [entitlements, usage] = await Promise.all([
+  const [entitlements, usage, availableAddOns] = await Promise.all([
     resolveAllEntitlements(tenantId).catch((e) => {
       logger.warn("[sradmin.subscriptions] resolveAllEntitlements failed", { error: e?.message });
       return null;
@@ -405,7 +409,30 @@ export const getSubscriptionDetailService = async (tenantId) => {
       logger.warn("[sradmin.subscriptions] getUsageSummary failed", { error: e?.message });
       return null;
     }),
+    sub?.planId
+      ? prisma.planAddOn.findMany({
+          where: {
+            isActive: true,
+            plans: { some: { id: sub.planId } },
+          },
+          select: {
+            id: true,
+            name: true,
+            key: true,
+            type: true,
+            billingCycle: true,
+            price: true,
+            entitlementKey: true,
+            entitlementValue: true,
+          },
+          orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+        }).catch((e) => {
+          logger.warn("[sradmin.subscriptions] availableAddOns query failed", { error: e?.message });
+          return [];
+        })
+      : Promise.resolve([]),
   ]);
+
 
 
   const subscription = {
@@ -421,11 +448,13 @@ export const getSubscriptionDetailService = async (tenantId) => {
   };
 
 
+
   return {
     tenant,
     subscription,
     effectiveGraceDays: sub?.gracePeriodDays ?? settings.defaultGraceDays,
     addOns,
+    availableAddOnsForPlan: availableAddOns || [],
     entitlements,
     usage,
     recentPayments: payments,
@@ -1262,15 +1291,18 @@ export const grantAddOnService = async (
   if (expires && expires <= now) throw invalid("expiresAt must be in the future");
 
 
+
   const out = await runInTx(async (tx) => {
     const tenant = await loadTenant(tx, tenantId);
     await lockSubscription(tx, tenantId);
+
 
 
     // Design §8.4: a grant needs an ACTIVE or TRIALING subscription.
     const cur = await tx.tenantSubscription.findUnique({
       where: { tenantId },
       select: {
+        planId: true,
         subscriptionStatus: true,
         planSource: true,
         planPeriodEnd: true,
@@ -1291,9 +1323,16 @@ export const grantAddOnService = async (
     }
 
 
-    const addOn = await tx.planAddOn.findUnique({ where: { id: addOnId } });
+
+    const addOn = await tx.planAddOn.findUnique({
+      where: { id: addOnId },
+      include: { plans: { select: { id: true, name: true } } },
+    });
     if (!addOn) throw notFound("Add-on");
     if (!addOn.isActive) throw conflict("ADDON_INACTIVE", `Add-on "${addOn.name}" is inactive.`);
+
+    const isPlanAddOn = Boolean(cur?.planId && addOn.plans?.some((p) => p.id === cur.planId));
+
 
 
     // One-time top-up: credits go straight into the perpetual pool (no TenantAddOn row).
@@ -1305,8 +1344,9 @@ export const grantAddOnService = async (
       }
       const amount = extractAddOnUnits(addOn) * quantity;
       const credits = await grantCredits(tenantId, addOn.entitlementKey, amount, tx);
-      return { kind: "TOPUP", tenant, addOn, amount, credits };
+      return { kind: "TOPUP", tenant, addOn, amount, credits, isPlanAddOn, tenantPlanId: cur?.planId ?? null };
     }
+
 
 
     const existing = await tx.tenantAddOn.findFirst({
@@ -1327,6 +1367,7 @@ export const grantAddOnService = async (
     }
 
 
+
     // setAddOnStatus needs an end date, so an "until revoked" grant is a direct row write.
     // The entitlement resolver treats a null expiresAt as running until revoked.
     const row = await tx.tenantAddOn.create({
@@ -1341,11 +1382,13 @@ export const grantAddOnService = async (
         grantedBy: String(actor.id),
       },
     });
-    return { kind: "RECURRING", tenant, addOn, row };
+    return { kind: "RECURRING", tenant, addOn, row, isPlanAddOn, tenantPlanId: cur?.planId ?? null };
   });
 
 
+
   const { kind, tenant, addOn } = out;
+
 
 
   await audit(
@@ -1366,14 +1409,17 @@ export const grantAddOnService = async (
       expiresAt: expires,
       creditsAdded: out.amount ?? null,
       creditPool: out.credits ?? null,
+      isPlanAddOn: out.isPlanAddOn,
+      tenantPlanId: out.tenantPlanId,
     },
   );
 
 
-  const addOnInfo = { id: addOn.id, name: addOn.name, key: addOn.key };
+
+  const addOnInfo = { id: addOn.id, name: addOn.name, key: addOn.key, isPlanAddOn: out.isPlanAddOn };
   return kind === "TOPUP"
-    ? { kind, addOn: addOnInfo, credits: out.credits }
-    : { kind, tenantAddOn: out.row, addOn: addOnInfo };
+    ? { kind, addOn: addOnInfo, credits: out.credits, isPlanAddOn: out.isPlanAddOn }
+    : { kind, tenantAddOn: out.row, addOn: addOnInfo, isPlanAddOn: out.isPlanAddOn };
 };
 
 

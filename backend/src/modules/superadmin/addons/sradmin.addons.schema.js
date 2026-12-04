@@ -45,6 +45,7 @@ export const createAddOnSchema = z.strictObject({
   entitlementValue: entitlementValueSchema,
   isActive: z.boolean().optional(),
   sortOrder: z.number().int().min(0).max(100000).optional(),
+  planIds: z.array(z.string().trim().min(1)).optional(),
 });
 
 // key, type, isActive and sortOrder are NOT updatable here (immutable / dedicated endpoints).
@@ -56,6 +57,7 @@ export const updateAddOnSchema = z
     price: priceSchema.optional(),
     entitlementKey: entitlementKeySchema.optional(),
     entitlementValue: entitlementValueSchema.optional(),
+    planIds: z.array(z.string().trim().min(1)).optional(),
   })
   .refine((obj) => Object.keys(obj).length > 0, {
     message: "At least one field is required",

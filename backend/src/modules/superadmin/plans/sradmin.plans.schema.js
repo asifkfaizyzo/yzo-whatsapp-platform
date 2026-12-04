@@ -111,6 +111,7 @@ const planFields = {
   hasTrial: z.boolean(),
   trialDays: z.number().int().min(1).max(365),
   entitlements: entitlementsSchema,
+  allowedAddOnIds: z.array(z.string().trim().min(1)).optional(),
 };
 
 
@@ -134,6 +135,7 @@ export const createPlanSchema = z
     hasTrial: planFields.hasTrial.optional(),
     trialDays: planFields.trialDays.optional(),
     entitlements: planFields.entitlements.optional(),
+    allowedAddOnIds: planFields.allowedAddOnIds,
   })
   .strict();
 

@@ -18,7 +18,23 @@ import {
 
 
 
-const COUNT_INCLUDE = { _count: { select: { tenantSubscriptions: true } } };
+const PLAN_INCLUDE = {
+  _count: { select: { tenantSubscriptions: true } },
+  allowedAddOns: {
+    select: {
+      id: true,
+      key: true,
+      name: true,
+      type: true,
+      billingCycle: true,
+      price: true,
+      isActive: true,
+      entitlementKey: true,
+      entitlementValue: true,
+    },
+    orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+  },
+};
 
 
 // Mandate states that still reference the plan's Razorpay plan.
@@ -231,7 +247,11 @@ function buildPlanChangeSet(before, after) {
   }
   if (Object.keys(entitlementChanges).length) changes.entitlements = entitlementChanges;
 
-
+  const beforeAddOns = (before.allowedAddOns || []).map((a) => a.id).sort();
+  const afterAddOns = (after.allowedAddOns || []).map((a) => a.id).sort();
+  if (stableStringify(beforeAddOns) !== stableStringify(afterAddOns)) {
+    changes.allowedAddOnIds = { from: beforeAddOns, to: afterAddOns };
+  }
 
   return changes;
 }
@@ -240,10 +260,11 @@ function buildPlanChangeSet(before, after) {
 
 function serializePlan(plan, activeSubscribers = 0, usage = null) {
   // trialRequiresCard is no longer part of the admin API (every trial is cardless) [D33].
-  const { _count, trialRequiresCard, ...rest } = plan;
+  const { _count, trialRequiresCard, allowedAddOns, ...rest } = plan;
   const stored = isPlainObject(plan.entitlements) ? plan.entitlements : {};
   const out = {
     ...rest,
+    allowedAddOns: allowedAddOns ?? [],
     statusLabel: PLAN_STATUS_LABELS[plan.status] ?? plan.status,
     // What the engine will actually resolve for this plan (stored values over registry defaults)
     resolvedEntitlements: { ...getDefaultEntitlements(), ...stored },
@@ -272,7 +293,10 @@ function serializePlan(plan, activeSubscribers = 0, usage = null) {
 
 
 async function findPlanOrThrow(id, db = prisma) {
-  const plan = await db.subscriptionPlan.findUnique({ where: { id } });
+  const plan = await db.subscriptionPlan.findUnique({
+    where: { id },
+    include: PLAN_INCLUDE,
+  });
   if (!plan) throw refuse(404, "PLAN_NOT_FOUND", "Plan not found");
   return plan;
 }
@@ -378,7 +402,7 @@ export const listPlansService = async (filters = {}) => {
   const plans = await prisma.subscriptionPlan.findMany({
     where,
     orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
-    include: COUNT_INCLUDE,
+    include: PLAN_INCLUDE,
   });
 
 
@@ -406,7 +430,7 @@ export const listPlansService = async (filters = {}) => {
 export const getPlanByIdService = async (id) => {
   const plan = await prisma.subscriptionPlan.findUnique({
     where: { id },
-    include: COUNT_INCLUDE,
+    include: PLAN_INCLUDE,
   });
   if (!plan) throw refuse(404, "PLAN_NOT_FOUND", "Plan not found");
 
@@ -457,10 +481,20 @@ export const createPlanService = async (input) => {
   assertPlanRules(data);
   assertOfferInFuture(data.offerValidUntil);
 
-
+  if (input.allowedAddOnIds?.length) {
+    const count = await prisma.planAddOn.count({
+      where: { id: { in: input.allowedAddOnIds } },
+    });
+    if (count !== input.allowedAddOnIds.length) {
+      throw refuse(404, "ADDON_NOT_FOUND", "One or more add-on IDs do not exist");
+    }
+    data.allowedAddOns = {
+      connect: input.allowedAddOnIds.map((id) => ({ id })),
+    };
+  }
 
   try {
-    const plan = await prisma.subscriptionPlan.create({ data, include: COUNT_INCLUDE });
+    const plan = await prisma.subscriptionPlan.create({ data, include: PLAN_INCLUDE });
     return serializePlan(plan, 0);
   } catch (error) {
     return rethrowPrisma(error);
@@ -481,8 +515,21 @@ export const updatePlanService = async (id, input) => {
 
 
   const data = { ...input };
+  delete data.allowedAddOnIds;
 
-
+  if (input.allowedAddOnIds !== undefined) {
+    if (input.allowedAddOnIds.length > 0) {
+      const count = await prisma.planAddOn.count({
+        where: { id: { in: input.allowedAddOnIds } },
+      });
+      if (count !== input.allowedAddOnIds.length) {
+        throw refuse(404, "ADDON_NOT_FOUND", "One or more add-on IDs do not exist");
+      }
+    }
+    data.allowedAddOns = {
+      set: input.allowedAddOnIds.map((id) => ({ id })),
+    };
+  }
 
   // Edit lock: an EXISTING cycle price, or the entitlements, may change only while nothing
   // depends on the plan. Adding a price for a cycle that had none is always allowed.
@@ -542,7 +589,7 @@ export const updatePlanService = async (id, input) => {
 
 
       // PL7: a rename does NOT rewrite subscription snapshots.
-      return tx.subscriptionPlan.update({ where: { id }, data, include: COUNT_INCLUDE });
+      return tx.subscriptionPlan.update({ where: { id }, data, include: PLAN_INCLUDE });
     });
 
 
@@ -585,7 +632,7 @@ export const togglePlanStatusService = async (id) => {
   const updated = await prisma.subscriptionPlan.update({
     where: { id },
     data: { status: nextStatus },
-    include: COUNT_INCLUDE,
+    include: PLAN_INCLUDE,
   });
 
 
@@ -639,7 +686,7 @@ export const archivePlanService = async (id, { actorId = null } = {}) => {
     const plan = await tx.subscriptionPlan.update({
       where: { id },
       data: { status: "ARCHIVED", archivedAt: now, archivedBy: actorId },
-      include: COUNT_INCLUDE,
+      include: PLAN_INCLUDE,
     });
 
 

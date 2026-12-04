@@ -138,19 +138,26 @@ async function auditSafe(tenantId, meta, payload) {
  */
 export async function listAvailableAddOnsService(tenantId) {
   const now = new Date();
-  const [tenant, gstConfig, addOns] = await Promise.all([
+  const [tenant, gstConfig] = await Promise.all([
     prisma.tenant.findUnique({
       where: { id: tenantId },
       include: { subscription: true },
     }),
     getGSTConfig(),
-    prisma.planAddOn.findMany({
-      where: { isActive: true },
-      orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
-    }),
   ]);
 
   if (!tenant) throw new HttpError(404, "Tenant not found", "TENANT_NOT_FOUND");
+
+  const planId = tenant.subscription?.planId;
+  const addOns = planId
+    ? await prisma.planAddOn.findMany({
+        where: {
+          isActive: true,
+          plans: { some: { id: planId } },
+        },
+        orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+      })
+    : [];
 
   const refusal = addOnPurchaseRefusal(tenant, now);
 
@@ -247,9 +254,24 @@ export async function purchaseAddOnService(tenantId, { addOnId, quantity = 1, au
   const refusal = addOnPurchaseRefusal(tenant, now);
   if (refusal) throw new HttpError(refusal.status, refusal.message, refusal.code);
 
-  const addOn = await prisma.planAddOn.findUnique({ where: { id: addOnId } });
+  const addOn = await prisma.planAddOn.findUnique({
+    where: { id: addOnId },
+    include: { plans: { select: { id: true } } },
+  });
   if (!addOn || !addOn.isActive) {
     throw new HttpError(404, "Add-on not found or no longer available", "ADDON_NOT_FOUND");
+  }
+
+  const activePlanId = tenant.subscription?.planId;
+  const isLinkedToPlan = Boolean(
+    activePlanId && addOn.plans?.some((p) => p.id === activePlanId),
+  );
+  if (!isLinkedToPlan) {
+    throw new HttpError(
+      403,
+      "This add-on is not available for your current subscription plan",
+      "ADDON_NOT_AVAILABLE_FOR_PLAN",
+    );
   }
 
   const topUp = isTopUp(addOn);
