@@ -50,7 +50,9 @@ router.get("/check-username", async (req, res, next) => {
     return res.status(200).json({
       success: true,
       data: { available: Boolean(available), username: clean },
-      message: available ? "Username is available" : "Username is already taken",
+      message: available
+        ? "Username is available"
+        : "Username is already taken",
     });
   } catch (err) {
     next(err);
@@ -92,7 +94,6 @@ router.patch("/:id/unblock", unblockTenant);
 // Sessions (B7): live sessions of the owner and agents, and per-person force logout
 router.get("/:id/sessions", listSessions);
 router.post("/:id/force-logout", forceLogout);
-
 
 // Delete pipeline (B4d)
 router.delete("/:id", deleteTenant);

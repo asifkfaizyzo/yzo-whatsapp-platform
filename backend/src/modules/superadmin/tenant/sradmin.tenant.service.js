@@ -100,16 +100,67 @@ const AGENT_SELECT = {
   tempPasswordExpiresAt: true,
 };
 
+// Read-only integration summaries. Only non-sensitive config/health fields —
+// never tokens, app secrets or webhook secrets.
+const INTEGRATIONS_WHATSAPP_SELECT = {
+  whatsappPhoneId: true,
+  whatsappWabaId: true,
+  whatsappCatalogId: true,
+};
+
+const INTEGRATIONS_SOCIAL_SELECT = {
+  facebookPageId: true,
+  facebookPageName: true,
+  instagramAccountId: true,
+  instagramUsername: true,
+};
+
+const INTEGRATIONS_ZOHO_SELECT = {
+  zohoAccountId: true,
+  zohoDataCenter: true,
+  zohoApiDomain: true,
+  zohoAccountEmail: true,
+  zohoConnectionStatus: true,
+  zohoConnectedAt: true,
+  zohoTokenExpiresAt: true,
+  zohoScopes: true,
+};
+
+// Merchant gateway health surfaced alongside the subscription (Razorpay).
+const MERCHANT_GATEWAY_SELECT = {
+  razorpayAuthType: true,
+  razorpayAccountStatus: true,
+  razorpayKycStatus: true,
+  razorpayKeyId: true, // presence only; shaped to a boolean below, never returned raw
+  enableOnlinePayment: true,
+  enableCod: true,
+  defaultCurrency: true,
+  paymentLinkExpiryMins: true,
+  autoConfirmOnPayment: true,
+};
+
 const TENANT_DETAIL_SELECT = {
   ...TENANT_BASE_SELECT,
   companySize: true,
+  industry: true,
+  websiteUrl: true,
+  address: true,
+  country: true,
+  useCase: true,
+  timezone: true,
+  updatedAt: true,
   staleWarningSentAt: true,
   blockedBy: true,
   lastUnblockedAt: true,
   deletedBy: true,
   passwordChangedAt: true,
   tempPasswordEnc: true, // only used to compute revealAvailable; never returned
-  subscription: { select: DETAIL_SUBSCRIPTION_SELECT },
+  whatsapp: { select: INTEGRATIONS_WHATSAPP_SELECT },
+  social: { select: INTEGRATIONS_SOCIAL_SELECT },
+  zoho: { select: INTEGRATIONS_ZOHO_SELECT },
+  subscription: {
+    select: { ...DETAIL_SUBSCRIPTION_SELECT, ...MERCHANT_GATEWAY_SELECT },
+  },
   users: {
     where: { deletedAt: null },
     orderBy: { createdAt: "desc" },
@@ -378,6 +429,15 @@ const shapeTenant = (t, now, { detail = false } = {}) => {
   }
 
   out.company = { companySize: t.companySize ?? null };
+  out.profile = {
+    industry: t.industry ?? null,
+    websiteUrl: t.websiteUrl ?? null,
+    address: t.address ?? null,
+    country: t.country ?? null,
+    useCase: t.useCase ?? null,
+    timezone: t.timezone ?? null,
+  };
+  out.updatedAt = t.updatedAt ?? null;
   out.onboarding.staleWarningSentAt = t.staleWarningSentAt;
   out.account.blockedBy = t.blockedBy;
   out.account.lastUnblockedAt = t.lastUnblockedAt;
@@ -389,6 +449,62 @@ const shapeTenant = (t, now, { detail = false } = {}) => {
   out.subscription.dataDeletionDate = sub?.dataDeletionDate ?? null;
   out.subscription.graceDebtDays = sub?.graceDebtDays ?? 0;
   out.subscription.customLimitsOverride = sub?.customLimitsOverride ?? {};
+
+  // Read-only integration summaries (never tokens or app secrets).
+  // Relations may arrive as a single object or (defensively) as an array.
+  const waRow = Array.isArray(t.whatsapp) ? (t.whatsapp[0] ?? null) : (t.whatsapp ?? null);
+  const socialRow = Array.isArray(t.social) ? (t.social[0] ?? null) : (t.social ?? null);
+  const zohoRow = Array.isArray(t.zoho) ? (t.zoho[0] ?? null) : (t.zoho ?? null);
+
+    out.integrations = {
+    whatsapp: waRow
+      ? {
+          whatsappPhoneId: waRow.whatsappPhoneId ?? null,
+          whatsappWabaId: waRow.whatsappWabaId ?? null,
+          whatsappCatalogId: waRow.whatsappCatalogId ?? null,
+          isLive: Boolean(waRow.whatsappPhoneId && waRow.whatsappWabaId),
+          status: Boolean(waRow.whatsappPhoneId && waRow.whatsappWabaId) ? 'CONNECTED' : 'NOT_CONFIGURED',
+        }
+      : null,
+    social: socialRow
+      ? {
+          facebookPageId: socialRow.facebookPageId ?? null,
+          facebookPageName: socialRow.facebookPageName ?? null,
+          instagramAccountId: socialRow.instagramAccountId ?? null,
+          instagramUsername: socialRow.instagramUsername ?? null,
+          pageId: socialRow.facebookPageId ?? null,
+          pageName: socialRow.facebookPageName ?? null,
+          isInstagramLinked: Boolean(socialRow.instagramAccountId || socialRow.instagramUsername),
+          status: Boolean(socialRow.facebookPageId || socialRow.instagramAccountId) ? 'CONNECTED' : 'DISCONNECTED',
+        }
+      : null,
+    zoho: zohoRow
+      ? {
+          zohoAccountId: zohoRow.zohoAccountId ?? null,
+          zohoDataCenter: zohoRow.zohoDataCenter ?? null,
+          zohoApiDomain: zohoRow.zohoApiDomain ?? null,
+          zohoAccountEmail: zohoRow.zohoAccountEmail ?? null,
+          zohoConnectionStatus: zohoRow.zohoConnectionStatus ?? 'DISCONNECTED',
+          zohoConnectedAt: zohoRow.zohoConnectedAt ?? null,
+          zohoScopes: zohoRow.zohoScopes ?? null,
+          isConnected: zohoRow.zohoConnectionStatus === 'CONNECTED',
+          syncHealth: zohoRow.zohoConnectionStatus === 'CONNECTED' ? 'HEALTHY' : 'DISCONNECTED',
+        }
+      : null,
+    merchantGateway: sub
+      ? {
+          authType: sub.razorpayAuthType ?? null,
+          accountStatus: sub.razorpayAccountStatus ?? null,
+          kycStatus: sub.razorpayKycStatus ?? null,
+          hasKeys: !!sub.razorpayKeyId,
+          enableOnlinePayment: sub.enableOnlinePayment ?? false,
+          enableCod: sub.enableCod ?? false,
+          defaultCurrency: sub.defaultCurrency ?? null,
+          paymentLinkExpiryMins: sub.paymentLinkExpiryMins ?? null,
+          autoConfirmOnPayment: sub.autoConfirmOnPayment ?? false,
+        }
+      : null,
+  };
   return out;
 };
 

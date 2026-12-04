@@ -222,3 +222,31 @@ export const suggestTenantUsername = async (params = {}) => {
     };
   }
 };
+
+// GET /sradmin/superadmin/audit-logs?tenantId=... (returns { logs, pagination })
+export const getTenantAuditLogs = async (tenantId, params = {}) => {
+  try {
+    const res = await api.get('/superadmin/audit-logs', {
+      params: cleanParams({ ...params, tenantId }),
+    });
+    return { success: true, data: res.data.data };
+  } catch (err) {
+    return {
+      success: false,
+      message: err.response?.data?.message || 'Failed to fetch tenant activity logs',
+    };
+  }
+};
+
+// GET /sradmin/addons (returns { addOns, total })
+export const getAddOnsCatalog = async (params = {}) => {
+  try {
+    const res = await api.get('/addons', { params: cleanParams(params) });
+    return { success: true, data: res.data.data };
+  } catch (err) {
+    return {
+      success: false,
+      message: err.response?.data?.message || 'Failed to fetch add-on catalog',
+    };
+  }
+};

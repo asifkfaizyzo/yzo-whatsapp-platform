@@ -1089,6 +1089,7 @@ export const PlanFormModal = ({
 
               {activeTab === 'BASIC' ? (
                 <button
+                  key="next-step"
                   type="button"
                   onClick={handleNextStep}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#125FE2] hover:bg-[#0f4fc0] text-white text-xs font-bold shadow-sm transition-all"
@@ -1098,6 +1099,7 @@ export const PlanFormModal = ({
                 </button>
               ) : (
                 <button
+                  key="submit-plan"
                   type="submit"
                   disabled={loading}
                   className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-[#125FE2] hover:bg-[#0f4fc0] text-white text-xs font-bold shadow-sm transition-all disabled:opacity-60"

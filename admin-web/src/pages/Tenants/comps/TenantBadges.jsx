@@ -1,6 +1,7 @@
 // admin-web/src/pages/Tenants/comps/TenantBadges.jsx (do not remove this comment)
 import React from 'react';
-import { Repeat } from 'lucide-react';
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
+import { faSyncAlt } from '@fortawesome/free-solid-svg-icons';
 import { TABLE_CONFIG } from '../../../config/tableConfig';
 import {
   ACCOUNT_STATUS_META,
@@ -12,6 +13,11 @@ import {
 
 const { badges } = TABLE_CONFIG.styles;
 
+/**
+ * ToneBadge now accepts a FontAwesome icon definition (object) via `icon`.
+ * A classic component (function) is still accepted so any not-yet-migrated
+ * caller keeps rendering while the lucide-react phase-out is in progress.
+ */
 export const ToneBadge = ({
   tone = 'slate',
   dot = true,
@@ -22,10 +28,16 @@ export const ToneBadge = ({
   const toneClass = badges.tones[tone] || badges.tones.slate;
   const dotClass = badges.dots[tone] || badges.dots.slate;
 
+  const isFontAwesomeIcon = Icon && typeof Icon === 'object';
+  const isComponentIcon = typeof Icon === 'function';
+
   return (
     <span className={`${badges.base} ${toneClass} ${className}`.trim()}>
       {dot && <span className={`${badges.dot} ${dotClass}`} />}
-      {Icon && <Icon size={11} className="flex-shrink-0" />}
+      {isComponentIcon && <Icon size={11} className="flex-shrink-0" />}
+      {isFontAwesomeIcon && (
+        <FontAwesomeIcon icon={Icon} className="flex-shrink-0 text-[10px]" />
+      )}
       <span>{children}</span>
     </span>
   );
@@ -58,7 +70,7 @@ export const AutoPayBadge = ({ status }) => {
   const key = (status || 'NOT_APPLICABLE').toUpperCase();
   const meta = AUTOPAY_STATUS_META[key] || { label: key, tone: 'slate' };
   return (
-    <ToneBadge tone={meta.tone} dot={false} icon={Repeat}>
+    <ToneBadge tone={meta.tone} dot={false} icon={faSyncAlt}>
       {meta.label}
     </ToneBadge>
   );
@@ -102,7 +114,7 @@ export const PlanBadge = ({ subscription, autopayStatus }) => {
               badges.tones[autopayMeta.tone] || badges.tones.slate
             }`}
           >
-            <Repeat size={10} />
+            <FontAwesomeIcon icon={faSyncAlt} className="text-[9px]" />
             <span>{autopayMeta.label.replace('AutoPay ', '')}</span>
           </span>
         )}
