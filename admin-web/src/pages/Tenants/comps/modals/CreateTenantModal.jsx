@@ -67,8 +67,7 @@ const INITIAL_FORM_DATA = {
   sendWelcomeEmail: true,
 };
 
-// Derives the automatic username from the owner names, falling back to the
-// email prefix. Never pads with random numbers.
+// Derives the automatic username from the owner names, falling back to the email prefix.
 const deriveUsername = ({ firstName, lastName, email }) => {
   const clean = (str) =>
     (str || '')
@@ -100,13 +99,11 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
   const [activeTab, setActiveTab] = useState('organization');
   const [formData, setFormData] = useState(INITIAL_FORM_DATA);
 
-  // False while the username is auto-filled from names/email;
-  // becomes true the moment the admin edits the username directly.
+  // False while username is auto-filled; becomes true once manually edited
   const [isUsernameManual, setIsUsernameManual] = useState(false);
   const [usernameStatus, setUsernameStatus] = useState('idle');
   const [usernameSuggestions, setUsernameSuggestions] = useState([]);
   const [isSuggesting, setIsSuggesting] = useState(false);
-
 
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -163,7 +160,6 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, isSubmitting, createdResult]);
 
-
   const fetchSuggestions = async (fn, ln, em) => {
     const firstName = (fn !== undefined ? fn : formData.firstName).trim();
     const lastName = (ln !== undefined ? ln : formData.lastName).trim();
@@ -171,15 +167,19 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
     if (!firstName && !lastName && !email) return;
 
     setIsSuggesting(true);
-    const res = await suggestTenantUsername({ firstName, lastName, email });
-    setIsSuggesting(false);
-    if (res.success && Array.isArray(res.data?.suggestions)) {
-      setUsernameSuggestions(res.data.suggestions);
+    try {
+      const res = await suggestTenantUsername({ firstName, lastName, email });
+      if (res.success && Array.isArray(res.data?.suggestions)) {
+        setUsernameSuggestions(res.data.suggestions);
+      }
+    } catch {
+      // Ignore suggestion fetch failures gracefully
+    } finally {
+      setIsSuggesting(false);
     }
   };
 
-
-  // Live database-backed availability check with debounce (must precede early return)
+  // Live database-backed availability check with debounce
   useEffect(() => {
     if (!isOpen) return;
     const clean = (formData.username || '').trim();
@@ -194,15 +194,19 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
 
     setUsernameStatus('checking');
     const timer = setTimeout(async () => {
-      const res = await checkTenantUsername(clean);
-      if (res.success) {
-        if (res.data?.available) {
-          setUsernameStatus('available');
+      try {
+        const res = await checkTenantUsername(clean);
+        if (res.success) {
+          if (res.data?.available) {
+            setUsernameStatus('available');
+          } else {
+            setUsernameStatus('taken');
+            fetchSuggestions(formData.firstName, formData.lastName, formData.email);
+          }
         } else {
-          setUsernameStatus('taken');
-          fetchSuggestions(formData.firstName, formData.lastName, formData.email);
+          setUsernameStatus('idle');
         }
-      } else {
+      } catch {
         setUsernameStatus('idle');
       }
     }, 400);
@@ -210,13 +214,12 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
     return () => clearTimeout(timer);
   }, [formData.username, isOpen]);
 
-
   if (!isOpen) return null;
 
   const handleInputChange = (field, value) => {
     setFormData((prev) => {
       const next = { ...prev, [field]: value };
-      // Live username auto-fill until the admin edits the username directly.
+      // Live username auto-fill until the admin edits the username directly
       if (
         !isUsernameManual &&
         (field === 'firstName' || field === 'lastName' || field === 'email')
@@ -228,18 +231,17 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
     if (errorMessage) setErrorMessage('');
   };
 
-  // Names: digits stripped live, capped at 30 characters.
+  // Names: digits stripped live, capped at 30 characters
   const handleNameChange = (field, value) => {
     handleInputChange(field, value.replace(/[0-9]/g, '').slice(0, 30));
   };
 
-  // Phone: digits only, capped at 10 digits (dial code is a separate badge).
+  // Phone: digits only, capped at 10 digits
   const handlePhoneChange = (value) => {
     handleInputChange('phone', value.replace(/\D/g, '').slice(0, 10));
   };
 
-  // Username: lowercase, valid charset only, capped at 25 characters.
-  // Clearing the field completely returns it to automatic mode.
+  // Username: lowercase, valid charset only, capped at 25 characters
   const handleUsernameChange = (value) => {
     const filtered = value
       .toLowerCase()
@@ -250,8 +252,7 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
     if (errorMessage) setErrorMessage('');
   };
 
-
-  // Auto-prefix https:// once the admin leaves the website field.
+  // Auto-prefix https:// on blur
   const handleWebsiteBlur = () => {
     const normalized = normalizeWebsiteUrl(formData.websiteUrl);
     if (normalized !== formData.websiteUrl) {
@@ -259,29 +260,33 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
     }
   };
 
-
   const handleAutoSuggestUsername = async () => {
     setIsUsernameManual(false);
     setIsSuggesting(true);
-    const res = await suggestTenantUsername({
-      firstName: formData.firstName.trim(),
-      lastName: formData.lastName.trim(),
-      email: formData.email.trim(),
-    });
-    setIsSuggesting(false);
+    try {
+      const res = await suggestTenantUsername({
+        firstName: formData.firstName.trim(),
+        lastName: formData.lastName.trim(),
+        email: formData.email.trim(),
+      });
 
-    if (res.success && Array.isArray(res.data?.suggestions) && res.data.suggestions.length > 0) {
-      const topSuggestion = res.data.suggestions[0];
-      setFormData((prev) => ({ ...prev, username: topSuggestion }));
-      setUsernameSuggestions(res.data.suggestions);
-      setUsernameStatus('available');
-    } else {
+      if (res.success && Array.isArray(res.data?.suggestions) && res.data.suggestions.length > 0) {
+        const topSuggestion = res.data.suggestions[0];
+        setFormData((prev) => ({ ...prev, username: topSuggestion }));
+        setUsernameSuggestions(res.data.suggestions);
+        setUsernameStatus('available');
+      } else {
+        const fallback = deriveUsername(formData);
+        setFormData((prev) => ({ ...prev, username: fallback }));
+      }
+    } catch {
       const fallback = deriveUsername(formData);
       setFormData((prev) => ({ ...prev, username: fallback }));
+    } finally {
+      setIsSuggesting(false);
     }
     if (errorMessage) setErrorMessage('');
   };
-
 
   const handleSelectSuggestion = (suggestion) => {
     setIsUsernameManual(true);
@@ -355,8 +360,6 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
     }
   };
 
-  // Enter inside Organization-tab text fields advances to step 2 instead of
-  // submitting the form and surfacing Administrator-tab validation errors.
   const handleEnterAdvance = (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -472,49 +475,49 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
           className="relative z-10 bg-white rounded-2xl border border-slate-200/80 shadow-[0_24px_60px_-15px_rgba(15,23,42,0.18)] w-full max-w-2xl h-[620px] max-h-[88vh] min-h-[480px] shrink-0 flex flex-col overflow-hidden"
           onClick={(e) => e.stopPropagation()}
         >
-          {/* Header */}
-          <div className="px-6 pt-5 pb-4 bg-white flex items-start justify-between gap-4 shrink-0">
-            <div className="flex items-center gap-3 min-w-0">
-              <div
-                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
-                  createdResult
-                    ? 'bg-emerald-50 border-emerald-200/80 text-emerald-600'
-                    : 'bg-[#125FE2]/10 border-[#125FE2]/20 text-[#125FE2]'
-                }`}
+          {/* Modal Header */}
+          <div className="px-6 pt-5 pb-3.5 bg-white border-b border-slate-200/80 shrink-0 space-y-3.5">
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex items-center gap-3 min-w-0">
+                <div
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
+                    createdResult
+                      ? 'bg-emerald-50 border-emerald-200/80 text-emerald-600'
+                      : 'bg-[#125FE2]/10 border-[#125FE2]/20 text-[#125FE2]'
+                  }`}
+                >
+                  {createdResult ? (
+                    <ShieldCheck size={20} />
+                  ) : (
+                    <Building2 size={20} />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-base font-bold text-slate-900 tracking-tight truncate">
+                    {createdResult
+                      ? 'Tenant Workspace Provisioned'
+                      : 'Create New Tenant'}
+                  </h2>
+                  <p className="text-xs text-slate-500 truncate mt-0.5">
+                    {createdResult
+                      ? 'Save and share the initial sign-in credentials below.'
+                      : 'Configure organization profile and primary administrator access.'}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={createdResult ? handleFinish : handleClose}
+                disabled={isSubmitting}
+                className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0 disabled:opacity-40"
               >
-                {createdResult ? (
-                  <ShieldCheck size={20} />
-                ) : (
-                  <Building2 size={20} />
-                )}
-              </div>
-              <div className="min-w-0">
-                <h2 className="text-base font-bold text-slate-900 tracking-tight truncate">
-                  {createdResult
-                    ? 'Tenant Workspace Provisioned'
-                    : 'Create New Tenant'}
-                </h2>
-                <p className="text-xs text-slate-500 truncate mt-0.5">
-                  {createdResult
-                    ? 'Save and share the initial sign-in credentials below.'
-                    : 'Configure organization profile and primary administrator access.'}
-                </p>
-              </div>
+                <X size={18} />
+              </button>
             </div>
 
-            <button
-              type="button"
-              onClick={createdResult ? handleFinish : handleClose}
-              disabled={isSubmitting}
-              className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0 disabled:opacity-40"
-            >
-              <X size={18} />
-            </button>
-          </div>
-
-          {/* Recessed Dock-Style Step / Tab Bar */}
-          {!createdResult && (
-            <div className="px-6 pb-3 bg-white border-b border-slate-200/80 shrink-0">
+            {/* Recessed Dock-Style Step / Tab Bar */}
+            {!createdResult && (
               <div className="flex items-center gap-1 p-1 rounded-xl bg-[#F4F7FB] border border-slate-200/70">
                 {TABS.map((tab) => {
                   const Icon = tab.icon;
@@ -532,7 +535,7 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
                         setErrorMessage('');
                         setActiveTab(tab.key);
                       }}
-                      className={`relative flex-1 py-2 px-3 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-2 whitespace-nowrap transition-colors focus:outline-none ${
+                      className={`relative flex-1 py-2 px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap transition-colors focus:outline-none select-none ${
                         isActive
                           ? 'text-white'
                           : 'text-slate-500 hover:text-slate-800 hover:bg-white/60'
@@ -556,11 +559,11 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
                       {showCompletedCheck ? (
                         <CheckCircle2
                           size={13}
-                          className="relative z-10 text-emerald-600 shrink-0"
+                          className="relative z-10 text-emerald-300 shrink-0"
                         />
                       ) : (
                         <span
-                          className={`relative z-10 px-1.5 py-0.2 rounded text-[10px] font-semibold tnum ${
+                          className={`relative z-10 px-1.5 py-0.5 rounded text-[10px] font-semibold tnum ${
                             isActive
                               ? 'bg-white/20 text-white'
                               : 'bg-slate-200/75 text-slate-500'
@@ -573,8 +576,8 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
                   );
                 })}
               </div>
-            </div>
-          )}
+            )}
+          </div>
 
           {/* Scrollable Body (Stable Gutter) */}
           <div
@@ -599,26 +602,29 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
                 </div>
 
                 {/* Summary Card */}
-                <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 space-y-3 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
-                  <h4 className="text-xs font-semibold text-slate-800">
-                    Workspace & Administrator Summary
+                <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
+                  <h4 className="text-xs font-semibold text-slate-800 flex items-center gap-2">
+                    <ShieldCheck size={14} className="text-emerald-600" />
+                    <span>Workspace &amp; Administrator Summary</span>
                   </h4>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <div className="p-3 rounded-xl bg-[#F8FAFC] border border-slate-200/60">
-                      <span className="text-[11px] text-slate-400 font-medium block">
+                    <div className="p-3 rounded-xl bg-[#F8FAFC] border border-slate-200/60 flex flex-col gap-1">
+                      <span className="text-[11px] text-slate-500 font-medium flex items-center gap-1.5">
+                        <Building2 size={12} className="text-[#125FE2]" />
                         Workspace Name
                       </span>
-                      <span className="text-xs font-semibold text-slate-800 mt-0.5 block truncate">
+                      <span className="text-xs font-semibold text-slate-800 block truncate">
                         {createdResult.tenant?.tenantName || '—'}
                       </span>
                     </div>
 
-                    <div className="p-3 rounded-xl bg-[#F8FAFC] border border-slate-200/60">
-                      <span className="text-[11px] text-slate-400 font-medium block">
+                    <div className="p-3 rounded-xl bg-[#F8FAFC] border border-slate-200/60 flex flex-col gap-1">
+                      <span className="text-[11px] text-slate-500 font-medium flex items-center gap-1.5">
+                        <User size={12} className="text-[#125FE2]" />
                         Administrator
                       </span>
-                      <span className="text-xs font-semibold text-slate-800 mt-0.5 block truncate">
+                      <span className="text-xs font-semibold text-slate-800 block truncate">
                         {[
                           createdResult.tenant?.firstName,
                           createdResult.tenant?.lastName,
@@ -628,11 +634,12 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
                       </span>
                     </div>
 
-                    <div className="p-3 rounded-xl bg-[#F8FAFC] border border-slate-200/60">
-                      <span className="text-[11px] text-slate-400 font-medium block">
-                        Username & Email
+                    <div className="p-3 rounded-xl bg-[#F8FAFC] border border-slate-200/60 flex flex-col gap-1">
+                      <span className="text-[11px] text-slate-500 font-medium flex items-center gap-1.5">
+                        <AtSign size={12} className="text-[#125FE2]" />
+                        Username &amp; Email
                       </span>
-                      <span className="text-xs font-medium text-slate-800 mt-0.5 block truncate">
+                      <span className="text-xs font-medium text-slate-800 block truncate">
                         <span className="font-mono text-[#125FE2] font-semibold">
                           @{createdResult.tenant?.username}
                         </span>{' '}
@@ -640,11 +647,12 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
                       </span>
                     </div>
 
-                    <div className="p-3 rounded-xl bg-[#F8FAFC] border border-slate-200/60">
-                      <span className="text-[11px] text-slate-400 font-medium block">
-                        Region & Phone
+                    <div className="p-3 rounded-xl bg-[#F8FAFC] border border-slate-200/60 flex flex-col gap-1">
+                      <span className="text-[11px] text-slate-500 font-medium flex items-center gap-1.5">
+                        <Globe size={12} className="text-[#125FE2]" />
+                        Region &amp; Phone
                       </span>
-                      <span className="text-xs font-medium text-slate-800 mt-0.5 block truncate tnum">
+                      <span className="text-xs font-medium text-slate-800 block truncate tnum">
                         {createdResult.tenant?.country} ({createdResult.tenant?.phone})
                       </span>
                     </div>
@@ -656,7 +664,7 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
                       Temporary Initial Password
                     </span>
                     <div className="flex items-center gap-2">
-                      <div className="flex-1 h-10 bg-[#F8FAFC] border border-slate-200/80 rounded-xl px-3.5 flex items-center font-mono text-sm font-semibold text-slate-900 select-all overflow-x-auto">
+                      <div className="flex-1 h-10 bg-[#F8FAFC] border border-slate-200/80 rounded-xl px-3.5 flex items-center font-mono text-xs font-semibold text-slate-900 select-all overflow-x-auto">
                         {createdResult.credentials?.tempPassword ||
                           createdResult.credentials?.temporaryPassword ||
                           '(Specified by Administrator)'}
@@ -706,8 +714,9 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
                     {/* Required Core Workspace Card */}
                     <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
                       <div className="flex items-center justify-between">
-                        <h4 className="text-xs font-semibold text-slate-800">
-                          Workspace Identity & Region
+                        <h4 className="text-xs font-semibold text-slate-800 flex items-center gap-2">
+                          <Building2 size={14} className="text-[#125FE2]" />
+                          <span>Workspace Identity &amp; Region</span>
                         </h4>
                         <span className="text-[11px] text-slate-400">
                           Required fields <span className="text-rose-500">*</span>
@@ -715,7 +724,7 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
                       </div>
 
                       <div>
-                        <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                           Workspace / Organization Name{' '}
                           <span className="text-rose-500">*</span>
                         </label>
@@ -733,7 +742,7 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
                             }
                             onKeyDown={handleEnterAdvance}
                             placeholder="e.g. Reliance Retail or Apex Technologies"
-                            className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
+                            className="w-full h-10 pl-9 pr-3 text-xs bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#125FE2]/20 focus:border-[#125FE2] transition-all"
                           />
                         </div>
                       </div>
@@ -769,8 +778,9 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
                     {/* Optional Profile Card */}
                     <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
                       <div className="flex items-center justify-between">
-                        <h4 className="text-xs font-semibold text-slate-800">
-                          Organization Profile
+                        <h4 className="text-xs font-semibold text-slate-800 flex items-center gap-2">
+                          <Briefcase size={14} className="text-[#125FE2]" />
+                          <span>Organization Profile</span>
                         </h4>
                         <span className="text-[11px] text-slate-400">
                           Optional metadata
@@ -779,7 +789,7 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                         <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                             Industry{' '}
                             <span className="text-slate-400 font-normal">
                               (Optional)
@@ -798,7 +808,7 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
                               }
                               onKeyDown={handleEnterAdvance}
                               placeholder="e.g. Healthcare, FinTech"
-                              className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
+                              className="w-full h-10 pl-9 pr-3 text-xs bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#125FE2]/20 focus:border-[#125FE2] transition-all"
                             />
                           </div>
                         </div>
@@ -819,7 +829,7 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                         <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                             Website URL{' '}
                             <span className="text-slate-400 font-normal">
                               (Optional)
@@ -839,7 +849,7 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
                               onBlur={handleWebsiteBlur}
                               onKeyDown={handleEnterAdvance}
                               placeholder="example.com"
-                              className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
+                              className="w-full h-10 pl-9 pr-3 text-xs bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#125FE2]/20 focus:border-[#125FE2] transition-all"
                             />
                           </div>
                           <span className="text-[11px] text-slate-400 mt-1 block">
@@ -848,7 +858,7 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
                         </div>
 
                         <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                             Primary Use Case{' '}
                             <span className="text-slate-400 font-normal">
                               (Optional)
@@ -867,14 +877,14 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
                               }
                               onKeyDown={handleEnterAdvance}
                               placeholder="e.g. Customer Support Automation"
-                              className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
+                              className="w-full h-10 pl-9 pr-3 text-xs bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#125FE2]/20 focus:border-[#125FE2] transition-all"
                             />
                           </div>
                         </div>
                       </div>
 
                       <div>
-                        <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                           Physical Address{' '}
                           <span className="text-slate-400 font-normal">
                             (Optional)
@@ -893,7 +903,7 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
                             }
                             onKeyDown={handleEnterAdvance}
                             placeholder="Headquarters street address, city, state"
-                            className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
+                            className="w-full h-10 pl-9 pr-3 text-xs bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#125FE2]/20 focus:border-[#125FE2] transition-all"
                           />
                         </div>
                       </div>
@@ -907,8 +917,9 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
                     {/* Administrator Identity Card */}
                     <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
                       <div className="flex items-center justify-between">
-                        <h4 className="text-xs font-semibold text-slate-800">
-                          Primary Administrator Contact
+                        <h4 className="text-xs font-semibold text-slate-800 flex items-center gap-2">
+                          <User size={14} className="text-[#125FE2]" />
+                          <span>Primary Administrator Contact</span>
                         </h4>
                         <span className="text-[11px] text-slate-400">
                           Owner account details
@@ -917,7 +928,7 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                         <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                             First Name <span className="text-rose-500">*</span>
                           </label>
                           <div className="relative">
@@ -933,13 +944,13 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
                                 handleNameChange('firstName', e.target.value)
                               }
                               placeholder="First name"
-                              className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
+                              className="w-full h-10 pl-9 pr-3 text-xs bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#125FE2]/20 focus:border-[#125FE2] transition-all"
                             />
                           </div>
                         </div>
 
                         <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                             Last Name <span className="text-rose-500">*</span>
                           </label>
                           <div className="relative">
@@ -955,7 +966,7 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
                                 handleNameChange('lastName', e.target.value)
                               }
                               placeholder="Last name"
-                              className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
+                              className="w-full h-10 pl-9 pr-3 text-xs bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#125FE2]/20 focus:border-[#125FE2] transition-all"
                             />
                           </div>
                         </div>
@@ -963,7 +974,7 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                         <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                             Admin Email <span className="text-rose-500">*</span>
                           </label>
                           <div className="relative">
@@ -979,17 +990,17 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
                                 handleInputChange('email', e.target.value)
                               }
                               placeholder="admin@domain.com"
-                              className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
+                              className="w-full h-10 pl-9 pr-3 text-xs bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#125FE2]/20 focus:border-[#125FE2] transition-all"
                             />
                           </div>
                         </div>
 
                         <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                             Phone Number <span className="text-rose-500">*</span>
                           </label>
-                          {/* Dial code badge syncs with the selected Country */}
-                          <div className="flex items-center w-full h-10 bg-white border border-slate-200/80 rounded-xl focus-within:ring-3 focus-within:ring-[#125FE2]/12 focus-within:border-[#125FE2] transition-all">
+                          {/* Dial code badge syncs with selected Country */}
+                          <div className="flex items-center w-full h-10 bg-white border border-slate-200/80 rounded-xl focus-within:ring-2 focus-within:ring-[#125FE2]/20 focus-within:border-[#125FE2] transition-all">
                             <Phone
                               size={15}
                               className="text-slate-400 ml-3 shrink-0 pointer-events-none"
@@ -1005,7 +1016,7 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
                               value={formData.phone}
                               onChange={(e) => handlePhoneChange(e.target.value)}
                               placeholder="9876543210"
-                              className="flex-1 min-w-0 h-full pr-3 text-sm bg-transparent border-0 text-slate-900 placeholder-slate-400 tnum focus:outline-none"
+                              className="flex-1 min-w-0 h-full pr-3 text-xs bg-transparent border-0 text-slate-900 placeholder:text-slate-400 tnum focus:outline-none"
                             />
                           </div>
                         </div>
@@ -1015,8 +1026,9 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
                     {/* Credentials & Security Card */}
                     <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
                       <div className="flex items-center justify-between">
-                        <h4 className="text-xs font-semibold text-slate-800">
-                          Sign-In Credentials & Onboarding
+                        <h4 className="text-xs font-semibold text-slate-800 flex items-center gap-2">
+                          <KeyRound size={14} className="text-[#125FE2]" />
+                          <span>Sign-In Credentials &amp; Onboarding</span>
                         </h4>
                         <span className="text-[11px] text-slate-400">
                           Access configuration
@@ -1025,7 +1037,7 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
 
                       <div>
                         <div className="flex items-center justify-between mb-1.5">
-                          <label className="block text-xs font-medium text-slate-700">
+                          <label className="block text-xs font-semibold text-slate-700">
                             Admin Username{' '}
                             <span className="text-rose-500">*</span>
                           </label>
@@ -1033,7 +1045,7 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
                             type="button"
                             onClick={handleAutoSuggestUsername}
                             disabled={isSuggesting}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#125FE2]/[0.07] hover:bg-[#125FE2]/[0.14] text-[11px] font-semibold text-[#125FE2] transition-colors disabled:opacity-50"
+                            className="inline-flex items-center gap-1 h-6 px-2.5 rounded-lg bg-[#125FE2]/[0.08] hover:bg-[#125FE2]/[0.14] border border-[#125FE2]/25 text-[11px] font-semibold text-[#125FE2] transition-colors disabled:opacity-50"
                           >
                             {isSuggesting ? (
                               <Loader2 size={11} className="animate-spin" />
@@ -1055,12 +1067,12 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
                             value={formData.username}
                             onChange={(e) => handleUsernameChange(e.target.value)}
                             placeholder="e.g. john_doe"
-                            className={`w-full h-10 pl-9 pr-9 text-sm font-mono bg-white border rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 transition-all ${
+                            className={`w-full h-10 pl-9 pr-9 text-xs font-mono bg-white border rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 transition-all ${
                               usernameStatus === 'available'
                                 ? 'border-emerald-300 focus:ring-emerald-500/15 focus:border-emerald-500'
                                 : usernameStatus === 'taken'
                                 ? 'border-rose-300 focus:ring-rose-500/15 focus:border-rose-500'
-                                : 'border-slate-200/80 focus:ring-[#125FE2]/12 focus:border-[#125FE2]'
+                                : 'border-slate-200/80 focus:ring-[#125FE2]/20 focus:border-[#125FE2]'
                             }`}
                           />
                           <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none">
@@ -1135,7 +1147,7 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
                       </div>
 
                       <div>
-                        <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                           Initial Password Mode
                         </label>
                         <div className="grid grid-cols-2 gap-2.5">
@@ -1146,13 +1158,13 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
                             }
                             className={`h-10 px-3.5 text-xs rounded-xl border font-semibold text-left transition-all flex items-center justify-between ${
                               formData.passwordMode === 'GENERATE'
-                                ? 'border-[#125FE2] bg-[#125FE2]/[0.06] text-[#125FE2]'
-                                : 'border-slate-200/80 bg-[#F8FAFC] text-slate-600 hover:bg-slate-100/70'
+                                ? 'border-[#125FE2] bg-[#125FE2]/[0.05] text-[#125FE2] ring-1 ring-[#125FE2]/20'
+                                : 'border-slate-200/80 bg-white text-slate-700 hover:bg-slate-50'
                             }`}
                           >
                             <span>Auto-generate password</span>
                             {formData.passwordMode === 'GENERATE' && (
-                              <Check className="w-3.5 h-3.5 shrink-0" />
+                              <Check className="w-3.5 h-3.5 shrink-0 text-[#125FE2]" />
                             )}
                           </button>
 
@@ -1163,13 +1175,13 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
                             }
                             className={`h-10 px-3.5 text-xs rounded-xl border font-semibold text-left transition-all flex items-center justify-between ${
                               formData.passwordMode === 'TYPE'
-                                ? 'border-[#125FE2] bg-[#125FE2]/[0.06] text-[#125FE2]'
-                                : 'border-slate-200/80 bg-[#F8FAFC] text-slate-600 hover:bg-slate-100/70'
+                                ? 'border-[#125FE2] bg-[#125FE2]/[0.05] text-[#125FE2] ring-1 ring-[#125FE2]/20'
+                                : 'border-slate-200/80 bg-white text-slate-700 hover:bg-slate-50'
                             }`}
                           >
                             <span>Specify custom password</span>
                             {formData.passwordMode === 'TYPE' && (
-                              <Check className="w-3.5 h-3.5 shrink-0" />
+                              <Check className="w-3.5 h-3.5 shrink-0 text-[#125FE2]" />
                             )}
                           </button>
                         </div>
@@ -1177,7 +1189,7 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
 
                       {formData.passwordMode === 'TYPE' && (
                         <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                             Specified Password{' '}
                             <span className="text-rose-500">*</span>
                           </label>
@@ -1194,7 +1206,7 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
                                 handleInputChange('password', e.target.value)
                               }
                               placeholder="Minimum 8 characters"
-                              className="w-full h-10 pl-9 pr-10 text-sm font-mono bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
+                              className="w-full h-10 pl-9 pr-10 text-xs font-mono bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#125FE2]/20 focus:border-[#125FE2] transition-all"
                             />
                             <button
                               type="button"
@@ -1241,7 +1253,7 @@ export default function CreateTenantModal({ isOpen, onClose, onTenantCreated }) 
             )}
           </div>
 
-          {/* Footer */}
+          {/* Modal Footer */}
           <div className="px-6 py-3.5 border-t border-slate-200/80 bg-white flex items-center justify-between gap-3 shrink-0">
             {createdResult ? (
               <div className="w-full flex justify-end">

@@ -1,4 +1,4 @@
-// admin-web/src/pages/Tenants/comps/modals/DeleteTenantModal.jsx
+// admin-web/src/pages/Tenants/comps/modals/DeleteTenantModal.jsx (do not remove this comment)
 import React, { useState, useEffect } from 'react';
 import { Trash2, AlertTriangle, AlertCircle, X, Loader2 } from 'lucide-react';
 import { deleteTenant } from '../../../../api/tenants';

@@ -1,4 +1,4 @@
-// admin-web/src/components/common/TableEmptyState.jsx
+// admin-web/src/components/common/TableEmptyState.jsx (do not remove this comment)
 import { Users } from 'lucide-react';
 import { TABLE_CONFIG } from '../../config/tableConfig';
 

@@ -1,4 +1,4 @@
-﻿// admin-web/src/pages/AuditLogs/AuditLogsPage.jsx (do not remove this comment)
+// admin-web/src/pages/AuditLogs/AuditLogsPage.jsx (do not remove this comment)
 
 import React, { useState, useEffect, useCallback } from "react";
 import {

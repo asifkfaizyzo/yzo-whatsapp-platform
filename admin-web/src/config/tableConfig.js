@@ -1,4 +1,4 @@
-// admin-web/src/config/tableConfig.js
+// admin-web/src/config/tableConfig.js (do not remove this comment)
 export const TABLE_CONFIG = {
   heights: {
     headerRow: 44,

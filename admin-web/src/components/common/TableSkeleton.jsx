@@ -1,4 +1,4 @@
-// admin-web/src/components/common/TableSkeleton.jsx
+// admin-web/src/components/common/TableSkeleton.jsx (do not remove this comment)
 import { TABLE_CONFIG } from '../../config/tableConfig';
 
 const getSkeletonWidth = (index) => {

@@ -1,4 +1,4 @@
-﻿// admin-web/src/pages/Enquiries/EnquiriesPage.jsx (do not remove this comment)
+// admin-web/src/pages/Enquiries/EnquiriesPage.jsx (do not remove this comment)
 
 import React, { useState, useEffect } from "react";
 import { Link, useSearchParams } from "react-router-dom";

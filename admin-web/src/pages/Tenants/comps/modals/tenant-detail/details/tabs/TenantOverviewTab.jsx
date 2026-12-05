@@ -1,5 +1,6 @@
 // admin-web/src/pages/Tenants/comps/modals/tenant-detail/details/tabs/TenantOverviewTab.jsx (do not remove this comment)
 import React, { useState } from "react";
+import { motion, AnimatePresence } from "framer-motion";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faAddressBook,
@@ -48,11 +49,11 @@ import {
 } from "../../../../../../../api/tenants";
 
 const CARD_SHELL =
-  "p-4 rounded-2xl bg-white border border-slate-200/80 shadow-[0_2px_8px_-3px_rgba(15,23,42,0.04)]";
+  "bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]";
 const TILE_SHELL =
-  "flex flex-col gap-1 p-3 rounded-xl bg-[#F8FAFC] border border-slate-200/70";
+  "flex flex-col gap-1 p-3 rounded-xl bg-[#F8FAFC] border border-slate-200/60";
 const LABEL_SHELL =
-  "text-[10.5px] font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5";
+  "text-[11px] font-medium text-slate-500 flex items-center gap-1.5";
 
 const InfoItem = ({ label, value, icon: Icon = null, mono = false }) => (
   <div className={TILE_SHELL}>
@@ -63,7 +64,7 @@ const InfoItem = ({ label, value, icon: Icon = null, mono = false }) => (
       {label}
     </span>
     <span
-      className={`text-xs sm:text-[13px] text-slate-800 font-semibold break-words ${
+      className={`text-xs sm:text-[13px] text-slate-900 font-semibold break-words ${
         mono ? "tnum font-mono text-xs" : ""
       }`}
     >
@@ -92,7 +93,7 @@ const ReadOnlyProfileField = ({ tenant, field, showLock = false }) => {
     const monoKeys = field.key === "username" || field.key === "phone";
     content = (
       <span
-        className={`text-xs sm:text-[13px] text-slate-800 font-semibold break-words ${
+        className={`text-xs sm:text-[13px] text-slate-900 font-semibold break-words ${
           monoKeys ? "tnum font-mono text-xs" : ""
         }`}
       >
@@ -112,7 +113,7 @@ const ReadOnlyProfileField = ({ tenant, field, showLock = false }) => {
       </span>
       {content}
       {showLock && field.locked && (
-        <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-400">
+        <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-400 mt-0.5">
           <FontAwesomeIcon icon={faLock} className="text-[9px]" />
           {field.lockNote}
         </span>
@@ -121,11 +122,9 @@ const ReadOnlyProfileField = ({ tenant, field, showLock = false }) => {
   );
 };
 
- 
 const EditableProfileField = ({ field, value, onChange, disabled = false }) => {
-  const CONTROL_BASE =
-    "w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-[13px] text-slate-800 placeholder:text-slate-300 focus:outline-none focus:border-[#125FE2] focus:ring-[3px] focus:ring-[#125FE2]/10 transition disabled:opacity-60 disabled:cursor-not-allowed";
-
+  const INPUT_BASE =
+    "w-full h-10 px-3.5 text-sm bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all disabled:opacity-60 disabled:cursor-not-allowed";
 
   const selectOptions = (field.options || []).some((o) => o.value === "")
     ? field.options
@@ -133,7 +132,6 @@ const EditableProfileField = ({ field, value, onChange, disabled = false }) => {
         { value: "", label: field.placeholder || "Select..." },
         ...(field.options || []),
       ];
-
 
   let control;
   if (field.type === "textarea") {
@@ -145,12 +143,13 @@ const EditableProfileField = ({ field, value, onChange, disabled = false }) => {
         placeholder={field.placeholder}
         disabled={disabled}
         onChange={(e) => onChange(e.target.value)}
-        className={`${CONTROL_BASE} resize-none leading-relaxed`}
+        className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all resize-none leading-relaxed disabled:opacity-60 disabled:cursor-not-allowed"
       />
     );
   } else if (field.type === "select") {
     control = (
       <StyledSelect
+        highlightActive={false}
         value={value ?? ""}
         disabled={disabled}
         options={selectOptions}
@@ -162,7 +161,7 @@ const EditableProfileField = ({ field, value, onChange, disabled = false }) => {
           )
         }
         placeholder={field.placeholder || "Select..."}
-        className="w-full text-[13px]"
+        className="w-full"
       />
     );
   } else {
@@ -175,20 +174,19 @@ const EditableProfileField = ({ field, value, onChange, disabled = false }) => {
         placeholder={field.placeholder}
         disabled={disabled}
         onChange={(e) => onChange(e.target.value)}
-        className={CONTROL_BASE}
+        className={INPUT_BASE}
       />
     );
   }
 
-
   return (
-    <div className="flex flex-col gap-1 p-3 rounded-xl bg-white border border-[#125FE2]/25 focus-within:border-[#125FE2]/50 transition-colors">
-      <label className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+    <div className="flex flex-col gap-1.5 p-3 rounded-xl bg-[#F8FAFC] border border-[#125FE2]/25 focus-within:border-[#125FE2]/60 focus-within:bg-white transition-all">
+      <label className="text-xs font-medium text-slate-700 flex items-center gap-1.5">
         <FontAwesomeIcon
           icon={field.icon}
-          className="text-[10px] text-slate-400"
+          className="text-[11px] text-[#125FE2]"
         />
-        {field.label}
+        <span>{field.label}</span>
         {field.required && <span className="text-rose-500">*</span>}
       </label>
       {control}
@@ -198,13 +196,15 @@ const EditableProfileField = ({ field, value, onChange, disabled = false }) => {
 
 const CapabilityPill = ({ ok, label }) => (
   <span
-    className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
-      ok ? "text-emerald-700" : "text-rose-600"
+    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border text-xs font-semibold ${
+      ok
+        ? "bg-emerald-50/80 border-emerald-200/80 text-emerald-700"
+        : "bg-rose-50/80 border-rose-200/80 text-rose-600"
     }`}
   >
     <FontAwesomeIcon
       icon={ok ? faCheckCircle : faTimesCircle}
-      className="text-[13px]"
+      className={`text-[11px] ${ok ? "text-emerald-600" : "text-rose-500"}`}
     />
     {label}
   </span>
@@ -243,10 +243,10 @@ const TenantOverviewTab = ({
 
   if (loading && !tenantData?.id) {
     return (
-      <div className="py-12 text-center text-xs text-slate-400">
+      <div className="bg-white rounded-2xl border border-slate-200/80 py-12 text-center text-xs text-slate-500 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
         <FontAwesomeIcon
           icon={faSyncAlt}
-          className="animate-spin text-lg text-[#125FE2] mb-2"
+          className="animate-spin text-base text-[#125FE2] mb-2"
         />
         <p>Loading tenant overview...</p>
       </div>
@@ -436,20 +436,20 @@ const TenantOverviewTab = ({
     <div className="space-y-4">
       {/* Blocked / Deleted Banner */}
       {(isBlocked || isDeleted) && (
-        <div className="p-4 rounded-2xl bg-rose-50/90 border border-rose-200 flex items-start gap-3">
-          <div className="w-8 h-8 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
-            <FontAwesomeIcon icon={faBan} className="text-[15px]" />
+        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200/80 flex items-start gap-3">
+          <div className="w-9 h-9 rounded-xl bg-rose-100/80 border border-rose-200/80 text-rose-600 flex items-center justify-center shrink-0">
+            <FontAwesomeIcon icon={faBan} className="text-sm" />
           </div>
           <div className="space-y-0.5 text-xs min-w-0">
-            <p className="font-bold text-rose-900 text-sm">
+            <p className="font-bold text-rose-900 text-sm tracking-tight">
               {isDeleted ? "Organization Deleted" : "Account Access Blocked"}
             </p>
             {account.blockedReason && (
-              <p className="text-rose-700 font-medium">
+              <p className="text-rose-700 font-medium leading-relaxed">
                 Reason: {account.blockedReason}
               </p>
             )}
-            <p className="text-rose-500 tnum">
+            <p className="text-rose-500 tnum text-[11px]">
               {isDeleted
                 ? `Deleted on ${formatDateTime(account.deletedAt)}`
                 : `Blocked on ${formatDateTime(account.blockedAt)}`}
@@ -461,27 +461,30 @@ const TenantOverviewTab = ({
       <TabFeedbackBanner feedback={feedback} onDismiss={clearFeedback} />
 
       {/* 1. Resource Usage Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2.5">
+      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2">
         {usageItems.map((item) => (
           <div
             key={item.label}
-            className="p-3.5 rounded-2xl bg-white border border-slate-200/80 shadow-[0_2px_8px_-3px_rgba(15,23,42,0.04)] flex flex-col justify-between gap-2.5"
+            className="px-3 py-2.5 rounded-xl bg-white border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.03)] flex flex-col justify-between gap-1.5"
           >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10.5px] font-semibold uppercase tracking-wide text-slate-400 truncate">
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="text-[11px] font-medium text-slate-500 truncate">
                 {item.label}
               </span>
-              <div className="w-7 h-7 rounded-lg bg-[#125FE2]/10 text-[#125FE2] flex items-center justify-center shrink-0">
-                <FontAwesomeIcon icon={item.icon} className="text-[13px]" />
+              <div className="w-6 h-6 rounded-lg bg-[#125FE2]/10 border border-[#125FE2]/20 text-[#125FE2] flex items-center justify-center shrink-0">
+                <FontAwesomeIcon icon={item.icon} className="text-[10px]" />
               </div>
             </div>
-            <div>
-              <div className="text-xl font-bold text-slate-900 leading-none tnum">
+            <div className="flex items-baseline gap-1.5 min-w-0">
+              <span className="text-lg font-bold text-slate-900 leading-none tnum shrink-0">
                 {item.value.toLocaleString()}
-              </div>
-              <div className="text-[10.5px] text-slate-400 mt-1">
+              </span>
+              <span
+                className="text-[10px] text-slate-400 truncate"
+                title={item.sub}
+              >
                 {item.sub}
-              </div>
+              </span>
             </div>
           </div>
         ))}
@@ -494,18 +497,16 @@ const TenantOverviewTab = ({
 
         return (
           <div key={group.id} className={CARD_SHELL}>
-            <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <h4 className="text-xs font-semibold text-slate-800 flex items-center gap-2">
                 <FontAwesomeIcon
                   icon={group.icon}
-                  className="text-[11px] text-[#125FE2]"
+                  className="text-xs text-[#125FE2]"
                 />
-                {group.label}
+                <span>{group.label}</span>
               </h4>
               {editReady && group.note && (
-                <span className="text-[10px] italic text-slate-400">
-                  {group.note}
-                </span>
+                <span className="text-[11px] text-slate-400">{group.note}</span>
               )}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
@@ -538,23 +539,27 @@ const TenantOverviewTab = ({
 
       {/* 3. Owner Identity & Access Verdict */}
       <div className={CARD_SHELL}>
-        <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3 flex items-center gap-1.5">
-          <FontAwesomeIcon
-            icon={faShieldAlt}
-            className="text-[11px] text-[#125FE2]"
-          />
-          Owner Identity & Access Verdict
-        </h4>
+        <div className="flex items-center justify-between gap-2">
+          <h4 className="text-xs font-semibold text-slate-800 flex items-center gap-2">
+            <FontAwesomeIcon
+              icon={faShieldAlt}
+              className="text-xs text-[#125FE2]"
+            />
+            <span>Owner Identity & Access Verdict</span>
+          </h4>
+          <span className="text-[11px] text-slate-400">Runtime evaluation</span>
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
           <InfoItem label="Owner" value={getOwnerFullName(tenantData)} />
 
           <div className={TILE_SHELL}>
             <span className={LABEL_SHELL}>Access State</span>
-            <div>
+            <div className="mt-0.5">
               {access.state ? (
                 <ToneBadge tone={accessTone}>{access.state}</ToneBadge>
               ) : (
-                <span className="text-xs text-slate-800 font-semibold">—</span>
+                <span className="text-xs text-slate-900 font-semibold">—</span>
               )}
             </div>
           </div>
@@ -563,20 +568,21 @@ const TenantOverviewTab = ({
 
           <div className={TILE_SHELL}>
             <span className={LABEL_SHELL}>App Capabilities</span>
-            <div className="flex items-center gap-3 flex-wrap mt-0.5">
+            <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
               <CapabilityPill ok={!!access.canLogin} label="Login" />
               <CapabilityPill ok={!!access.canUseApp} label="Workspace" />
               <CapabilityPill ok={!!access.canUseBilling} label="Billing" />
             </div>
           </div>
         </div>
+
         {(access.reason || access.billingOnly) && (
-          <div className="mt-2.5 flex flex-col gap-1">
+          <div className="p-3 rounded-xl bg-amber-50/90 border border-amber-200/80 text-xs text-amber-900 space-y-1">
             {access.reason && (
-              <p className="text-[11px] text-slate-500 flex items-start gap-1.5">
+              <p className="flex items-start gap-2">
                 <FontAwesomeIcon
                   icon={faExclamationTriangle}
-                  className="text-[10px] text-amber-500 mt-0.5"
+                  className="text-amber-600 mt-0.5 shrink-0 text-xs"
                 />
                 <span>
                   <span className="font-semibold">Reason:</span> {access.reason}
@@ -584,7 +590,7 @@ const TenantOverviewTab = ({
               </p>
             )}
             {access.billingOnly && (
-              <p className="text-[11px] text-amber-600 font-medium">
+              <p className="text-[11px] text-amber-800 font-medium">
                 Billing-only access: the owner can settle invoices but cannot
                 use the workspace.
               </p>
@@ -595,17 +601,21 @@ const TenantOverviewTab = ({
 
       {/* 4. Onboarding & Lifecycle */}
       <div className={CARD_SHELL}>
-        <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3 flex items-center gap-1.5">
-          <FontAwesomeIcon
-            icon={faExclamationTriangle}
-            className="text-[11px] text-[#125FE2] hidden"
-          />
-          Onboarding &amp; Lifecycle
-        </h4>
+        <div className="flex items-center justify-between gap-2">
+          <h4 className="text-xs font-semibold text-slate-800 flex items-center gap-2">
+            <FontAwesomeIcon
+              icon={faCheckCircle}
+              className="text-xs text-[#125FE2]"
+            />
+            <span>Onboarding &amp; Lifecycle</span>
+          </h4>
+          <span className="text-[11px] text-slate-400">Account timestamps</span>
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
           <div className={TILE_SHELL}>
             <span className={LABEL_SHELL}>Onboarding Stage</span>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 mt-0.5">
               <OnboardingStatusBadge status={onboarding.status} />
               {onboarding.step != null && (
                 <span className="text-xs font-medium text-slate-500 tnum">
@@ -656,31 +666,32 @@ const TenantOverviewTab = ({
             mono
           />
         </div>
+
         {onboarding.staleWarningSentAt && (
-          <p className="mt-2.5 text-[11px] text-amber-600 flex items-center gap-1.5">
+          <div className="p-3 rounded-xl bg-amber-50/90 border border-amber-200/80 text-xs text-amber-900 flex items-center gap-2">
             <FontAwesomeIcon
               icon={faExclamationTriangle}
-              className="text-[10px]"
+              className="text-amber-600 text-xs shrink-0"
             />
-            Stale onboarding warning sent{" "}
-            {formatDateTime(onboarding.staleWarningSentAt)}
-          </p>
+            <span className="tnum">
+              Stale onboarding warning sent{" "}
+              {formatDateTime(onboarding.staleWarningSentAt)}
+            </span>
+          </div>
         )}
       </div>
 
       {/* 5. Subscription summary jump strip */}
-      <div
-        className={`${CARD_SHELL} flex items-center justify-between gap-4 flex-wrap`}
-      >
-        <div className="min-w-0">
-          <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2 flex items-center gap-1.5">
+      <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 shadow-[0_1px_3px_rgba(15,23,42,0.03)] flex items-center justify-between gap-4 flex-wrap">
+        <div className="min-w-0 space-y-2">
+          <h4 className="text-xs font-semibold text-slate-800 flex items-center gap-2">
             <FontAwesomeIcon
               icon={faCreditCard}
-              className="text-[11px] text-[#125FE2]"
+              className="text-xs text-[#125FE2]"
             />
-            Subscription
+            <span>Subscription</span>
           </h4>
-          <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap">
             {sub.planName ? (
               <>
                 <ToneBadge tone="blue" dot={false}>
@@ -691,7 +702,7 @@ const TenantOverviewTab = ({
                   inGrace={sub.inGrace}
                 />
                 {cycleLabel && (
-                  <span className="text-[11px] font-medium text-slate-500">
+                  <span className="text-xs font-medium text-slate-500">
                     {cycleLabel}
                   </span>
                 )}
@@ -708,7 +719,7 @@ const TenantOverviewTab = ({
               </ToneBadge>
             )}
           </div>
-          <p className="text-[11px] text-slate-400 mt-1.5">{periodNote}</p>
+          <p className="text-xs text-slate-500 tnum">{periodNote}</p>
         </div>
 
         {onOpenSubscription && !isDeleted && (
@@ -721,9 +732,9 @@ const TenantOverviewTab = ({
                 onOpenSubscription("lifecycle", "ASSIGN");
               }
             }}
-            className="h-9 px-4 rounded-xl bg-[#125FE2] hover:bg-[#0F54D0] text-white text-xs font-semibold inline-flex items-center gap-2 transition-colors shrink-0"
+            className="btn-primary h-9 px-4 text-xs rounded-xl inline-flex items-center gap-2 shrink-0"
           >
-            {sub.planName ? "Manage Subscription" : "Assign Plan"}
+            <span>{sub.planName ? "Manage Subscription" : "Assign Plan"}</span>
             <FontAwesomeIcon icon={faArrowRight} className="text-[11px]" />
           </button>
         )}
@@ -731,18 +742,18 @@ const TenantOverviewTab = ({
 
       {/* 6. Account Governance */}
       <div className={CARD_SHELL}>
-        <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
-          <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <h4 className="text-xs font-semibold text-slate-800 flex items-center gap-2">
             <FontAwesomeIcon
               icon={faShieldAlt}
-              className="text-[11px] text-[#125FE2]"
+              className="text-xs text-[#125FE2]"
             />
-            Account Governance
+            <span>Account Governance</span>
           </h4>
           <AccountStatusBadge status={account.status} />
         </div>
 
-        <p className="text-[11.5px] text-slate-500 leading-relaxed mb-3">
+        <p className="text-xs text-slate-500 leading-relaxed">
           Blocking immediately ends every active session for the owner and all
           team agents. Deleting is permanent: PENDING tenants with no billing
           history are hard-deleted; everyone else is soft-deleted with full
@@ -750,15 +761,20 @@ const TenantOverviewTab = ({
         </p>
 
         {!isDeleted && (
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-2.5 flex-wrap pt-0.5">
             {isBlocked ? (
               <button
                 type="button"
                 onClick={handleUnblock}
                 disabled={govBusy !== null}
-                className="h-9 px-3.5 rounded-xl border border-emerald-200 text-emerald-700 hover:bg-emerald-50 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                className="h-9 px-4 rounded-xl border border-emerald-200/80 bg-emerald-50/70 hover:bg-emerald-100/70 text-emerald-700 text-xs font-semibold inline-flex items-center gap-2 transition-colors disabled:opacity-50"
               >
-                <FontAwesomeIcon icon={faUnlockAlt} className="text-[12px]" />
+                <FontAwesomeIcon
+                  icon={govBusy === "unblock" ? faSyncAlt : faUnlockAlt}
+                  className={`text-xs ${
+                    govBusy === "unblock" ? "animate-spin" : ""
+                  }`}
+                />
                 <span>
                   {govBusy === "unblock" ? "Unblocking..." : "Unblock Account"}
                 </span>
@@ -770,9 +786,13 @@ const TenantOverviewTab = ({
                   openGovPanel(govPanel === "block" ? null : "block")
                 }
                 disabled={govBusy !== null}
-                className="h-9 px-3.5 rounded-xl border border-amber-200 text-amber-700 hover:bg-amber-50 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                className={`h-9 px-4 rounded-xl border text-xs font-semibold inline-flex items-center gap-2 transition-colors disabled:opacity-50 ${
+                  govPanel === "block"
+                    ? "border-amber-300 bg-amber-100/80 text-amber-800"
+                    : "border-amber-200/80 bg-amber-50/60 hover:bg-amber-100/60 text-amber-700"
+                }`}
               >
-                <FontAwesomeIcon icon={faBan} className="text-[12px]" />
+                <FontAwesomeIcon icon={faBan} className="text-xs" />
                 <span>Block Account</span>
               </button>
             )}
@@ -783,115 +803,178 @@ const TenantOverviewTab = ({
                 openGovPanel(govPanel === "delete" ? null : "delete")
               }
               disabled={govBusy !== null}
-              className="h-9 px-3.5 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+              className={`h-9 px-4 rounded-xl border text-xs font-semibold inline-flex items-center gap-2 transition-colors disabled:opacity-50 ${
+                govPanel === "delete"
+                  ? "border-rose-300 bg-rose-100/80 text-rose-800"
+                  : "border-rose-200/80 bg-rose-50/60 hover:bg-rose-100/60 text-rose-600"
+              }`}
             >
-              <FontAwesomeIcon icon={faTrashAlt} className="text-[12px]" />
+              <FontAwesomeIcon icon={faTrashAlt} className="text-xs" />
               <span>Delete Organization</span>
             </button>
           </div>
         )}
 
-        {/* Inline block confirmation */}
-        {govPanel === "block" && !isBlocked && (
-          <div className="mt-3 p-3.5 rounded-xl border border-amber-200 bg-amber-50/70 space-y-2.5">
-            <p className="text-xs font-bold text-amber-900 flex items-center gap-1.5">
-              <FontAwesomeIcon
-                icon={faExclamationTriangle}
-                className="text-[12px]"
-              />
-              Block this account?
-            </p>
-            <p className="text-[11.5px] text-amber-700 leading-relaxed">
-              Every active session for the owner and all team agents ends
-              immediately and queued Razorpay mandates are cancelled. The
-              subscription itself is left untouched.
-            </p>
-            <div className="space-y-1.5">
-              <label className="text-[10.5px] font-semibold uppercase tracking-wider text-amber-800">
-                Reason (required, 3-500 characters)
-              </label>
-              <textarea
-                rows={2}
-                value={blockReason}
-                maxLength={500}
-                placeholder="Why is this account being blocked?"
-                onChange={(e) => setBlockReason(e.target.value)}
-                className="w-full px-2.5 py-2 rounded-lg border border-amber-200 bg-white text-[13px] text-slate-800 placeholder:text-amber-300 focus:outline-none focus:border-amber-400 focus:ring-[3px] focus:ring-amber-400/15 transition resize-none"
-              />
-            </div>
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => openGovPanel(null)}
-                disabled={govBusy !== null}
-                className="h-8 px-3 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition-colors disabled:opacity-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleBlock}
-                disabled={govBusy !== null || blockReason.trim().length < 3}
-                className="h-8 px-3.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold transition-colors disabled:opacity-50"
-              >
-                {govBusy === "block" ? "Blocking..." : "Confirm Block"}
-              </button>
-            </div>
-          </div>
-        )}
+        {/* Animated Inline Governance Drawers */}
+        <AnimatePresence mode="wait">
+          {govPanel === "block" && !isBlocked && (
+            <motion.div
+              key="gov-block"
+              initial={{ opacity: 0, y: -6, scale: 0.99 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6, scale: 0.99 }}
+              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+              className="p-4 rounded-2xl border border-amber-200/90 bg-amber-50/70 space-y-3"
+            >
+              <div className="flex items-start gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-amber-100 border border-amber-200/80 text-amber-600 flex items-center justify-center shrink-0">
+                  <FontAwesomeIcon
+                    icon={faExclamationTriangle}
+                    className="text-xs"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-amber-950">
+                    Block this account?
+                  </p>
+                  <p className="text-xs text-amber-800 leading-relaxed mt-0.5">
+                    Every active session for the owner and all team agents ends
+                    immediately and queued Razorpay mandates are cancelled. The
+                    subscription itself is left untouched.
+                  </p>
+                </div>
+              </div>
 
-        {/* Inline delete confirmation */}
-        {govPanel === "delete" && (
-          <div className="mt-3 p-3.5 rounded-xl border border-rose-200 bg-rose-50/70 space-y-2.5">
-            <p className="text-xs font-bold text-rose-900 flex items-center gap-1.5">
-              <FontAwesomeIcon
-                icon={faExclamationTriangle}
-                className="text-[12px]"
-              />
-              Delete this organization permanently?
-            </p>
-            <p className="text-[11.5px] text-rose-700 leading-relaxed">
-              Tenants still in PENDING onboarding with no payments or invoices
-              are hard-deleted. Everyone else is soft-deleted: workspace data is
-              erased, agents are tombstoned, and the signup email is added to
-              the trial registry. This action cannot be undone.
-            </p>
-            <div className="space-y-1.5">
-              <label className="text-[10.5px] font-semibold uppercase tracking-wider text-rose-800">
-                Type "
-                {tenantData.tenantName || tenantData.name || tenantData.email}"
-                to confirm
-              </label>
-              <input
-                type="text"
-                value={deleteConfirm}
-                placeholder={
-                  tenantData.tenantName || tenantData.name || tenantData.email
-                }
-                onChange={(e) => setDeleteConfirm(e.target.value)}
-                className="w-full px-2.5 py-2 rounded-lg border border-rose-200 bg-white text-[13px] text-slate-800 placeholder:text-rose-300 focus:outline-none focus:border-rose-400 focus:ring-[3px] focus:ring-rose-400/15 transition"
-              />
-            </div>
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => openGovPanel(null)}
-                disabled={govBusy !== null}
-                className="h-8 px-3 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition-colors disabled:opacity-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleDelete}
-                disabled={govBusy !== null || !deleteConfirmed}
-                className="h-8 px-3.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition-colors disabled:opacity-50"
-              >
-                {govBusy === "delete" ? "Deleting..." : "Permanently Delete"}
-              </button>
-            </div>
-          </div>
-        )}
+              <div>
+                <label className="block text-xs font-medium text-amber-900 mb-1.5">
+                  Block Reason <span className="text-rose-500">*</span>{" "}
+                  <span className="text-amber-700/80 font-normal">
+                    (3–500 characters)
+                  </span>
+                </label>
+                <textarea
+                  rows={2}
+                  value={blockReason}
+                  maxLength={500}
+                  placeholder="Why is this account being blocked?"
+                  onChange={(e) => setBlockReason(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-amber-200/90 bg-white text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-amber-500/15 focus:border-amber-400 transition-all resize-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => openGovPanel(null)}
+                  disabled={govBusy !== null}
+                  className="btn-secondary h-9 px-4 text-xs rounded-xl disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleBlock}
+                  disabled={govBusy !== null || blockReason.trim().length < 3}
+                  className="h-9 px-4 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold inline-flex items-center gap-2 transition-colors disabled:opacity-50"
+                >
+                  <FontAwesomeIcon
+                    icon={govBusy === "block" ? faSyncAlt : faBan}
+                    className={`text-xs ${
+                      govBusy === "block" ? "animate-spin" : ""
+                    }`}
+                  />
+                  <span>
+                    {govBusy === "block" ? "Blocking..." : "Confirm Block"}
+                  </span>
+                </button>
+              </div>
+            </motion.div>
+          )}
+
+          {govPanel === "delete" && (
+            <motion.div
+              key="gov-delete"
+              initial={{ opacity: 0, y: -6, scale: 0.99 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6, scale: 0.99 }}
+              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+              className="p-4 rounded-2xl border border-rose-200/90 bg-rose-50/70 space-y-3"
+            >
+              <div className="flex items-start gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-rose-100 border border-rose-200/80 text-rose-600 flex items-center justify-center shrink-0">
+                  <FontAwesomeIcon
+                    icon={faExclamationTriangle}
+                    className="text-xs"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-rose-950">
+                    Delete this organization permanently?
+                  </p>
+                  <p className="text-xs text-rose-800 leading-relaxed mt-0.5">
+                    Tenants still in PENDING onboarding with no payments or
+                    invoices are hard-deleted. Everyone else is soft-deleted:
+                    workspace data is erased, agents are tombstoned, and the
+                    signup email is added to the trial registry. This action
+                    cannot be undone.
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-rose-900 mb-1.5">
+                  Type{" "}
+                  <span className="font-mono font-semibold text-rose-950 bg-rose-100/80 px-1.5 py-0.5 rounded-md">
+                    {tenantData.tenantName ||
+                      tenantData.name ||
+                      tenantData.email}
+                  </span>{" "}
+                  to confirm <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={deleteConfirm}
+                  placeholder={
+                    tenantData.tenantName ||
+                    tenantData.name ||
+                    tenantData.email
+                  }
+                  onChange={(e) => setDeleteConfirm(e.target.value)}
+                  className="w-full h-10 px-3.5 rounded-xl border border-rose-200/90 bg-white text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-rose-500/15 focus:border-rose-400 transition-all"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => openGovPanel(null)}
+                  disabled={govBusy !== null}
+                  className="btn-secondary h-9 px-4 text-xs rounded-xl disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDelete}
+                  disabled={govBusy !== null || !deleteConfirmed}
+                  className="h-9 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-2 transition-colors disabled:opacity-50"
+                >
+                  <FontAwesomeIcon
+                    icon={govBusy === "delete" ? faSyncAlt : faTrashAlt}
+                    className={`text-xs ${
+                      govBusy === "delete" ? "animate-spin" : ""
+                    }`}
+                  />
+                  <span>
+                    {govBusy === "delete"
+                      ? "Deleting..."
+                      : "Permanently Delete"}
+                  </span>
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </div>
   );

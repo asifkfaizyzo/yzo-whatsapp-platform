@@ -2,7 +2,7 @@
 import React, { useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
-  faBuilding,
+  faUsers,
   faPlus,
   faSyncAlt,
   faExclamationCircle,
@@ -95,7 +95,7 @@ export default function TenantsPage() {
       <div className="sticky top-0 z-20 bg-[#F4F7FB] border-b border-slate-200/60 px-2 sm:px-4 lg:px-4 py-3 flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-3.5 min-w-0">
           <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#125FE2] to-[#0B43A6] text-white flex items-center justify-center shadow-[0_4px_12px_-2px_rgba(18,95,226,0.35)] shrink-0">
-            <FontAwesomeIcon icon={faBuilding} className="text-base" />
+            <FontAwesomeIcon icon={faUsers} className="text-base" />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2.5">

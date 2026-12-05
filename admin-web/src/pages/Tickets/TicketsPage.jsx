@@ -1,4 +1,4 @@
-﻿// admin-web/src/pages/Tickets/TicketsPage.jsx (do not remove this comment)
+// admin-web/src/pages/Tickets/TicketsPage.jsx (do not remove this comment)
 import React, { useState, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
 import {

@@ -1,5 +1,6 @@
-// admin-web/src/pages/Tenants/comps/modals/tabs/subscription/SubAddOnsView.jsx (do not remove this comment)
+// admin-web/src/pages/Tenants/comps/modals/tenant-detail/subscription/tabs/SubAddOnsView.jsx (do not remove this comment)
 import React, { useState, useEffect, useMemo } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
   faPuzzlePiece,
@@ -25,9 +26,10 @@ import {
   grantTenantAddOn,
   revokeTenantAddOn,
 } from '../../../../../../../api/subscriptions';
+import StyledDateFilter from '../../../../../../../components/common/StyledDateFilter';
 
 const CARD_SHELL =
-  'p-4 rounded-2xl bg-white border border-slate-200/80 shadow-[0_2px_8px_-3px_rgba(15,23,42,0.04)]';
+  'p-4 sm:p-5 rounded-2xl bg-white border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.03)]';
 
 const formatInr = (paise) => {
   if (paise === null || paise === undefined) return '—';
@@ -297,9 +299,7 @@ const SubAddOnsView = ({
       });
       return parts.join(' • ');
     }
-    const singleVal = Number(
-      selectedCatalogAddOn.entitlementValue ?? 1
-    );
+    const singleVal = Number(selectedCatalogAddOn.entitlementValue ?? 1);
     const singleUnit =
       selectedCatalogAddOn.entitlementUnit ||
       selectedCatalogAddOn.entitlementLabel ||
@@ -347,7 +347,12 @@ const SubAddOnsView = ({
         quantity: qty,
       };
 
-      if (!isOneTimeTopup && expiryType === 'DATE' && expiresAt) {
+      if (!isOneTimeTopup && expiryType === 'DATE') {
+        if (!expiresAt) {
+          setGrantError('Please select an expiration date.');
+          setGranting(false);
+          return;
+        }
         const d = new Date(expiresAt);
         if (Number.isNaN(d.getTime())) {
           setGrantError('Expiration date is invalid.');
@@ -421,28 +426,35 @@ const SubAddOnsView = ({
     (a) => String(a?.status || '').toUpperCase() === 'ACTIVE'
   ).length;
 
+  const CATALOG_FILTER_TABS = [
+    { key: 'ALL', label: `All (${catalogCounts.all})` },
+    { key: 'RECURRING', label: `Recurring (${catalogCounts.recurring})` },
+    { key: 'ONE_TIME', label: `One-Time (${catalogCounts.oneTime})` },
+  ];
+
   return (
     <div className="space-y-4">
-      <div className={`${CARD_SHELL} flex items-center justify-between flex-wrap gap-3`}>
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-[#EBF2FE] text-[#125FE2] flex items-center justify-center shrink-0">
-            <FontAwesomeIcon icon={faPuzzlePiece} className="text-sm" />
+      {/* Overview & Action Header Card */}
+      <div className={`${CARD_SHELL} flex items-center justify-between flex-wrap gap-4`}>
+        <div className="flex items-center gap-3.5">
+          <div className="w-10 h-10 rounded-xl bg-[#125FE2]/10 text-[#125FE2] flex items-center justify-center shrink-0">
+            <FontAwesomeIcon icon={faPuzzlePiece} className="text-base" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <h4 className="text-sm font-bold text-slate-900">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h4 className="text-sm font-bold text-slate-900 tracking-tight">
                 Workspace Add-Ons &amp; Quota Packs
               </h4>
               <ToneBadge tone={activeAddOnsCount > 0 ? 'emerald' : 'slate'} dot={false}>
                 {activeAddOnsCount} Active
               </ToneBadge>
               {addOns.length > activeAddOnsCount && (
-                <span className="text-[10.5px] text-slate-400">
+                <span className="text-[10.5px] text-slate-400 tnum">
                   ({addOns.length} total recorded)
                 </span>
               )}
             </div>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
               Grant complimentary quota packs, manage recurring add-on packages, or safely revoke admin grants.
             </p>
           </div>
@@ -454,10 +466,10 @@ const SubAddOnsView = ({
             setShowGrantPanel((prev) => !prev);
             setGrantError(null);
           }}
-          className={`h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-2 transition-colors ${
+          className={`h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-2 transition-all ${
             showGrantPanel
-              ? 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-              : 'bg-[#125FE2] hover:bg-[#0F54D0] text-white shadow-sm'
+              ? 'btn-secondary text-slate-700'
+              : 'bg-[#125FE2] hover:bg-[#0F54D0] text-white shadow-xs'
           }`}
         >
           <FontAwesomeIcon
@@ -468,435 +480,456 @@ const SubAddOnsView = ({
         </button>
       </div>
 
-      {showGrantPanel && (
-        <form
-          onSubmit={handleGrantSubmit}
-          className={`${CARD_SHELL} border-[#125FE2]/30 bg-[#EBF2FE]/20 space-y-4`}
-        >
-          <div className="flex items-center justify-between flex-wrap gap-2 pb-2 border-b border-slate-200/70">
-            <div>
-              <h5 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
-                <FontAwesomeIcon icon={faBolt} className="text-[#125FE2]" />
-                <span>Grant Add-On Package to Workspace</span>
-              </h5>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                Select a package card, set quantity, then confirm the grant.
-              </p>
+      {/* Expandable Grant Panel */}
+      <AnimatePresence>
+        {showGrantPanel && (
+          <motion.form
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.2 }}
+            onSubmit={handleGrantSubmit}
+            className="bg-white rounded-2xl border border-[#125FE2]/30 p-4 sm:p-5 shadow-[0_4px_16px_-4px_rgba(18,95,226,0.08)] space-y-4"
+          >
+            <div className="flex items-center justify-between flex-wrap gap-2 pb-3 border-b border-slate-100">
+              <div>
+                <h5 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
+                  <FontAwesomeIcon icon={faBolt} className="text-[#125FE2]" />
+                  <span>Grant Add-On Package to Workspace</span>
+                </h5>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Select a package card, set quantity, then confirm the grant.
+                </p>
+              </div>
+              {selectedCatalogAddOn && (
+                <div className="flex items-center gap-2 flex-wrap">
+                  <ToneBadge
+                    tone={getCompatibility(selectedCatalogAddOn, subscription).tone}
+                    dot={false}
+                  >
+                    {getCompatibility(selectedCatalogAddOn, subscription).label}
+                  </ToneBadge>
+                  <ToneBadge tone="blue" dot={false}>
+                    {getTypeLabel(selectedCatalogAddOn)}
+                  </ToneBadge>
+                </div>
+              )}
             </div>
-            {selectedCatalogAddOn && (
-              <div className="flex items-center gap-2 flex-wrap">
-                <ToneBadge
-                  tone={getCompatibility(selectedCatalogAddOn, subscription).tone}
-                  dot={false}
-                >
-                  {getCompatibility(selectedCatalogAddOn, subscription).label}
-                </ToneBadge>
-                <ToneBadge tone="blue" dot={false}>
-                  {getTypeLabel(selectedCatalogAddOn)}
-                </ToneBadge>
+
+            {/* Admin Flexibility Info Callout */}
+            <div className="bg-[#125FE2]/[0.05] border border-[#125FE2]/15 rounded-xl p-3 sm:p-3.5 flex items-start gap-2.5 text-xs text-slate-700 leading-relaxed">
+              <FontAwesomeIcon
+                icon={faInfoCircle}
+                className="text-[#125FE2] text-sm mt-0.5 shrink-0"
+              />
+              <div>
+                <span className="font-bold text-[#125FE2]">
+                  Admin Grant Flexibility:
+                </span>{' '}
+                Admins may grant any catalog package regardless of badges. Badges indicate
+                tenant self-purchase eligibility: Universal works on every plan, Plan
+                Compatible is tailored to this tier, and Higher Plan Required is normally
+                sold only on upper tiers.
+              </div>
+            </div>
+
+            {/* Error Message */}
+            {grantError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200/80 text-xs font-medium text-rose-700 flex items-center gap-2">
+                <FontAwesomeIcon icon={faExclamationTriangle} className="shrink-0 text-rose-500" />
+                <span>{grantError}</span>
               </div>
             )}
-          </div>
 
-          <div className="bg-[#125FE2]/5 border border-[#125FE2]/15 rounded-xl p-3.5 flex items-start gap-2.5 text-xs text-slate-700">
-            <FontAwesomeIcon
-              icon={faInfoCircle}
-              className="text-[#125FE2] text-sm mt-0.5 shrink-0"
-            />
-            <div>
-              <span className="font-bold text-[#125FE2]">
-                Admin Grant Flexibility:
-              </span>{' '}
-              Admins may grant any catalog package regardless of badges. Badges indicate
-              tenant self-purchase eligibility: Universal works on every plan, Plan
-              Compatible is tailored to this tier, Higher Plan Required is normally
-              sold only on upper tiers.
-            </div>
-          </div>
-
-          {grantError && (
-            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-medium text-rose-700 flex items-center gap-2">
-              <FontAwesomeIcon icon={faExclamationTriangle} className="shrink-0" />
-              <span>{grantError}</span>
-            </div>
-          )}
-
-          {loadingCatalog ? (
-            <div className="py-10 text-center text-xs text-slate-400 flex flex-col items-center gap-2 rounded-xl bg-white border border-dashed border-slate-200">
-              <FontAwesomeIcon
-                icon={faSyncAlt}
-                className="animate-spin text-base text-[#125FE2]"
-              />
-              <span>Loading add-on catalog...</span>
-            </div>
-          ) : isCatalogEmpty ? (
-            <div className="py-10 px-4 text-center flex flex-col items-center justify-center gap-2 rounded-xl bg-white border border-dashed border-slate-200">
-              <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center">
-                <FontAwesomeIcon icon={faBoxesStacked} className="text-[18px]" />
+            {loadingCatalog ? (
+              <div className="py-12 text-center text-xs text-slate-400 flex flex-col items-center justify-center gap-2.5 rounded-xl bg-[#F8FAFC] border border-dashed border-slate-200">
+                <FontAwesomeIcon
+                  icon={faSyncAlt}
+                  className="animate-spin text-lg text-[#125FE2]"
+                />
+                <span className="font-medium">Loading add-on catalog...</span>
               </div>
-              <p className="text-xs font-bold text-slate-700">
-                No Add-Ons in Catalog
-              </p>
-              <p className="text-[11px] text-slate-400 max-w-md mx-auto">
-                No active add-on packages were found. Create add-on packs in the Add-On Catalog to grant them to workspaces.
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between flex-wrap gap-2.5">
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  {[
-                    { key: 'ALL', label: `All (${catalogCounts.all})` },
-                    { key: 'RECURRING', label: `Recurring (${catalogCounts.recurring})` },
-                    { key: 'ONE_TIME', label: `One-Time (${catalogCounts.oneTime})` },
-                  ].map((tab) => (
-                    <button
-                      key={tab.key}
-                      type="button"
-                      onClick={() => setCatalogFilter(tab.key)}
-                      className={`h-8 px-3 rounded-xl text-[11px] font-bold border transition-colors ${
-                        catalogFilter === tab.key
-                          ? 'bg-[#125FE2] text-white border-[#125FE2]'
-                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
+            ) : isCatalogEmpty ? (
+              <div className="py-12 px-4 text-center flex flex-col items-center justify-center gap-2 rounded-xl bg-[#F8FAFC] border border-dashed border-slate-200">
+                <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center">
+                  <FontAwesomeIcon icon={faBoxesStacked} className="text-base" />
                 </div>
-                <div className="relative flex-1 min-w-[200px] max-w-xs">
-                  <FontAwesomeIcon
-                    icon={faSearch}
-                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"
-                  />
-                  <input
-                    type="text"
-                    value={catalogSearch}
-                    onChange={(e) => setCatalogSearch(e.target.value)}
-                    placeholder="Search packages..."
-                    className="w-full h-9 pl-9 pr-3 rounded-xl border border-slate-200 bg-white text-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-[#125FE2]/20 focus:border-[#125FE2]"
-                  />
-                </div>
+                <p className="text-xs font-bold text-slate-700">
+                  No Add-Ons in Catalog
+                </p>
+                <p className="text-[11px] text-slate-400 max-w-md mx-auto">
+                  No active add-on packages were found. Create add-on packs in the Add-On Catalog to grant them to workspaces.
+                </p>
               </div>
-
-              {isFilteredEmpty ? (
-                <div className="py-8 text-center rounded-xl bg-white border border-dashed border-slate-200">
-                  <p className="text-xs font-semibold text-slate-600">
-                    No packages match this filter.
-                  </p>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
-                    Try clearing search or switching tabs.
-                  </p>
-                </div>
-              ) : (
-                <div className="max-h-[380px] overflow-y-auto pr-0.5">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                    {filteredCatalog.map((addon) => {
-                      const addonId = getAddOnId(addon);
-                      const isSelected = addonId === selectedAddOnId;
-                      const oneTime = isOneTimeType(addon);
-                      const compat = getCompatibility(addon, subscription);
-                      const pills = getEntitlementPills(addon);
+            ) : (
+              <div className="space-y-3.5">
+                {/* Catalog Controls: Recessed Pill Dock Filter & Search Input */}
+                <div className="flex items-center justify-between flex-wrap gap-2.5">
+                  <div className="bg-[#F4F7FB] p-1 rounded-xl flex items-center gap-1 border border-slate-200/60">
+                    {CATALOG_FILTER_TABS.map((tab) => {
+                      const isActive = catalogFilter === tab.key;
                       return (
-                        <div
-                          key={addonId || addon.key}
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => setSelectedAddOnId(addonId)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              setSelectedAddOnId(addonId);
-                            }
-                          }}
-                          className={`p-3.5 rounded-xl border transition-all cursor-pointer select-none text-left ${
-                            isSelected
-                              ? 'bg-[#125FE2]/[0.05] border-[#125FE2]/40 shadow-[0_2px_8px_-2px_rgba(18,95,226,0.18)]'
-                              : 'bg-white border-slate-200/80 hover:border-[#125FE2]/30 hover:bg-slate-50/50'
-                          }`}
+                        <button
+                          key={tab.key}
+                          type="button"
+                          onClick={() => setCatalogFilter(tab.key)}
+                          className="relative px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors select-none"
                         >
-                          <div className="flex items-start gap-3">
-                            <div
-                              className={`w-5 h-5 rounded-full mt-0.5 flex items-center justify-center border transition-colors shrink-0 ${
-                                isSelected
-                                  ? 'bg-[#125FE2] border-[#125FE2] text-white'
-                                  : 'bg-white border-slate-300 text-transparent'
-                              }`}
-                            >
-                              <FontAwesomeIcon icon={faCheck} className="text-[10px]" />
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-start justify-between gap-2">
-                                <span className="text-xs font-bold text-slate-900 leading-snug">
-                                  {addon.name || 'Unnamed Package'}
-                                </span>
-                                <span className="text-xs font-bold text-slate-900 tabular-nums whitespace-nowrap">
-                                  {formatPriceDisplay(addon.price, addon.billingCycle, addon)}
-                                </span>
-                              </div>
-                              <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
-                                <span
-                                  className={`text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border ${
-                                    !oneTime
-                                      ? 'bg-[#125FE2]/10 text-[#125FE2] border-[#125FE2]/20'
-                                      : 'bg-amber-50 text-amber-700 border-amber-200'
-                                  }`}
-                                >
-                                  {oneTime ? 'One-Time' : 'Recurring'}
-                                </span>
-                                <ToneBadge tone={compat.tone} dot={false}>
-                                  {compat.label}
-                                </ToneBadge>
-                                {addon.isActive === false && (
-                                  <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 border border-slate-200/80">
-                                    Inactive
-                                  </span>
-                                )}
-                              </div>
-                              {addon.description && (
-                                <p className="text-[11px] text-slate-500 mt-1.5 leading-relaxed line-clamp-2">
-                                  {addon.description}
-                                </p>
-                              )}
-                              {pills.length > 0 && (
-                                <div className="flex items-center gap-1.5 flex-wrap mt-2 pt-2 border-t border-slate-100">
-                                  <span className="text-[10px] font-semibold text-slate-400">
-                                    Grants:
-                                  </span>
-                                  {pills.map((pill, idx) => (
-                                    <span
-                                      key={`${addonId}-pill-${idx}`}
-                                      className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#EBF2FE] text-[#1E40AF] border border-[#125FE2]/15"
-                                    >
-                                      {pill}
-                                    </span>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        </div>
+                          {isActive && (
+                            <motion.div
+                              layoutId="catalogFilterPill"
+                              className="absolute inset-0 bg-[#125FE2] rounded-lg shadow-xs"
+                              transition={{ type: 'spring', stiffness: 500, damping: 35 }}
+                            />
+                          )}
+                          <span
+                            className={`relative z-10 transition-colors ${
+                              isActive ? 'text-white font-bold' : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            {tab.label}
+                          </span>
+                        </button>
                       );
                     })}
                   </div>
-                </div>
-              )}
 
-              {selectedCatalogAddOn && (
-                <div className="p-3 rounded-xl bg-white border border-slate-200/80 space-y-3">
-                  <div className="flex items-center justify-between flex-wrap gap-2">
-                    <div className="text-xs">
-                      <span className="text-slate-500 font-medium">Selected: </span>
-                      <span className="font-bold text-slate-900">
-                        {selectedCatalogAddOn.name}
-                      </span>
+                  <div className="relative flex-1 min-w-[200px] max-w-xs">
+                    <FontAwesomeIcon
+                      icon={faSearch}
+                      className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={catalogSearch}
+                      onChange={(e) => setCatalogSearch(e.target.value)}
+                      placeholder="Search packages..."
+                      className="w-full h-9 pl-9 pr-3 rounded-xl border border-slate-200/80 bg-white text-slate-800 text-xs placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#125FE2]/20 focus:border-[#125FE2] transition-all"
+                    />
+                  </div>
+                </div>
+
+                {isFilteredEmpty ? (
+                  <div className="py-8 text-center rounded-xl bg-[#F8FAFC] border border-dashed border-slate-200">
+                    <p className="text-xs font-semibold text-slate-600">
+                      No packages match this filter.
+                    </p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Try clearing your search query or switching category tabs.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="max-h-[380px] overflow-y-auto pr-1">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {filteredCatalog.map((addon) => {
+                        const addonId = getAddOnId(addon);
+                        const isSelected = addonId === selectedAddOnId;
+                        const oneTime = isOneTimeType(addon);
+                        const compat = getCompatibility(addon, subscription);
+                        const pills = getEntitlementPills(addon);
+                        return (
+                          <div
+                            key={addonId || addon.key}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => setSelectedAddOnId(addonId)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                setSelectedAddOnId(addonId);
+                              }
+                            }}
+                            className={`p-3.5 rounded-xl border transition-all cursor-pointer select-none text-left ${
+                              isSelected
+                                ? 'bg-[#125FE2]/[0.04] border-[#125FE2] ring-1 ring-[#125FE2]/20 shadow-xs'
+                                : 'bg-[#F8FAFC] border-slate-200/80 hover:border-slate-300 hover:bg-slate-50/70'
+                            }`}
+                          >
+                            <div className="flex items-start gap-3">
+                              <div
+                                className={`w-5 h-5 rounded-full mt-0.5 flex items-center justify-center border transition-all shrink-0 ${
+                                  isSelected
+                                    ? 'bg-[#125FE2] border-[#125FE2] text-white shadow-xs'
+                                    : 'bg-white border-slate-300 text-transparent'
+                                }`}
+                              >
+                                <FontAwesomeIcon icon={faCheck} className="text-[10px]" />
+                              </div>
+                              <div className="flex-1 min-w-0">
+                                <div className="flex items-start justify-between gap-2">
+                                  <span className="text-xs font-bold text-slate-900 leading-snug">
+                                    {addon.name || 'Unnamed Package'}
+                                  </span>
+                                  <span className="text-xs font-bold text-slate-900 tnum whitespace-nowrap">
+                                    {formatPriceDisplay(addon.price, addon.billingCycle, addon)}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
+                                  <span
+                                    className={`text-[9.5px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border ${
+                                      !oneTime
+                                        ? 'bg-[#125FE2]/10 text-[#125FE2] border-[#125FE2]/20'
+                                        : 'bg-amber-50 text-amber-700 border-amber-200/80'
+                                    }`}
+                                  >
+                                    {oneTime ? 'One-Time' : 'Recurring'}
+                                  </span>
+                                  <ToneBadge tone={compat.tone} dot={false}>
+                                    {compat.label}
+                                  </ToneBadge>
+                                  {addon.isActive === false && (
+                                    <span className="text-[9.5px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 border border-slate-200/80">
+                                      Inactive
+                                    </span>
+                                  )}
+                                </div>
+                                {addon.description && (
+                                  <p className="text-[11px] text-slate-500 mt-1.5 leading-relaxed line-clamp-2">
+                                    {addon.description}
+                                  </p>
+                                )}
+                                {pills.length > 0 && (
+                                  <div className="flex items-center gap-1.5 flex-wrap mt-2 pt-2 border-t border-slate-200/50">
+                                    <span className="text-[10px] font-semibold text-slate-400">
+                                      Grants:
+                                    </span>
+                                    {pills.map((pill, idx) => (
+                                      <span
+                                        key={`${addonId}-pill-${idx}`}
+                                        className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#125FE2]/10 text-[#125FE2] border border-[#125FE2]/20"
+                                      >
+                                        {pill}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
-                    {selectedTotalPrice !== null && (
-                      <div className="text-xs font-bold text-[#125FE2] tabular-nums">
-                        Total: {formatInr(selectedTotalPrice)}
-                        <span className="font-medium text-slate-400 ml-1">
-                          {isOneTimeTopup
-                            ? 'one-time'
-                            : `(${formatPriceDisplay(
-                                selectedCatalogAddOn.price,
-                                selectedCatalogAddOn.billingCycle,
-                                selectedCatalogAddOn
-                              )} × ${parsedQty || 0})`}
+                  </div>
+                )}
+
+                {/* Selected Package Configuration Box */}
+                {selectedCatalogAddOn && (
+                  <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-slate-200/80 space-y-3.5">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <div className="text-xs">
+                        <span className="text-slate-500 font-medium">Selected: </span>
+                        <span className="font-bold text-slate-900">
+                          {selectedCatalogAddOn.name}
                         </span>
                       </div>
-                    )}
-                  </div>
+                      {selectedTotalPrice !== null && (
+                        <div className="text-xs font-bold text-[#125FE2] tnum">
+                          Total: {formatInr(selectedTotalPrice)}
+                          <span className="font-medium text-slate-400 ml-1">
+                            {isOneTimeTopup
+                              ? 'one-time'
+                              : `(${formatPriceDisplay(
+                                  selectedCatalogAddOn.price,
+                                  selectedCatalogAddOn.billingCycle,
+                                  selectedCatalogAddOn
+                                )} × ${parsedQty || 0})`}
+                          </span>
+                        </div>
+                      )}
+                    </div>
 
-                  <div className="flex items-center justify-between flex-wrap gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Quantity (Packs) <span className="text-rose-500">*</span>
-                      </label>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={handleDecrementQty}
-                          disabled={granting || parsedQty <= 1}
-                          className="w-9 h-9 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 flex items-center justify-center transition-colors"
-                        >
-                          <FontAwesomeIcon icon={faMinus} className="text-[11px]" />
-                        </button>
-                        <input
-                          type="number"
-                          min="1"
-                          max="1000"
-                          value={quantity}
-                          onChange={(e) => setQuantity(e.target.value)}
-                          disabled={granting}
-                          className="w-16 h-9 px-2 rounded-xl border border-slate-200 bg-white text-slate-800 text-xs font-bold text-center focus:ring-2 focus:ring-[#125FE2]/20 focus:border-[#125FE2]"
-                          required
-                        />
-                        <button
-                          type="button"
-                          onClick={handleIncrementQty}
-                          disabled={granting || parsedQty >= 1000}
-                          className="w-9 h-9 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 flex items-center justify-center transition-colors"
-                        >
-                          <FontAwesomeIcon icon={faPlus} className="text-[11px]" />
-                        </button>
-                        <div className="flex gap-1 shrink-0 ml-1">
-                          {['1', '5', '10'].map((qVal) => (
-                            <button
-                              key={qVal}
-                              type="button"
-                              onClick={() => setQuantity(qVal)}
-                              className={`h-9 px-2 rounded-lg text-[11px] font-bold border transition-colors ${
-                                quantity === qVal
-                                  ? 'bg-[#125FE2] text-white border-[#125FE2]'
-                                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                              }`}
-                            >
-                              +{qVal}
-                            </button>
-                          ))}
+                    <div className="flex items-center justify-between flex-wrap gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Quantity (Packs) <span className="text-rose-500">*</span>
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={handleDecrementQty}
+                            disabled={granting || parsedQty <= 1}
+                            className="w-9 h-9 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 flex items-center justify-center transition-colors shadow-2xs"
+                          >
+                            <FontAwesomeIcon icon={faMinus} className="text-[11px]" />
+                          </button>
+                          <input
+                            type="number"
+                            min="1"
+                            max="1000"
+                            value={quantity}
+                            onChange={(e) => setQuantity(e.target.value)}
+                            disabled={granting}
+                            className="w-16 h-9 px-2 rounded-xl border border-slate-200 bg-white text-slate-800 text-xs font-bold font-mono tnum text-center focus:ring-2 focus:ring-[#125FE2]/20 focus:border-[#125FE2]"
+                            required
+                          />
+                          <button
+                            type="button"
+                            onClick={handleIncrementQty}
+                            disabled={granting || parsedQty >= 1000}
+                            className="w-9 h-9 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 flex items-center justify-center transition-colors shadow-2xs"
+                          >
+                            <FontAwesomeIcon icon={faPlus} className="text-[11px]" />
+                          </button>
+                          <div className="flex gap-1 shrink-0 ml-1">
+                            {['1', '5', '10'].map((qVal) => (
+                              <button
+                                key={qVal}
+                                type="button"
+                                onClick={() => setQuantity(qVal)}
+                                className={`h-9 px-2.5 rounded-xl text-xs font-bold border transition-colors ${
+                                  quantity === qVal
+                                    ? 'bg-[#125FE2] text-white border-[#125FE2] shadow-xs'
+                                    : 'bg-white text-slate-600 border-slate-200/80 hover:bg-slate-50'
+                                }`}
+                              >
+                                +{qVal}
+                              </button>
+                            ))}
+                          </div>
                         </div>
                       </div>
+                      {selectedTotalGrantsLabel && (
+                        <div className="text-[11px] font-bold px-3 py-1.5 rounded-xl bg-[#125FE2]/10 text-[#125FE2] border border-[#125FE2]/20">
+                          Grants: {selectedTotalGrantsLabel}
+                        </div>
+                      )}
                     </div>
-                    {selectedTotalGrantsLabel && (
-                      <div className="text-[11px] font-bold px-2.5 py-1.5 rounded-xl bg-[#EBF2FE] text-[#1E40AF] border border-[#125FE2]/15">
-                        Grants: {selectedTotalGrantsLabel}
+                  </div>
+                )}
+
+                {/* Validity Period / Expiry Section */}
+                {isOneTimeTopup ? (
+                  <div className="p-3.5 rounded-xl bg-[#125FE2]/[0.06] border border-[#125FE2]/20 text-xs text-[#1E40AF] flex items-start gap-2.5">
+                    <FontAwesomeIcon icon={faInfoCircle} className="text-[#125FE2] mt-0.5 shrink-0" />
+                    <div>
+                      <span className="font-bold text-[#125FE2]">Perpetual Top-Up Pack:</span>
+                      <span className="text-[11.5px] ml-1">
+                        Top-up credits never expire and are credited immediately into the tenant&apos;s perpetual pool.
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-3.5 rounded-xl bg-white border border-slate-200/80 space-y-2.5">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Validity Period / Expiry
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <label
+                        className={`flex items-center gap-2.5 p-3 rounded-xl border cursor-pointer text-xs transition-all ${
+                          expiryType === 'NEVER'
+                            ? 'border-[#125FE2] bg-[#125FE2]/[0.05] text-[#125FE2] font-semibold ring-1 ring-[#125FE2]/20'
+                            : 'border-slate-200/80 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="expiryType"
+                          value="NEVER"
+                          checked={expiryType === 'NEVER'}
+                          onChange={() => setExpiryType('NEVER')}
+                          className="text-[#125FE2] focus:ring-[#125FE2]"
+                        />
+                        <span>Active Until Revoked (Default)</span>
+                      </label>
+
+                      <label
+                        className={`flex items-center gap-2.5 p-3 rounded-xl border cursor-pointer text-xs transition-all ${
+                          expiryType === 'DATE'
+                            ? 'border-[#125FE2] bg-[#125FE2]/[0.05] text-[#125FE2] font-semibold ring-1 ring-[#125FE2]/20'
+                            : 'border-slate-200/80 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="expiryType"
+                          value="DATE"
+                          checked={expiryType === 'DATE'}
+                          onChange={() => setExpiryType('DATE')}
+                          className="text-[#125FE2] focus:ring-[#125FE2]"
+                        />
+                        <span>Set Expiration Date</span>
+                      </label>
+                    </div>
+
+                    {expiryType === 'DATE' && (
+                      <div className="pt-2 sm:max-w-xs">
+                        <StyledDateFilter
+                          label="Expiration Date"
+                          date={expiresAt}
+                          setDate={setExpiresAt}
+                          minDate={new Date().toISOString().split('T')[0]}
+                          placeholder="Select expiration date"
+                        />
                       </div>
                     )}
                   </div>
-                </div>
-              )}
+                )}
 
-              {isOneTimeTopup ? (
-                <div className="p-3 rounded-xl bg-[#DBEAFE]/40 border border-[#125FE2]/20 text-xs text-[#1E40AF] flex items-start gap-2.5">
-                  <FontAwesomeIcon icon={faInfoCircle} className="text-[#125FE2] mt-0.5 shrink-0" />
-                  <div>
-                    <span className="font-bold">Perpetual Top-Up Pack:</span>
-                    <span className="text-[11.5px] ml-1">
-                      Top-up credits never expire and are credited immediately into the tenant&apos;s perpetual pool.
-                    </span>
-                  </div>
-                </div>
-              ) : (
-                <div className="p-3 rounded-xl bg-white border border-slate-200/80 space-y-2">
-                  <label className="block text-xs font-semibold text-slate-700">
-                    Validity Period / Expiry
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Grant Reason / Audit Notes (Optional)
                   </label>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <label
-                      className={`flex items-center gap-2 p-2 rounded-xl border cursor-pointer text-xs transition-colors ${
-                        expiryType === 'NEVER'
-                          ? 'border-[#125FE2] bg-[#EBF2FE]/40 text-[#125FE2] font-bold'
-                          : 'border-slate-200 text-slate-600 hover:bg-slate-50'
-                      }`}
-                    >
-                      <input
-                        type="radio"
-                        name="expiryType"
-                        value="NEVER"
-                        checked={expiryType === 'NEVER'}
-                        onChange={() => setExpiryType('NEVER')}
-                        className="text-[#125FE2] focus:ring-[#125FE2]"
-                      />
-                      <span>Active Until Revoked (Default)</span>
-                    </label>
-
-                    <label
-                      className={`flex items-center gap-2 p-2 rounded-xl border cursor-pointer text-xs transition-colors ${
-                        expiryType === 'DATE'
-                          ? 'border-[#125FE2] bg-[#EBF2FE]/40 text-[#125FE2] font-bold'
-                          : 'border-slate-200 text-slate-600 hover:bg-slate-50'
-                      }`}
-                    >
-                      <input
-                        type="radio"
-                        name="expiryType"
-                        value="DATE"
-                        checked={expiryType === 'DATE'}
-                        onChange={() => setExpiryType('DATE')}
-                        className="text-[#125FE2] focus:ring-[#125FE2]"
-                      />
-                      <span>Set Expiration Date</span>
-                    </label>
-                  </div>
-
-                  {expiryType === 'DATE' && (
-                    <div className="pt-2">
-                      <input
-                        type="date"
-                        value={expiresAt}
-                        min={new Date().toISOString().split('T')[0]}
-                        onChange={(e) => setExpiresAt(e.target.value)}
-                        className="w-full sm:w-1/2 h-9 px-3 rounded-xl border border-slate-200 bg-white text-slate-800 text-xs font-medium focus:ring-2 focus:ring-[#125FE2]/20 focus:border-[#125FE2]"
-                        required
-                      />
-                    </div>
-                  )}
+                  <input
+                    type="text"
+                    value={grantReason}
+                    onChange={(e) => setGrantReason(e.target.value)}
+                    placeholder="e.g. Approved extra seats for quarterly campaign"
+                    className="w-full h-9 px-3 rounded-xl border border-slate-200/80 bg-white text-slate-800 text-xs placeholder:text-slate-400 focus:ring-2 focus:ring-[#125FE2]/20 focus:border-[#125FE2] transition-all"
+                  />
                 </div>
-              )}
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Grant Reason / Audit Notes (Optional)
-                </label>
-                <input
-                  type="text"
-                  value={grantReason}
-                  onChange={(e) => setGrantReason(e.target.value)}
-                  placeholder="e.g. Approved extra seats for quarterly campaign"
-                  className="w-full h-9 px-3 rounded-xl border border-slate-200 bg-white text-slate-800 text-xs focus:ring-2 focus:ring-[#125FE2]/20 focus:border-[#125FE2]"
-                />
               </div>
+            )}
+
+            {/* Modal Form Footer Actions */}
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setShowGrantPanel(false)}
+                className="btn-secondary h-9 px-4 text-xs rounded-xl"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={granting || !selectedAddOnId || isCatalogEmpty}
+                className="btn-primary h-9 px-5 text-xs rounded-xl inline-flex items-center gap-2 disabled:opacity-50"
+              >
+                <FontAwesomeIcon
+                  icon={granting ? faSyncAlt : faCheckCircle}
+                  className={`text-xs ${granting ? 'animate-spin' : ''}`}
+                />
+                <span>{granting ? 'Granting Package...' : 'Confirm Grant Add-On'}</span>
+              </button>
             </div>
-          )}
+          </motion.form>
+        )}
+      </AnimatePresence>
 
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200/70">
-            <button
-              type="button"
-              onClick={() => setShowGrantPanel(false)}
-              className="btn-secondary h-9 px-4 text-xs rounded-xl"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={granting || !selectedAddOnId || isCatalogEmpty}
-              className="h-9 px-4 rounded-xl bg-[#125FE2] hover:bg-[#0F54D0] text-white text-xs font-semibold inline-flex items-center gap-2 transition-colors disabled:opacity-50"
-            >
-              <FontAwesomeIcon
-                icon={granting ? faSyncAlt : faCheckCircle}
-                className={`text-xs ${granting ? 'animate-spin' : ''}`}
-              />
-              <span>{granting ? 'Granting Package...' : 'Confirm Grant Add-On'}</span>
-            </button>
-          </div>
-        </form>
-      )}
-
-      <div className={`${CARD_SHELL} p-0 overflow-hidden`}>
+      {/* Active & Recorded Add-Ons Table Card */}
+      <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
         {addOns.length === 0 ? (
-          <div className="py-12 text-center text-xs text-slate-400 space-y-1.5">
-            <FontAwesomeIcon
-              icon={faPuzzlePiece}
-              className="text-2xl text-slate-300"
-            />
-            <p className="font-semibold text-slate-600">
+          <div className="py-14 px-4 text-center flex flex-col items-center justify-center gap-2">
+            <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mb-1">
+              <FontAwesomeIcon icon={faPuzzlePiece} className="text-xl" />
+            </div>
+            <p className="text-xs font-bold text-slate-700">
               No add-ons granted or attached to this tenant
             </p>
-            <p className="text-[11px] text-slate-400">
+            <p className="text-[11px] text-slate-400 max-w-sm">
               Click &ldquo;Grant Add-On&rdquo; above to provision quota packs or modular features.
             </p>
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
-              <thead className="bg-slate-50 border-b border-slate-200/80 text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+              <thead className="bg-slate-50/80 border-b border-slate-200/80 text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
                 <tr>
-                  <th className="py-2.5 px-4">Add-On Package</th>
-                  <th className="py-2.5 px-3">Type &amp; Origin</th>
-                  <th className="py-2.5 px-3">Quantity</th>
-                  <th className="py-2.5 px-3">Status</th>
-                  <th className="py-2.5 px-3">Active Period</th>
-                  <th className="py-2.5 px-4 text-right">Actions</th>
+                  <th className="py-3 px-4">Add-On Package</th>
+                  <th className="py-3 px-3">Type &amp; Origin</th>
+                  <th className="py-3 px-3">Quantity</th>
+                  <th className="py-3 px-3">Status</th>
+                  <th className="py-3 px-3">Active Period</th>
+                  <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
@@ -919,18 +952,19 @@ const SubAddOnsView = ({
 
                   return (
                     <React.Fragment key={id}>
-                      <tr className="hover:bg-slate-50/70 transition-colors">
-                        <td className="py-3 px-4">
-                          <div className="font-bold text-slate-800">{name}</div>
-                          <div className="flex items-center gap-2 mt-0.5">
+                      <tr className="hover:bg-[#F8FAFC] transition-colors">
+                        <td className="py-3.5 px-4">
+                          <div className="font-bold text-slate-900">{name}</div>
+                          <div className="flex items-center gap-2 mt-0.5 flex-wrap">
                             {key && (
                               <span className="font-mono text-[10.5px] text-slate-400">
                                 {key}
                               </span>
                             )}
                             {entitlementLabel && (
-                              <span className="text-[11px] text-[#125FE2] font-medium">
-                                • +{(entitlementVal || 1) * (item.quantity || 1)} {entitlementUnit || entitlementLabel}
+                              <span className="text-[11px] text-[#125FE2] font-semibold tnum">
+                                • +{(entitlementVal || 1) * (item.quantity || 1)}{' '}
+                                {entitlementUnit || entitlementLabel}
                               </span>
                             )}
                           </div>
@@ -941,7 +975,7 @@ const SubAddOnsView = ({
                           )}
                         </td>
 
-                        <td className="py-3 px-3 whitespace-nowrap">
+                        <td className="py-3.5 px-3 whitespace-nowrap">
                           <div className="flex flex-col gap-1 items-start">
                             <ToneBadge tone={isAdminGrant ? 'blue' : 'slate'} dot={false}>
                               {isAdminGrant ? 'Admin Grant' : 'Tenant Purchased'}
@@ -952,32 +986,36 @@ const SubAddOnsView = ({
                           </div>
                         </td>
 
-                        <td className="py-3 px-3 font-mono font-bold text-slate-800">
+                        <td className="py-3.5 px-3 font-mono font-bold text-slate-800 tnum">
                           ×{item.quantity ?? 1}
                         </td>
 
-                        <td className="py-3 px-3 whitespace-nowrap">
+                        <td className="py-3.5 px-3 whitespace-nowrap">
                           <ToneBadge tone={getStatusTone(status)}>
                             {status}
                           </ToneBadge>
                         </td>
 
-                        <td className="py-3 px-3 whitespace-nowrap text-[11px] text-slate-500 tnum">
+                        <td className="py-3.5 px-3 whitespace-nowrap text-[11px] text-slate-500 tnum">
                           <div>
                             Granted:{' '}
-                            {formatDate(item.startsAt || item.grantedAt || item.createdAt)}
+                            <span className="text-slate-700 font-medium">
+                              {formatDate(item.startsAt || item.grantedAt || item.createdAt)}
+                            </span>
                           </div>
-                          <div>
+                          <div className="mt-0.5">
                             Expires:{' '}
                             {item.expiresAt ? (
-                              formatDateTime(item.expiresAt)
+                              <span className="text-slate-700 font-medium">
+                                {formatDateTime(item.expiresAt)}
+                              </span>
                             ) : (
                               <span className="text-slate-400 font-normal">Until Revoked</span>
                             )}
                           </div>
                         </td>
 
-                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <td className="py-3.5 px-4 text-right whitespace-nowrap">
                           {isActive ? (
                             isAdminGrant ? (
                               <button
@@ -986,7 +1024,7 @@ const SubAddOnsView = ({
                                   setRevokingId(isConfirmingRevoke ? null : id);
                                   setRevokeReason('');
                                 }}
-                                className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors"
+                                className="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200/80 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
                               >
                                 <FontAwesomeIcon
                                   icon={faBan}
@@ -996,7 +1034,7 @@ const SubAddOnsView = ({
                               </button>
                             ) : isPurchase ? (
                               <span
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 border border-slate-200 text-[11px] font-medium"
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-100 text-slate-600 border border-slate-200 text-xs font-medium"
                                 title="Tenant-purchased add-on. Managed automatically via tenant billing portal."
                               >
                                 <FontAwesomeIcon icon={faReceipt} className="text-[10px] text-slate-400" />
@@ -1004,18 +1042,19 @@ const SubAddOnsView = ({
                               </span>
                             ) : null
                           ) : (
-                            <span className="text-[11px] text-slate-400">—</span>
+                            <span className="text-xs text-slate-400">—</span>
                           )}
                         </td>
                       </tr>
 
+                      {/* Expandable Confirm Revocation Row */}
                       {isConfirmingRevoke && (
-                        <tr className="bg-rose-50/70 border-y border-rose-200/80">
-                          <td colSpan={6} className="p-3">
-                            <div className="flex items-center justify-between flex-wrap gap-2">
-                              <div className="flex items-center gap-2 flex-1 min-w-[240px]">
+                        <tr className="bg-rose-50/60 border-y border-rose-200/80">
+                          <td colSpan={6} className="p-3.5">
+                            <div className="flex items-center justify-between flex-wrap gap-3">
+                              <div className="flex items-center gap-2 flex-1 min-w-[260px]">
                                 <span className="text-xs font-bold text-rose-900 whitespace-nowrap flex items-center gap-1.5">
-                                  <FontAwesomeIcon icon={faShieldAlt} className="text-rose-600" />
+                                  <FontAwesomeIcon icon={faShieldAlt} className="text-rose-600 text-xs" />
                                   Confirm Revocation:
                                 </span>
                                 <input
@@ -1023,14 +1062,14 @@ const SubAddOnsView = ({
                                   value={revokeReason}
                                   onChange={(e) => setRevokeReason(e.target.value)}
                                   placeholder="Reason for revoking grant (logged for audit)..."
-                                  className="h-8 px-2.5 rounded-lg border border-rose-200 bg-white text-xs text-slate-800 flex-1 focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500"
+                                  className="h-8.5 px-3 rounded-xl border border-rose-200 bg-white text-xs text-slate-800 flex-1 focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 placeholder:text-slate-400"
                                 />
                               </div>
                               <div className="flex items-center gap-2">
                                 <button
                                   type="button"
                                   onClick={() => setRevokingId(null)}
-                                  className="btn-secondary h-8 px-3 text-xs rounded-lg"
+                                  className="btn-secondary h-8.5 px-3 text-xs rounded-xl"
                                 >
                                   Cancel
                                 </button>
@@ -1038,11 +1077,11 @@ const SubAddOnsView = ({
                                   type="button"
                                   disabled={revokeLoading}
                                   onClick={() => handleConfirmRevoke(id, name)}
-                                  className="h-8 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors shadow-xs"
+                                  className="h-8.5 px-3.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors shadow-xs"
                                 >
                                   <FontAwesomeIcon
                                     icon={revokeLoading ? faSyncAlt : faBan}
-                                    className={revokeLoading ? 'animate-spin' : ''}
+                                    className={`text-xs ${revokeLoading ? 'animate-spin' : ''}`}
                                   />
                                   <span>
                                     {revokeLoading ? 'Revoking...' : 'Confirm Revoke'}

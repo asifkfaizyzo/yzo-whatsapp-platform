@@ -1,5 +1,6 @@
 // admin-web/src/pages/Tenants/comps/modals/tenant-detail/subscription/TenantSubscriptionTab.jsx (do not remove this comment)
 import React, { useState, useEffect, useCallback, useMemo } from "react";
+import { motion, AnimatePresence } from "framer-motion";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faLayerGroup,
@@ -18,6 +19,7 @@ import {
   faInfoCircle,
   faBolt,
   faShieldAlt,
+  faCheck,
 } from "@fortawesome/free-solid-svg-icons";
 import { ToneBadge } from "../../../TenantBadges";
 import { formatDate } from "../../../../tenant.constants";
@@ -32,6 +34,7 @@ import {
   unblockSubscription,
   clearStagedSubscriptionPlan,
 } from "../../../../../../api/subscriptions";
+import StyledSelect from "../../../../../../components/common/StyledSelect";
 import { useTabFeedback, TabFeedbackBanner } from "../TenantDetailModal";
 import SubPlanLifecycleView from "./tabs/SubPlanLifecycleView";
 import SubLimitsOverridesView from "./tabs/SubLimitsOverridesView";
@@ -45,6 +48,7 @@ const ACTION_CONFIG = {
       "Activate or switch this tenant directly onto a catalog plan with custom billing cycle and trial options.",
     icon: faBolt,
     tone: "blue",
+    iconBox: "bg-[#125FE2]/10 border-[#125FE2]/20 text-[#125FE2]",
     submitLabel: "Assign Plan Now",
   },
   MIGRATE: {
@@ -53,6 +57,7 @@ const ACTION_CONFIG = {
       "Move this tenant to a target catalog plan immediately or stage the migration for the next renewal boundary.",
     icon: faExchangeAlt,
     tone: "blue",
+    iconBox: "bg-[#125FE2]/10 border-[#125FE2]/20 text-[#125FE2]",
     submitLabel: "Confirm Plan Migration",
   },
   EXTEND: {
@@ -61,6 +66,7 @@ const ACTION_CONFIG = {
       "Grant complimentary days or set an explicit new billing period end date without charging the tenant.",
     icon: faCalendarPlus,
     tone: "emerald",
+    iconBox: "bg-emerald-50 border-emerald-200/80 text-emerald-600",
     submitLabel: "Apply Period Extension",
   },
   GRACE: {
@@ -69,6 +75,7 @@ const ACTION_CONFIG = {
       "Provide temporary breathing room during payment recovery so workspace operations remain uninterrupted.",
     icon: faClock,
     tone: "amber",
+    iconBox: "bg-amber-50 border-amber-200/80 text-amber-600",
     submitLabel: "Update Grace Period",
   },
   BLOCK: {
@@ -77,6 +84,7 @@ const ACTION_CONFIG = {
       "Suspend subscription entitlements for billing/compliance violations or restore an admin-blocked subscription.",
     icon: faBan,
     tone: "rose",
+    iconBox: "bg-rose-50 border-rose-200/80 text-rose-600",
     submitLabel: "Update Subscription Block",
   },
   CLEAR_PENDING: {
@@ -85,9 +93,17 @@ const ACTION_CONFIG = {
       "Remove the staged plan change so the workspace remains on its current plan at renewal.",
     icon: faTimes,
     tone: "amber",
+    iconBox: "bg-amber-50 border-amber-200/80 text-amber-600",
     submitLabel: "Clear Scheduled Change",
   },
 };
+
+const BILLING_CYCLE_OPTIONS = [
+  { value: "MONTHLY", label: "Monthly Billing" },
+  { value: "QUARTERLY", label: "Quarterly Billing" },
+  { value: "HALF_YEARLY", label: "Half-Yearly Billing" },
+  { value: "YEARLY", label: "Yearly / Annual Billing" },
+];
 
 const formatInr = (paise) => {
   if (paise === null || paise === undefined) return "—";
@@ -318,21 +334,47 @@ const SubLifecycleActionsPanel = ({
   };
 
   return (
-    <div className="p-4 rounded-2xl bg-white border-2 border-[#125FE2]/30 shadow-md space-y-4">
+    <motion.div
+      initial={{ opacity: 0, y: -6, scale: 0.99 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={{ opacity: 0, y: -6, scale: 0.99 }}
+      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+      className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200/80 ring-2 ring-[#125FE2]/10 shadow-[0_12px_32px_-12px_rgba(15,23,42,0.08)] space-y-4"
+    >
       {/* Header */}
-      <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100">
-        <div className="flex items-start gap-3">
-          <div className="w-9 h-9 rounded-xl bg-[#EBF2FE] text-[#125FE2] flex items-center justify-center shrink-0 mt-0.5">
-            <FontAwesomeIcon icon={config.icon} className="text-sm" />
+      <div className="flex items-start justify-between gap-4 pb-3.5 border-b border-slate-100">
+        <div className="flex items-center gap-3 min-w-0">
+          <div
+            className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
+              actionType === "BLOCK" && isCurrentlyBlocked
+                ? "bg-emerald-50 border-emerald-200/80 text-emerald-600"
+                : config.iconBox
+            }`}
+          >
+            <FontAwesomeIcon
+              icon={
+                actionType === "BLOCK" && isCurrentlyBlocked
+                  ? faUnlock
+                  : config.icon
+              }
+              className="text-sm"
+            />
           </div>
-          <div>
+          <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <h4 className="text-sm font-bold text-slate-900">
+              <h4 className="text-sm font-bold text-slate-900 tracking-tight">
                 {actionType === "BLOCK" && isCurrentlyBlocked
                   ? "Unblock Subscription"
                   : config.title}
               </h4>
-              <ToneBadge tone={config.tone} dot={false}>
+              <ToneBadge
+                tone={
+                  actionType === "BLOCK" && isCurrentlyBlocked
+                    ? "emerald"
+                    : config.tone
+                }
+                dot={false}
+              >
                 Admin Lifecycle Action
               </ToneBadge>
             </div>
@@ -344,16 +386,19 @@ const SubLifecycleActionsPanel = ({
           type="button"
           onClick={onClose}
           disabled={submitting}
-          className="text-slate-400 hover:text-slate-600 p-1 rounded-lg transition-colors"
+          className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0 disabled:opacity-40"
           aria-label="Close action panel"
         >
-          <FontAwesomeIcon icon={faTimes} />
+          <FontAwesomeIcon icon={faTimes} className="text-sm" />
         </button>
       </div>
 
       {error && (
-        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-medium text-rose-700 flex items-center gap-2">
-          <FontAwesomeIcon icon={faExclamationTriangle} className="shrink-0" />
+        <div className="flex items-center gap-2.5 p-3 rounded-xl bg-rose-50 border border-rose-200/80 text-rose-700 text-xs font-medium">
+          <FontAwesomeIcon
+            icon={faExclamationTriangle}
+            className="shrink-0 text-rose-600"
+          />
           <span>{error}</span>
         </div>
       )}
@@ -361,13 +406,13 @@ const SubLifecycleActionsPanel = ({
       <form onSubmit={handleSubmit} className="space-y-4">
         {/* ASSIGN OR MIGRATE PLAN SELECTOR */}
         {(actionType === "ASSIGN" || actionType === "MIGRATE") && (
-          <div className="space-y-3">
+          <div className="space-y-3.5">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
                 Select Catalog Plan <span className="text-rose-500">*</span>
               </label>
               {loadingPlans ? (
-                <div className="py-6 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-slate-200/80">
+                <div className="py-6 text-center text-xs text-slate-500 bg-[#F8FAFC] rounded-xl border border-slate-200/80">
                   <FontAwesomeIcon
                     icon={faSyncAlt}
                     className="animate-spin mr-2 text-[#125FE2]"
@@ -375,7 +420,7 @@ const SubLifecycleActionsPanel = ({
                   Loading active catalog plans...
                 </div>
               ) : plans.length === 0 ? (
-                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200/80 text-xs text-amber-800">
                   No active subscription plans found in catalog.
                 </div>
               ) : (
@@ -388,25 +433,33 @@ const SubLifecycleActionsPanel = ({
                         key={plan.id}
                         type="button"
                         onClick={() => setSelectedPlanId(plan.id)}
-                        className={`p-3 rounded-xl border text-left transition-all ${
+                        className={`p-3.5 rounded-xl border text-left transition-all ${
                           isSelected
-                            ? "border-[#125FE2] bg-[#EBF2FE]/30 ring-2 ring-[#125FE2]/15"
-                            : "border-slate-200 hover:border-slate-300 bg-white"
+                            ? "border-[#125FE2] bg-[#125FE2]/[0.06] ring-3 ring-[#125FE2]/12"
+                            : "border-slate-200/80 bg-[#F8FAFC] hover:bg-slate-100/70 hover:border-slate-300"
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-xs font-bold text-slate-900 truncate">
                             {plan.name}
                           </span>
-                          {isCurrent && (
-                            <ToneBadge tone="slate" dot={false}>
-                              Current
-                            </ToneBadge>
-                          )}
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {isCurrent && (
+                              <ToneBadge tone="slate" dot={false}>
+                                Current
+                              </ToneBadge>
+                            )}
+                            {isSelected && (
+                              <FontAwesomeIcon
+                                icon={faCheck}
+                                className="text-[11px] text-[#125FE2]"
+                              />
+                            )}
+                          </div>
                         </div>
-                        <div className="text-xs font-bold text-[#125FE2] mt-1 tabular-nums">
+                        <div className="text-xs font-bold text-[#125FE2] mt-1 tnum">
                           {formatInr(plan.monthlyPrice ?? plan.price)}
-                          <span className="text-[10.5px] font-normal text-slate-400">
+                          <span className="text-[11px] font-normal text-slate-400">
                             {" "}
                             / mo
                           </span>
@@ -423,37 +476,30 @@ const SubLifecycleActionsPanel = ({
               )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Billing Cycle
-                </label>
-                <select
-                  value={billingCycle}
-                  onChange={(e) => setBillingCycle(e.target.value)}
-                  className="w-full h-9 px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#125FE2]/20 focus:border-[#125FE2]"
-                >
-                  <option value="MONTHLY">Monthly Billing</option>
-                  <option value="QUARTERLY">Quarterly Billing</option>
-                  <option value="HALF_YEARLY">Half-Yearly Billing</option>
-                  <option value="YEARLY">Yearly / Annual Billing</option>
-                </select>
-              </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <StyledSelect
+                label="Billing Cycle"
+                highlightActive={false}
+                value={billingCycle}
+                onChange={(val) => setBillingCycle(val)}
+                options={BILLING_CYCLE_OPTIONS}
+                placeholder="Select billing cycle..."
+              />
 
               {actionType === "ASSIGN" && (
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
                     Trial Provisioning
                   </label>
-                  <div className="flex items-center gap-2 h-9">
-                    <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                  <div className="flex items-center gap-2">
+                    <label className="flex-1 h-10 px-3.5 rounded-xl bg-[#F8FAFC] border border-slate-200/80 flex items-center justify-between gap-2 text-xs font-medium text-slate-700 cursor-pointer select-none hover:border-slate-300/80 transition-colors">
+                      <span>Start with Free Trial</span>
                       <input
                         type="checkbox"
                         checked={startTrial}
                         onChange={(e) => setStartTrial(e.target.checked)}
-                        className="rounded border-slate-300 text-[#125FE2] focus:ring-[#125FE2]"
+                        className="w-4 h-4 rounded border-slate-300 text-[#125FE2] focus:ring-[#125FE2] shrink-0"
                       />
-                      <span>Start with Free Trial</span>
                     </label>
                     {startTrial && (
                       <input
@@ -462,7 +508,7 @@ const SubLifecycleActionsPanel = ({
                         max="365"
                         value={trialDays}
                         onChange={(e) => setTrialDays(e.target.value)}
-                        className="w-20 h-9 px-2.5 rounded-xl border border-slate-200 text-xs font-bold text-center"
+                        className="w-20 h-10 px-3 rounded-xl bg-white border border-slate-200/80 text-sm font-semibold text-slate-900 text-center tnum focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
                         placeholder="Days"
                       />
                     )}
@@ -472,27 +518,36 @@ const SubLifecycleActionsPanel = ({
 
               {actionType === "MIGRATE" && (
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
                     Migration Timing
                   </label>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-2 gap-2.5">
                     {[
                       { key: "IMMEDIATE", label: "Apply Immediately" },
                       { key: "PERIOD_END", label: "Stage at Renewal" },
-                    ].map((opt) => (
-                      <button
-                        key={opt.key}
-                        type="button"
-                        onClick={() => setMigrationTiming(opt.key)}
-                        className={`h-9 px-2.5 rounded-xl border text-xs font-semibold transition-colors ${
-                          migrationTiming === opt.key
-                            ? "border-[#125FE2] bg-[#EBF2FE]/40 text-[#125FE2]"
-                            : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
+                    ].map((opt) => {
+                      const isSelected = migrationTiming === opt.key;
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => setMigrationTiming(opt.key)}
+                          className={`h-10 px-3.5 rounded-xl border text-xs font-semibold text-left transition-all flex items-center justify-between ${
+                            isSelected
+                              ? "border-[#125FE2] bg-[#125FE2]/[0.06] text-[#125FE2]"
+                              : "border-slate-200/80 bg-[#F8FAFC] text-slate-600 hover:bg-slate-100/70"
+                          }`}
+                        >
+                          <span className="truncate">{opt.label}</span>
+                          {isSelected && (
+                            <FontAwesomeIcon
+                              icon={faCheck}
+                              className="text-[11px] shrink-0 ml-1.5"
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -502,30 +557,39 @@ const SubLifecycleActionsPanel = ({
 
         {/* EXTEND PERIOD */}
         {actionType === "EXTEND" && (
-          <div className="space-y-3">
-            <div className="flex items-center gap-2">
+          <div className="space-y-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-w-md">
               {[
                 { key: "DAYS", label: "Add Days (+N)" },
                 { key: "DATE", label: "Pick Explicit End Date" },
-              ].map((m) => (
-                <button
-                  key={m.key}
-                  type="button"
-                  onClick={() => setExtendMode(m.key)}
-                  className={`h-8 px-3 rounded-xl text-xs font-semibold border transition-colors ${
-                    extendMode === m.key
-                      ? "bg-[#125FE2] text-white border-[#125FE2]"
-                      : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
+              ].map((m) => {
+                const isSelected = extendMode === m.key;
+                return (
+                  <button
+                    key={m.key}
+                    type="button"
+                    onClick={() => setExtendMode(m.key)}
+                    className={`h-10 px-3.5 rounded-xl text-xs font-semibold border text-left transition-all flex items-center justify-between ${
+                      isSelected
+                        ? "border-[#125FE2] bg-[#125FE2]/[0.06] text-[#125FE2]"
+                        : "border-slate-200/80 bg-[#F8FAFC] text-slate-600 hover:bg-slate-100/70"
+                    }`}
+                  >
+                    <span>{m.label}</span>
+                    {isSelected && (
+                      <FontAwesomeIcon
+                        icon={faCheck}
+                        className="text-[11px] shrink-0"
+                      />
+                    )}
+                  </button>
+                );
+              })}
             </div>
 
             {extendMode === "DAYS" ? (
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">
                   Number of Days to Extend{" "}
                   <span className="text-rose-500">*</span>
                 </label>
@@ -536,7 +600,7 @@ const SubLifecycleActionsPanel = ({
                     max="730"
                     value={extendDays}
                     onChange={(e) => setExtendDays(e.target.value)}
-                    className="w-28 h-9 px-3 rounded-xl border border-slate-200 text-xs font-bold text-slate-800"
+                    className="w-28 h-10 px-3.5 rounded-xl bg-white border border-slate-200/80 text-sm font-semibold text-slate-900 tnum focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
                     required
                   />
                   {["7", "14", "30", "60", "90"].map((preset) => (
@@ -544,10 +608,10 @@ const SubLifecycleActionsPanel = ({
                       key={preset}
                       type="button"
                       onClick={() => setExtendDays(preset)}
-                      className={`h-9 px-3 rounded-xl text-xs font-semibold border transition-colors ${
+                      className={`h-10 px-3 rounded-xl text-xs font-mono font-semibold border transition-colors tnum ${
                         extendDays === preset
-                          ? "bg-[#EBF2FE] text-[#125FE2] border-[#125FE2]/30"
-                          : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                          ? "bg-[#125FE2]/10 text-[#125FE2] border-[#125FE2]/40"
+                          : "bg-white text-slate-700 border-slate-200 hover:border-slate-300 hover:bg-slate-100/60"
                       }`}
                     >
                       +{preset}d
@@ -557,7 +621,7 @@ const SubLifecycleActionsPanel = ({
               </div>
             ) : (
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">
                   New Period End Date <span className="text-rose-500">*</span>
                 </label>
                 <input
@@ -565,7 +629,7 @@ const SubLifecycleActionsPanel = ({
                   value={extendDate}
                   min={new Date().toISOString().split("T")[0]}
                   onChange={(e) => setExtendDate(e.target.value)}
-                  className="w-full sm:w-64 h-9 px-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-800"
+                  className="w-full sm:w-64 h-10 px-3.5 rounded-xl bg-white border border-slate-200/80 text-sm font-medium text-slate-900 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
                   required
                 />
               </div>
@@ -575,20 +639,20 @@ const SubLifecycleActionsPanel = ({
 
         {/* GRACE WINDOW */}
         {actionType === "GRACE" && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
                 Grace Window Duration (Days){" "}
                 <span className="text-rose-500">*</span>
               </label>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 flex-wrap">
                 <input
                   type="number"
                   min="1"
                   max="90"
                   value={graceDays}
                   onChange={(e) => setGraceDays(e.target.value)}
-                  className="w-24 h-9 px-3 rounded-xl border border-slate-200 text-xs font-bold text-slate-800"
+                  className="w-24 h-10 px-3.5 rounded-xl bg-white border border-slate-200/80 text-sm font-semibold text-slate-900 tnum focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
                   required
                 />
                 {["3", "7", "14", "30"].map((d) => (
@@ -596,10 +660,10 @@ const SubLifecycleActionsPanel = ({
                     key={d}
                     type="button"
                     onClick={() => setGraceDays(d)}
-                    className={`h-9 px-2.5 rounded-xl text-xs font-semibold border transition-colors ${
+                    className={`h-10 px-3 rounded-xl text-xs font-mono font-semibold border transition-colors tnum ${
                       graceDays === d
                         ? "bg-amber-50 text-amber-800 border-amber-300"
-                        : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                        : "bg-white text-slate-700 border-slate-200 hover:border-slate-300 hover:bg-slate-100/60"
                     }`}
                   >
                     {d}d
@@ -609,15 +673,16 @@ const SubLifecycleActionsPanel = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Payment Recovery Note
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                Payment Recovery Note{" "}
+                <span className="text-slate-400 font-normal">(Optional)</span>
               </label>
               <input
                 type="text"
                 value={graceReason}
                 onChange={(e) => setGraceReason(e.target.value)}
                 placeholder="e.g. Awaiting wire transfer clearance"
-                className="w-full h-9 px-3 rounded-xl border border-slate-200 text-xs text-slate-800"
+                className="w-full h-10 px-3.5 rounded-xl bg-white border border-slate-200/80 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
               />
             </div>
           </div>
@@ -626,18 +691,20 @@ const SubLifecycleActionsPanel = ({
         {/* BLOCK / UNBLOCK WARNING */}
         {actionType === "BLOCK" && (
           <div
-            className={`p-3 rounded-xl border text-xs flex items-start gap-2.5 ${
+            className={`p-3.5 rounded-xl border text-xs flex items-start gap-2.5 ${
               isCurrentlyBlocked
-                ? "bg-emerald-50/70 border-emerald-200 text-emerald-900"
-                : "bg-rose-50/70 border-rose-200 text-rose-900"
+                ? "bg-emerald-50/90 border-emerald-200/80 text-emerald-800"
+                : "bg-rose-50 border-rose-200/80 text-rose-800"
             }`}
           >
             <FontAwesomeIcon
               icon={isCurrentlyBlocked ? faUnlock : faShieldAlt}
-              className="mt-0.5 shrink-0"
+              className={`mt-0.5 shrink-0 ${
+                isCurrentlyBlocked ? "text-emerald-600" : "text-rose-600"
+              }`}
             />
-            <div>
-              <span className="font-bold">
+            <div className="leading-relaxed">
+              <span className="font-semibold">
                 {isCurrentlyBlocked
                   ? "Restore Subscription Access:"
                   : "Immediate Subscription Suspension:"}
@@ -651,11 +718,14 @@ const SubLifecycleActionsPanel = ({
 
         {/* CLEAR PENDING INFO */}
         {actionType === "CLEAR_PENDING" && (
-          <div className="p-3 rounded-xl bg-amber-50/80 border border-amber-200 text-xs text-amber-900 flex items-start gap-2.5">
-            <FontAwesomeIcon icon={faInfoCircle} className="mt-0.5 shrink-0" />
-            <div>
+          <div className="p-3.5 rounded-xl bg-amber-50/90 border border-amber-200/80 text-xs text-amber-900 flex items-start gap-2.5">
+            <FontAwesomeIcon
+              icon={faInfoCircle}
+              className="mt-0.5 shrink-0 text-amber-600"
+            />
+            <div className="leading-relaxed">
               Scheduled change to{" "}
-              <span className="font-bold">
+              <span className="font-semibold">
                 {subscription?.pendingPlanName ||
                   subscription?.scheduledPlan?.name ||
                   "staged plan"}
@@ -668,10 +738,12 @@ const SubLifecycleActionsPanel = ({
 
         {/* AUDIT REASON */}
         <div>
-          <label className="block text-xs font-semibold text-slate-700 mb-1">
+          <label className="block text-xs font-medium text-slate-700 mb-1.5">
             Admin Audit Reason{" "}
-            {actionType === "BLOCK" && !isCurrentlyBlocked && (
+            {actionType === "BLOCK" && !isCurrentlyBlocked ? (
               <span className="text-rose-500">*</span>
+            ) : (
+              <span className="text-slate-400 font-normal">(Optional)</span>
             )}
           </label>
           <input
@@ -679,33 +751,33 @@ const SubLifecycleActionsPanel = ({
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             placeholder="Recorded in immutable tenant governance logs..."
-            className="w-full h-9 px-3 rounded-xl border border-slate-200 bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#125FE2]/20 focus:border-[#125FE2]"
+            className="w-full h-10 px-3.5 rounded-xl border border-slate-200/80 bg-white text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-3 focus:ring-[#125FE2]/12 focus:border-[#125FE2] transition-all"
             required={actionType === "BLOCK" && !isCurrentlyBlocked}
           />
         </div>
 
         {/* Footer Buttons */}
-        <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+        <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
           <button
             type="button"
             onClick={onClose}
             disabled={submitting}
-            className="btn-secondary h-9 px-4 rounded-xl text-xs"
+            className="btn-secondary h-9 px-4 rounded-xl text-xs disabled:opacity-50"
           >
             Cancel
           </button>
           <button
             type="submit"
             disabled={submitting}
-            className={`h-9 px-4 rounded-xl text-white text-xs font-semibold inline-flex items-center gap-2 transition-colors disabled:opacity-50 ${
+            className={`h-9 px-5 rounded-xl text-white text-xs font-semibold inline-flex items-center gap-2 transition-colors disabled:opacity-50 ${
               actionType === "BLOCK" && !isCurrentlyBlocked
                 ? "bg-rose-600 hover:bg-rose-700"
-                : "bg-[#125FE2] hover:bg-[#0F54D0]"
+                : "btn-primary"
             }`}
           >
             <FontAwesomeIcon
               icon={submitting ? faSyncAlt : faCheckCircle}
-              className={submitting ? "animate-spin" : ""}
+              className={`text-xs ${submitting ? "animate-spin" : ""}`}
             />
             <span>
               {submitting
@@ -717,7 +789,7 @@ const SubLifecycleActionsPanel = ({
           </button>
         </div>
       </form>
-    </div>
+    </motion.div>
   );
 };
 
@@ -747,13 +819,17 @@ const SUB_VIEWS = [
 const TenantSubscriptionTab = ({
   tenantId,
   detail,
+  activeSubView,
   initialSubView = "lifecycle",
   onSubViewChange,
   onParentRefresh,
   onTenantMutated,
   notify: parentNotify,
 }) => {
-  const [subView, setSubView] = useState(initialSubView || "lifecycle");
+  const [internalSubView, setInternalSubView] = useState(
+    activeSubView || initialSubView || "lifecycle",
+  );
+  const subView = activeSubView || internalSubView;
   const [subData, setSubData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [activeAction, setActiveAction] = useState(null);
@@ -769,17 +845,19 @@ const TenantSubscriptionTab = ({
   );
 
   useEffect(() => {
-    if (
+    if (activeSubView) {
+      setInternalSubView(activeSubView);
+    } else if (
       initialSubView &&
       SUB_VIEWS.some((v) => v.key === initialSubView) &&
-      initialSubView !== subView
+      initialSubView !== internalSubView
     ) {
-      setSubView(initialSubView);
+      setInternalSubView(initialSubView);
     }
-  }, [initialSubView, subView]);
+  }, [activeSubView, initialSubView, internalSubView]);
 
   const handleSelectSubView = (key) => {
-    setSubView(key);
+    setInternalSubView(key);
     onSubViewChange?.(key);
   };
 
@@ -869,104 +947,79 @@ const TenantSubscriptionTab = ({
 
   return (
     <div className="space-y-4">
-      {/* Sub-navigation bar */}
-      <div className="flex items-center justify-between flex-wrap gap-2 bg-white p-2 rounded-2xl border border-slate-200/80 shadow-[0_2px_8px_-3px_rgba(15,23,42,0.04)]">
-        <div className="flex items-center gap-1.5 flex-wrap">
-          {SUB_VIEWS.map((v) => {
-            const isActive = subView === v.key;
-            return (
-              <button
-                key={v.key}
-                type="button"
-                onClick={() => handleSelectSubView(v.key)}
-                className={`h-9 px-3.5 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-all ${
-                  isActive
-                    ? "bg-[#125FE2] text-white shadow-xs"
-                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-                }`}
-              >
-                <FontAwesomeIcon icon={v.icon} className="text-[11px]" />
-                <span>{v.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <button
-          type="button"
-          onClick={fetchSubscriptionDetail}
-          disabled={loading}
-          className="h-8 px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-600 inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
-        >
-          <FontAwesomeIcon
-            icon={faSyncAlt}
-            className={`text-[11px] ${loading ? "animate-spin text-[#125FE2]" : ""}`}
-          />
-          <span>Refresh Billing</span>
-        </button>
-      </div>
-
       <TabFeedbackBanner feedback={feedback} onDismiss={clearFeedback} />
 
       {/* Lifecycle Action Drawer / Inline Overlay */}
-      {activeAction && (
-        <SubLifecycleActionsPanel
-          actionType={activeAction}
-          tenantId={tenantId}
-          subscription={subscription}
-          onClose={() => setActiveAction(null)}
-          onSuccess={handleMutationSuccess}
-        />
-      )}
+      <AnimatePresence mode="wait">
+        {activeAction && (
+          <SubLifecycleActionsPanel
+            key={activeAction}
+            actionType={activeAction}
+            tenantId={tenantId}
+            subscription={subscription}
+            onClose={() => setActiveAction(null)}
+            onSuccess={handleMutationSuccess}
+          />
+        )}
+      </AnimatePresence>
 
       {/* Active Sub-View */}
-      {subView === "lifecycle" && (
-        <SubPlanLifecycleView
-          subscription={subscription}
-          autopay={autopay}
-          usage={usage}
-          entitlements={entitlements}
-          effectiveLimits={effectiveLimits}
-          effectiveGraceDays={effectiveGraceDays}
-          loading={loading}
-          activeAction={activeAction}
-          onTriggerAction={(actionKey) =>
-            setActiveAction((prev) => (prev === actionKey ? null : actionKey))
-          }
-        />
-      )}
+      <motion.div
+        key={subView}
+        initial={{ opacity: 0, y: 4 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.15 }}
+      >
+        {subView === "lifecycle" && (
+          <SubPlanLifecycleView
+            subscription={subscription}
+            autopay={autopay}
+            usage={usage}
+            entitlements={entitlements}
+            effectiveLimits={effectiveLimits}
+            effectiveGraceDays={effectiveGraceDays}
+            loading={loading}
+            activeAction={activeAction}
+            onTriggerAction={(actionKey) =>
+              setActiveAction((prev) =>
+                prev === actionKey ? null : actionKey,
+              )
+            }
+          />
+        )}
 
-      {subView === "limits" && (
-        <SubLimitsOverridesView
-          tenantId={tenantId}
-          subscription={subscription}
-          usage={usage}
-          entitlements={entitlements}
-          effectiveLimits={effectiveLimits}
-          onUpdated={handleMutationSuccess}
-          notify={notify}
-        />
-      )}
+        {subView === "limits" && (
+          <SubLimitsOverridesView
+            tenantId={tenantId}
+            subscription={subscription}
+            usage={usage}
+            entitlements={entitlements}
+            effectiveLimits={effectiveLimits}
+            onUpdated={handleMutationSuccess}
+            notify={notify}
+          />
+        )}
 
-      {subView === "addons" && (
-        <SubAddOnsView
-          tenantId={tenantId}
-          addOns={addOns}
-          availableAddOns={availableAddOns}
-          subscription={subscription}
-          onUpdated={handleMutationSuccess}
-          notify={notify}
-        />
-      )}
+        {subView === "addons" && (
+          <SubAddOnsView
+            tenantId={tenantId}
+            addOns={addOns}
+            availableAddOns={availableAddOns}
+            subscription={subscription}
+            onUpdated={handleMutationSuccess}
+            notify={notify}
+          />
+        )}
 
-      {subView === "history" && (
-        <SubBillingHistoryView
-          tenantId={tenantId}
-          recentPayments={recentPayments}
-          recentInvoices={recentInvoices}
-          notify={notify}
-        />
-      )}
+        {subView === "history" && (
+          <SubBillingHistoryView
+            tenantId={tenantId}
+            recentPayments={recentPayments}
+            recentInvoices={recentInvoices}
+            notify={notify}
+          />
+        )}
+      </motion.div>
     </div>
   );
 };

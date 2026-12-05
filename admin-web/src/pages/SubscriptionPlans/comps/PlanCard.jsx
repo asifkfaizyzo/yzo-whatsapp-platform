@@ -1,5 +1,6 @@
 // admin-web/src/pages/SubscriptionPlans/comps/PlanCard.jsx (do not remove this comment)
 import React, { useState, useMemo } from 'react';
+import { motion } from 'framer-motion';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
   faCheck,
@@ -184,16 +185,26 @@ export const PlanCard = ({
     };
   }, [resolved]);
 
+  // Pill Dock Tabs definition
+  const tabs = [
+    { id: 'QUOTAS', label: 'Quotas' },
+    { id: 'ADDONS', label: 'Add-Ons', count: allowedAddOns.length },
+    { id: 'FEATURES', label: 'Channels', count: channels.length + integrations.length + enabledFlags.length },
+    { id: 'ALL', label: 'Rules', count: allEntries.length },
+  ];
+
+  const planIdentifier = plan.id || plan.slug || plan.key || 'plan';
+
   return (
     <div
-      className={`group bg-white rounded-xl border transition-all duration-150 flex flex-col justify-between relative overflow-hidden ${
+      className={`group bg-white rounded-2xl border transition-all duration-200 flex flex-col justify-between relative overflow-hidden ${
         isArchived
           ? 'border-slate-200/80 bg-slate-50/60 opacity-80'
           : isInactive
-          ? 'border-amber-200/90 bg-white shadow-[0_2px_10px_-4px_rgba(15,23,42,0.04)]'
+          ? 'border-amber-200/90 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.03)]'
           : isCustom
-          ? 'border-violet-200/90 shadow-[0_2px_12px_-4px_rgba(124,58,237,0.08)] hover:border-violet-300'
-          : 'border-slate-200/85 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.05)] hover:border-[#125FE2]/40 hover:shadow-[0_8px_24px_-6px_rgba(15,23,42,0.1)]'
+          ? 'border-violet-200/90 shadow-[0_1px_3px_rgba(124,58,237,0.06)] hover:border-violet-300 hover:shadow-md'
+          : 'border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.03)] hover:border-[#125FE2]/40 hover:shadow-md'
       }`}
     >
       {/* Top Accent Bar by Plan State */}
@@ -212,7 +223,7 @@ export const PlanCard = ({
       />
 
       {/* 1. Card Header */}
-      <div className="p-5 pb-3.5">
+      <div className="p-4 sm:p-5 pb-3">
         <div className="flex items-center justify-between gap-2 mb-2.5">
           <div className="flex items-center gap-1.5 flex-wrap">
             {/* Lifecycle Status Pill */}
@@ -261,21 +272,21 @@ export const PlanCard = ({
 
             {/* Plan Type Pill */}
             {isCustom && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold rounded-full bg-violet-50 text-violet-700 border border-violet-200/80">
-                <FontAwesomeIcon icon={faWandMagicSparkles} className="w-2.5 h-2.5" /> Custom
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-violet-50 text-violet-700 border border-violet-200/80">
+                <FontAwesomeIcon icon={faWandMagicSparkles} className="text-[10px]" /> Custom
               </span>
             )}
 
             {isPromo && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold rounded-full bg-fuchsia-50 text-fuchsia-700 border border-fuchsia-200/80">
-                <FontAwesomeIcon icon={faWandMagicSparkles} className="w-2.5 h-2.5" /> Promo
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-fuchsia-50 text-fuchsia-700 border border-fuchsia-200/80">
+                <FontAwesomeIcon icon={faWandMagicSparkles} className="text-[10px]" /> Promo
               </span>
             )}
 
             {/* Marketing Ribbon Badge */}
             {plan.badgeText && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold rounded-full bg-[#125FE2]/10 text-[#125FE2] border border-[#125FE2]/20">
-                <FontAwesomeIcon icon={faTag} className="w-2.5 h-2.5" /> {plan.badgeText}
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-[#EBF2FE] text-[#125FE2] border border-[#BFDBFE]/80">
+                <FontAwesomeIcon icon={faTag} className="text-[10px]" /> {plan.badgeText}
               </span>
             )}
 
@@ -283,9 +294,9 @@ export const PlanCard = ({
             {isEditLocked && (
               <span
                 title="Prices and quotas are locked because this plan has active subscribers or payment mandates"
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-slate-100 text-slate-600 border border-slate-200/80"
+                className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-full bg-slate-100 text-slate-600 border border-slate-200/80"
               >
-                <FontAwesomeIcon icon={faLock} className="w-2.5 h-2.5 text-slate-500" /> Locked
+                <FontAwesomeIcon icon={faLock} className="text-[10px] text-slate-500" /> Locked
               </span>
             )}
           </div>
@@ -302,18 +313,18 @@ export const PlanCard = ({
 
         {/* Title & Slug Row */}
         <div className="flex items-baseline justify-between gap-2">
-          <h3 className="text-base font-bold text-slate-900 tracking-tight truncate">
+          <h3 className="text-base font-bold text-slate-900 tracking-tight truncate group-hover:text-[#125FE2] transition-colors">
             {plan.name}
           </h3>
           <div className="flex items-center gap-1.5 shrink-0">
             {plan.slug && (
-              <code className="text-[10px] font-mono font-semibold text-slate-500 bg-slate-100 border border-slate-200/70 px-1.5 py-0.5 rounded">
+              <code className="text-[10px] font-mono font-semibold text-slate-500 bg-slate-100 border border-slate-200/70 px-1.5 py-0.5 rounded-md">
                 {plan.slug}
               </code>
             )}
             <span
               title="Catalog Sort Order"
-              className="text-[10px] font-bold text-slate-400 tabular-nums"
+              className="text-[10px] font-bold text-slate-400 tnum"
             >
               #{plan.sortOrder ?? 0}
             </span>
@@ -322,7 +333,7 @@ export const PlanCard = ({
 
         {/* Description */}
         {plan.description ? (
-          <p className="text-xs text-slate-500 mt-1 line-clamp-1">
+          <p className="text-xs text-slate-500 mt-1 line-clamp-1 leading-relaxed">
             {plan.description}
           </p>
         ) : (
@@ -334,21 +345,21 @@ export const PlanCard = ({
         {/* Offer Validity Banner */}
         {(plan.offerValidUntil || plan.isOfferExpired) && (
           <div
-            className={`mt-2.5 flex items-center justify-between gap-2 text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border ${
+            className={`mt-2.5 flex items-center justify-between gap-2 text-[11px] font-semibold px-2.5 py-1.5 rounded-xl border ${
               plan.isOfferExpired
                 ? 'bg-rose-50/80 text-rose-700 border-rose-200/80'
                 : 'bg-amber-50/80 text-amber-800 border-amber-200/80'
             }`}
           >
             <div className="flex items-center gap-1.5">
-              <FontAwesomeIcon icon={faCalendarDays} className="w-3.5 h-3.5 shrink-0" />
+              <FontAwesomeIcon icon={faCalendarDays} className="text-xs shrink-0" />
               <span>
                 {plan.isOfferExpired ? 'Offer Expired:' : 'Valid Until:'}{' '}
-                <strong>{formatIstDateTime(plan.offerValidUntil)}</strong>
+                <strong className="tnum">{formatIstDateTime(plan.offerValidUntil)}</strong>
               </span>
             </div>
             {plan.isOfferExpired && (
-              <span className="px-1.5 py-0.2 rounded bg-rose-100 text-rose-700 text-[10px] font-bold uppercase">
+              <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold uppercase">
                 Expired
               </span>
             )}
@@ -357,16 +368,16 @@ export const PlanCard = ({
       </div>
 
       {/* 2. Recessed Pricing & Billing Cycles Matrix */}
-      <div className="mx-5 p-3 rounded-xl bg-[#F8FAFC] border border-slate-200/85">
+      <div className="mx-4 sm:mx-5 p-3 rounded-xl bg-[#F8FAFC] border border-slate-200/70">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-baseline gap-1.5">
             {plan.originalPrice != null &&
               Number(plan.originalPrice) > Number(plan.monthlyPrice) && (
-                <span className="text-xs font-semibold text-slate-400 line-through tabular-nums">
+                <span className="text-xs font-semibold text-slate-400 line-through tnum">
                   {formatRupees(plan.originalPrice)}
                 </span>
               )}
-            <span className="text-xl font-extrabold text-slate-900 tracking-tight tabular-nums">
+            <span className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight tnum">
               {Number(plan.monthlyPrice) === 0
                 ? 'Free (₹0)'
                 : formatRupees(plan.monthlyPrice)}
@@ -374,15 +385,15 @@ export const PlanCard = ({
             <span className="text-xs font-medium text-slate-500">/ mo</span>
 
             {discountPercent && (
-              <span className="ml-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-1.5 py-0.5 rounded-md tabular-nums">
+              <span className="ml-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-1.5 py-0.5 rounded-md tnum">
                 {discountPercent}% OFF
               </span>
             )}
           </div>
 
           {plan.hasTrial ? (
-            <span className="text-[11px] font-bold text-[#125FE2] bg-[#125FE2]/10 border border-[#125FE2]/20 px-2 py-0.5 rounded-md shrink-0">
-              {plan.trialDays}d Free Trial
+            <span className="text-[11px] font-bold text-[#125FE2] bg-[#EBF2FE] border border-[#BFDBFE]/80 px-2 py-0.5 rounded-md shrink-0">
+              <span className="tnum">{plan.trialDays}</span>d Free Trial
             </span>
           ) : (
             <span className="text-[10px] font-semibold text-slate-400">
@@ -393,17 +404,17 @@ export const PlanCard = ({
 
         {/* Quarterly & Annual Cycle Strip */}
         <div className="grid grid-cols-2 gap-2 mt-2.5 pt-2 border-t border-slate-200/70 text-[11px]">
-          <div className="flex items-center justify-between bg-white px-2.5 py-1 rounded-lg border border-slate-200/70">
+          <div className="flex items-center justify-between bg-white px-2.5 py-1 rounded-lg border border-slate-200/70 shadow-[0_1px_2px_rgba(15,23,42,0.02)]">
             <span className="text-slate-500 font-medium">Quarterly</span>
-            <strong className="font-bold text-slate-800 tabular-nums">
+            <strong className="font-bold text-slate-800 tnum">
               {plan.quarterlyPrice != null
                 ? formatRupees(plan.quarterlyPrice)
                 : 'Not offered'}
             </strong>
           </div>
-          <div className="flex items-center justify-between bg-white px-2.5 py-1 rounded-lg border border-slate-200/70">
+          <div className="flex items-center justify-between bg-white px-2.5 py-1 rounded-lg border border-slate-200/70 shadow-[0_1px_2px_rgba(15,23,42,0.02)]">
             <span className="text-slate-500 font-medium">Annual</span>
-            <strong className="font-bold text-slate-800 tabular-nums">
+            <strong className="font-bold text-slate-800 tnum">
               {plan.annualPrice != null
                 ? formatRupees(plan.annualPrice)
                 : 'Not offered'}
@@ -413,77 +424,50 @@ export const PlanCard = ({
       </div>
 
       {/* 3. Built-In 4-Tab Capability Inspector */}
-      <div className="p-5 pt-3.5 flex-1 flex flex-col">
-        {/* Recessed Tab Bar */}
-        <div className="flex items-center justify-between gap-2 mb-2.5">
-          <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F4F7FB] border border-slate-200/80 w-full">
-            <button
-              type="button"
-              onClick={() => setActiveTab('QUOTAS')}
-              className={`flex-1 py-1 px-1.5 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
-                activeTab === 'QUOTAS'
-                  ? 'bg-white text-[#125FE2] shadow-2xs border border-slate-200/60'
-                  : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              Quotas
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('ADDONS')}
-              className={`flex-1 py-1 px-1.5 rounded-md text-[11px] font-bold transition-all cursor-pointer inline-flex items-center justify-center gap-1 ${
-                activeTab === 'ADDONS'
-                  ? 'bg-white text-[#125FE2] shadow-2xs border border-slate-200/60'
-                  : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              <span>Add-Ons</span>
-              <span
-                className={`text-[10px] px-1 rounded tabular-nums ${
-                  activeTab === 'ADDONS'
-                    ? 'bg-[#EBF2FE] text-[#125FE2] font-extrabold'
-                    : 'bg-slate-200/80 text-slate-600'
-                }`}
-              >
-                {allowedAddOns.length}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('FEATURES')}
-              className={`flex-1 py-1 px-1.5 rounded-md text-[11px] font-bold transition-all cursor-pointer inline-flex items-center justify-center gap-1 ${
-                activeTab === 'FEATURES'
-                  ? 'bg-white text-[#125FE2] shadow-2xs border border-slate-200/60'
-                  : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              <span>Channels & Apps</span>
-              <span className="text-[10px] px-1 rounded bg-slate-100 text-slate-600 tabular-nums">
-                {channels.length + integrations.length + enabledFlags.length}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('ALL')}
-              className={`flex-1 py-1 px-1.5 rounded-md text-[11px] font-bold transition-all cursor-pointer inline-flex items-center justify-center gap-1 ${
-                activeTab === 'ALL'
-                  ? 'bg-white text-[#125FE2] shadow-2xs border border-slate-200/60'
-                  : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              <span>All Rules</span>
-              <span className="text-[10px] px-1 rounded bg-slate-100 text-slate-600 tabular-nums">
-                {allEntries.length}
-              </span>
-            </button>
+      <div className="p-4 sm:p-5 pt-3 flex-1 flex flex-col">
+        {/* Recessed Pill Dock Tab Bar */}
+        <div className="mb-2.5">
+          <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#F4F7FB] border border-slate-200/70 text-xs">
+            {tabs.map((tab) => {
+              const isSelected = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`relative py-1 px-1.5 rounded-lg text-[11px] font-semibold transition-colors duration-150 flex items-center justify-center gap-1 cursor-pointer truncate ${
+                    isSelected
+                      ? 'text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {isSelected && (
+                    <motion.div
+                      layoutId={`planTabPill-${planIdentifier}`}
+                      className="absolute inset-0 rounded-lg bg-[#125FE2] shadow-xs"
+                      transition={{ type: 'spring', stiffness: 500, damping: 35 }}
+                    />
+                  )}
+                  <span className="relative z-10 truncate">{tab.label}</span>
+                  {tab.count !== undefined && (
+                    <span
+                      className={`relative z-10 text-[10px] px-1 rounded-sm tnum font-bold ${
+                        isSelected
+                          ? 'bg-white/20 text-white'
+                          : 'bg-slate-200/80 text-slate-600'
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        {/* Locked-Height Tab Viewport so Cards Never Jump */}
-        <div className="h-[210px] flex flex-col justify-between overflow-hidden">
+        {/* Locked-Height Tab Viewport */}
+        <div className="h-[212px] flex flex-col justify-between overflow-hidden">
           {/* TAB 1: CORE QUOTAS */}
           {activeTab === 'QUOTAS' && (
             <div className="flex flex-col justify-between h-full">
@@ -496,28 +480,28 @@ export const PlanCard = ({
                   return (
                     <div
                       key={q.key}
-                      className={`p-2 rounded-lg border flex flex-col justify-between ${
+                      className={`p-2 rounded-xl border flex flex-col justify-between ${
                         isZero
                           ? 'bg-slate-50/70 border-slate-200/60 text-slate-400'
-                          : 'bg-[#F8FAFC] border-slate-200/80'
+                          : 'bg-[#F8FAFC] border-slate-200/70'
                       }`}
                     >
-                      <span className="text-[10px] font-semibold text-slate-500 truncate">
+                      <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider truncate">
                         {q.label}
                       </span>
                       <div className="flex items-center gap-1 mt-0.5">
                         {isUnlim ? (
                           <span className="inline-flex items-center gap-1 text-xs font-extrabold text-[#125FE2]">
-                            <FontAwesomeIcon icon={faInfinity} className="w-3.5 h-3.5 shrink-0" />
+                            <FontAwesomeIcon icon={faInfinity} className="text-xs shrink-0" />
                             Unlimited
                           </span>
                         ) : isZero ? (
                           <span className="inline-flex items-center gap-1 text-xs font-bold text-slate-400">
-                            <FontAwesomeIcon icon={faBan} className="w-3 h-3 shrink-0" />
+                            <FontAwesomeIcon icon={faBan} className="text-xs shrink-0" />
                             Blocked (0)
                           </span>
                         ) : (
-                          <span className="text-xs font-extrabold text-slate-900 tabular-nums truncate">
+                          <span className="text-xs font-extrabold text-slate-900 tnum truncate">
                             {formatQuotaNumber(q.val, q.suffix)}
                           </span>
                         )}
@@ -530,7 +514,7 @@ export const PlanCard = ({
               {/* Bottom Summary Strip */}
               <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px]">
                 <div className="flex items-center gap-1.5 min-w-0">
-                  <FontAwesomeIcon icon={faBoxesStacked} className="w-3.5 h-3.5 text-[#125FE2] shrink-0" />
+                  <FontAwesomeIcon icon={faBoxesStacked} className="text-xs text-[#125FE2] shrink-0" />
                   <span className="text-slate-600 font-semibold truncate">
                     {allowedAddOns.length > 0
                       ? `${allowedAddOns.length} add-on pack(s) linked`
@@ -553,10 +537,10 @@ export const PlanCard = ({
             <div className="h-full overflow-y-auto pr-1 space-y-1.5">
               {allowedAddOns.length === 0 ? (
                 <div className="h-full flex flex-col items-center justify-center text-center p-4">
-                  <div className="w-9 h-9 rounded-xl bg-slate-100 flex items-center justify-center text-slate-400 mb-2">
+                  <div className="w-9 h-9 rounded-xl bg-[#EBF2FE] flex items-center justify-center text-[#125FE2] mb-2">
                     <FontAwesomeIcon icon={faBoxesStacked} className="text-sm" />
                   </div>
-                  <p className="text-xs font-bold text-slate-700">No Add-Ons Linked</p>
+                  <p className="text-xs font-bold text-slate-800">No Add-Ons Linked</p>
                   <p className="text-[11px] text-slate-400 mt-0.5 max-w-xs leading-relaxed">
                     Tenants on this plan cannot discover or purchase add-on or top-up packs.
                   </p>
@@ -574,9 +558,9 @@ export const PlanCard = ({
                   return (
                     <div
                       key={addon.id || addon.key}
-                      className={`p-2 rounded-lg border flex items-center justify-between gap-2.5 transition-all ${
+                      className={`p-2 rounded-xl border flex items-center justify-between gap-2.5 transition-colors ${
                         addon.isActive
-                          ? 'bg-[#F8FAFC] border-slate-200/80 hover:border-[#125FE2]/30'
+                          ? 'bg-[#F8FAFC] border-slate-200/70 hover:border-[#125FE2]/30'
                           : 'bg-slate-50/70 border-slate-200/60 opacity-75'
                       }`}
                     >
@@ -584,7 +568,7 @@ export const PlanCard = ({
                         <div
                           className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
                             isTopUp
-                              ? 'bg-amber-100/70 text-amber-700'
+                              ? 'bg-indigo-50 text-indigo-700'
                               : 'bg-[#EBF2FE] text-[#125FE2]'
                           }`}
                         >
@@ -607,7 +591,7 @@ export const PlanCard = ({
                           <div className="flex items-center gap-1.5 text-[10px] text-slate-500 font-medium">
                             <span className="font-mono text-slate-400">{addon.key}</span>
                             <span>•</span>
-                            <span className="font-semibold text-slate-700">
+                            <span className="font-semibold text-slate-700 tnum">
                               {formatRupees(addon.price)}
                               {isRecurring
                                 ? ` / ${
@@ -624,7 +608,7 @@ export const PlanCard = ({
                       </div>
 
                       <div className="shrink-0 text-right">
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-[#EBF2FE] text-[#125FE2] border border-[#BFDBFE]/70">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-[#EBF2FE] text-[#125FE2] border border-[#BFDBFE]/70 tnum">
                           {isBool
                             ? `Unlocks ${label}`
                             : `+${Number(addon.entitlementValue).toLocaleString('en-IN')} ${
@@ -645,7 +629,7 @@ export const PlanCard = ({
               {/* Channels */}
               <div>
                 <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                  <FontAwesomeIcon icon={faShareNodes} className="w-3 h-3" />
+                  <FontAwesomeIcon icon={faShareNodes} className="text-[10px]" />
                   <span>Allowed Channels ({channels.length})</span>
                 </div>
                 {channels.length > 0 ? (
@@ -653,9 +637,9 @@ export const PlanCard = ({
                     {channels.map((ch) => (
                       <span
                         key={ch}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-[#125FE2]/10 text-[#125FE2] border border-[#125FE2]/20"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-[#EBF2FE] text-[#125FE2] border border-[#BFDBFE]/70"
                       >
-                        <FontAwesomeIcon icon={faCheck} className="w-2.5 h-2.5" />
+                        <FontAwesomeIcon icon={faCheck} className="text-[9px]" />
                         {ch.replace(/_/g, ' ')}
                       </span>
                     ))}
@@ -670,7 +654,7 @@ export const PlanCard = ({
               {/* Integrations */}
               <div>
                 <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                  <FontAwesomeIcon icon={faLayerGroup} className="w-3 h-3" />
+                  <FontAwesomeIcon icon={faLayerGroup} className="text-[10px]" />
                   <span>Integrations ({integrations.length})</span>
                 </div>
                 {integrations.length > 0 ? (
@@ -680,7 +664,7 @@ export const PlanCard = ({
                         key={intg}
                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-violet-50 text-violet-700 border border-violet-200/80"
                       >
-                        <FontAwesomeIcon icon={faCheck} className="w-2.5 h-2.5" />
+                        <FontAwesomeIcon icon={faCheck} className="text-[9px]" />
                         {intg.replace(/_/g, ' ')}
                       </span>
                     ))}
@@ -695,7 +679,7 @@ export const PlanCard = ({
               {/* Unlocked Feature Flags */}
               <div>
                 <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                  <FontAwesomeIcon icon={faSliders} className="w-3 h-3" />
+                  <FontAwesomeIcon icon={faSliders} className="text-[10px]" />
                   <span>Unlocked Capabilities ({enabledFlags.length})</span>
                 </div>
                 {enabledFlags.length > 0 ? (
@@ -705,7 +689,7 @@ export const PlanCard = ({
                         key={flag.key}
                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/80"
                       >
-                        <FontAwesomeIcon icon={faCheck} className="w-2.5 h-2.5" />
+                        <FontAwesomeIcon icon={faCheck} className="text-[9px]" />
                         {flag.label}
                       </span>
                     ))}
@@ -721,7 +705,7 @@ export const PlanCard = ({
 
           {/* TAB 4: ALL CONFIGURED RULES AUDIT LIST */}
           {activeTab === 'ALL' && (
-            <div className="h-full overflow-y-auto pr-1 divide-y divide-slate-100 border border-slate-200/70 rounded-lg bg-[#F8FAFC] px-2.5">
+            <div className="h-full overflow-y-auto pr-1 divide-y divide-slate-100 border border-slate-200/70 rounded-xl bg-[#F8FAFC] px-2.5">
               {allEntries.length === 0 ? (
                 <div className="h-full flex items-center justify-center text-xs text-slate-400">
                   No resolved entitlements available
@@ -743,10 +727,10 @@ export const PlanCard = ({
                       >
                         {humanizeKey(key)}
                       </span>
-                      <span className="font-bold shrink-0 tabular-nums">
+                      <span className="font-bold shrink-0 tnum">
                         {isUnlim ? (
-                          <span className="text-[#125FE2] inline-flex items-center gap-0.5">
-                            <FontAwesomeIcon icon={faInfinity} className="w-3 h-3" /> Unlimited
+                          <span className="text-[#125FE2] inline-flex items-center gap-1">
+                            <FontAwesomeIcon icon={faInfinity} className="text-xs" /> Unlimited
                           </span>
                         ) : isBool ? (
                           <span
@@ -778,17 +762,17 @@ export const PlanCard = ({
       </div>
 
       {/* 4. Card Footer Strip */}
-      <div className="px-5 py-3 bg-[#F8FAFC] border-t border-slate-200/80 flex items-center justify-between gap-2 text-xs">
+      <div className="px-4 sm:px-5 py-3 bg-[#F8FAFC] border-t border-slate-200/80 flex items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="inline-flex items-center gap-1.5 font-bold text-slate-700 tabular-nums">
-            <FontAwesomeIcon icon={faUsers} className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+          <span className="inline-flex items-center gap-1.5 font-bold text-slate-700 tnum">
+            <FontAwesomeIcon icon={faUsers} className="text-slate-400 text-xs shrink-0" />
             <span>{plan.activeSubscribers || 0} active</span>
           </span>
 
           <span
             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border ${visMeta.color}`}
           >
-            <FontAwesomeIcon icon={visMeta.icon} className="w-3 h-3" />
+            <FontAwesomeIcon icon={visMeta.icon} className="text-[10px]" />
             <span>{visMeta.label}</span>
           </span>
         </div>
@@ -796,9 +780,9 @@ export const PlanCard = ({
         <button
           type="button"
           onClick={() => onEdit && onEdit(plan)}
-          className="inline-flex items-center gap-1 text-xs font-bold text-[#125FE2] hover:text-[#0e4ec0] transition-colors cursor-pointer shrink-0"
+          className="inline-flex items-center gap-1.5 text-xs font-bold text-[#125FE2] hover:text-[#0e4ec0] transition-colors cursor-pointer shrink-0"
         >
-          <FontAwesomeIcon icon={faPenToSquare} className="w-3 h-3" />
+          <FontAwesomeIcon icon={faPenToSquare} className="text-xs" />
           <span>{isArchived ? 'View' : 'Configure'}</span>
         </button>
       </div>

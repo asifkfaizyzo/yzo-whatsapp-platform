@@ -261,12 +261,12 @@ export const TENANT_MODES = {
 export const TENANT_MODE_META = {
   [TENANT_MODES.DETAILS]: {
     label: "Tenant Details",
-    shortLabel: "Details",
+    shortLabel: "Tenant Details",
     icon: faBuilding,
   },
   [TENANT_MODES.BILLING]: {
     label: "Subscription & Billing",
-    shortLabel: "Billing",
+    shortLabel: "Subscription Details",
     icon: faCreditCard,
   },
 };

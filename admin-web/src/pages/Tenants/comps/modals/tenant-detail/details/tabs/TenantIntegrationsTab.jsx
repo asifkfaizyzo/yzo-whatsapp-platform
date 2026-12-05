@@ -1,4 +1,4 @@
-// admin-web/src/pages/Tenants/comps/modals/tabs/TenantIntegrationsTab.jsx (do not remove this comment)
+// admin-web/src/pages/Tenants/comps/modals/tenant-detail/details/tabs/TenantIntegrationsTab.jsx (do not remove this comment)
 import React from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {

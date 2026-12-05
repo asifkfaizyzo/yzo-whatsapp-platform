@@ -1,4 +1,4 @@
-﻿// admin-web/src/pages/Notifications/NotificationsPage.jsx (do not remove this comment)
+// admin-web/src/pages/Notifications/NotificationsPage.jsx (do not remove this comment)
 import React, { useEffect, useState } from "react";
 import {
   Bell,

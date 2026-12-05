@@ -1,4 +1,4 @@
-// admin-web/src/pages/Tenants/comps/modals/tabs/subscription/SubLimitsOverridesView.jsx (do not remove this comment)
+// admin-web/src/pages/Tenants/comps/modals/tenant-detail/subscription/tabs/SubLimitsOverridesView.jsx (do not remove this comment)
 import React, { useState, useEffect, useMemo } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
@@ -16,13 +16,14 @@ import {
   faLayerGroup,
 } from '@fortawesome/free-solid-svg-icons';
 import { ToneBadge } from '../../../../TenantBadges';
+import StyledSelect from '../../../../../../../components/common/StyledSelect';
 import {
   getPlansRegistry,
   updateSubscriptionLimits,
 } from '../../../../../../../api/subscriptions';
 
 const CARD_SHELL =
-  'p-4 rounded-2xl bg-white border border-slate-200/80 shadow-[0_2px_8px_-3px_rgba(15,23,42,0.04)]';
+  'bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]';
 
 const CATEGORY_LABELS = {
   TEAM: 'Team & Seats',
@@ -224,6 +225,13 @@ const SubLimitsOverridesView = ({
     return ['ALL', ...Array.from(set)];
   }, [registryItems]);
 
+  const categoryOptions = useMemo(() => {
+    return categories.map((cat) => ({
+      value: cat,
+      label: cat === 'ALL' ? 'All Categories' : CATEGORY_LABELS[cat] || cat,
+    }));
+  }, [categories]);
+
   const filteredItems = useMemo(() => {
     return registryItems.filter((item) => {
       if (categoryFilter !== 'ALL' && item.category !== categoryFilter) {
@@ -313,16 +321,16 @@ const SubLimitsOverridesView = ({
 
   return (
     <form onSubmit={handleSave} className="space-y-4">
-      {/* Header & Filter Bar */}
-      <div className={`${CARD_SHELL} space-y-3`}>
-        <div className="flex items-center justify-between flex-wrap gap-3 pb-2 border-b border-slate-100">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-[#125FE2]/10 text-[#125FE2] flex items-center justify-center shrink-0">
+      {/* Header & Filter Card */}
+      <div className={`${CARD_SHELL} space-y-3.5`}>
+        <div className="flex items-center justify-between flex-wrap gap-3 pb-3 border-b border-slate-100">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-[#125FE2]/10 border border-[#125FE2]/20 text-[#125FE2] flex items-center justify-center shrink-0">
               <FontAwesomeIcon icon={faSlidersH} className="text-sm" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h4 className="text-sm font-bold text-slate-900">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h4 className="text-sm font-bold text-slate-900 tracking-tight">
                   Entitlements, Quotas &amp; Custom Overrides
                 </h4>
                 <ToneBadge
@@ -333,18 +341,18 @@ const SubLimitsOverridesView = ({
                   {activeOverrideCount === 1 ? '' : 's'}
                 </ToneBadge>
               </div>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-slate-500 mt-0.5">
                 Compare effective limits against live usage and configure per-tenant custom quota overrides.
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             {activeOverrideCount > 0 && (
               <button
                 type="button"
                 onClick={handleClearAllOverrides}
-                className="btn-secondary h-8 px-3 text-xs text-rose-600 hover:text-rose-700 rounded-xl gap-1.5"
+                className="h-8 px-3 rounded-xl border border-rose-200 bg-rose-50/50 hover:bg-rose-100/70 text-rose-700 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors shadow-2xs"
               >
                 <FontAwesomeIcon icon={faTrashAlt} className="text-[11px]" />
                 <span>Clear All Overrides</span>
@@ -354,7 +362,7 @@ const SubLimitsOverridesView = ({
               <button
                 type="button"
                 onClick={handleResetChanges}
-                className="btn-secondary h-8 px-3 text-xs rounded-xl gap-1.5"
+                className="h-8 px-3 rounded-xl border border-slate-200/80 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors shadow-2xs"
               >
                 <FontAwesomeIcon icon={faUndo} className="text-[11px]" />
                 <span>Discard Draft</span>
@@ -368,32 +376,28 @@ const SubLimitsOverridesView = ({
           <div className="relative flex-1 min-w-[200px]">
             <FontAwesomeIcon
               icon={faSearch}
-              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"
+              className="text-xs text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
             />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search entitlement key or name..."
-              className="w-full h-9 pl-9 pr-3 rounded-xl border border-slate-200 bg-white text-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-[#125FE2]/20 focus:border-[#125FE2]"
+              className="w-full h-9 pl-9 pr-3.5 text-xs bg-[#F8FAFC] focus:bg-white border border-slate-200/80 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#125FE2]/20 focus:border-[#125FE2] transition-all"
             />
           </div>
 
-          <select
-            value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value)}
-            className="h-9 px-3 rounded-xl border border-slate-200 bg-white text-slate-800 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#125FE2]/20 focus:border-[#125FE2]"
-          >
-            {categories.map((cat) => (
-              <option key={cat} value={cat}>
-                {cat === 'ALL'
-                  ? 'All Categories'
-                  : CATEGORY_LABELS[cat] || cat}
-              </option>
-            ))}
-          </select>
+          <div className="w-48 sm:w-56 shrink-0">
+            <StyledSelect
+              value={categoryFilter}
+              onChange={(val) => setCategoryFilter(val)}
+              options={categoryOptions}
+              highlightActive={false}
+              placeholder="All Categories"
+            />
+          </div>
 
-          <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer select-none px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200/80">
+          <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer select-none px-3 py-1.5 rounded-xl bg-[#F8FAFC] border border-slate-200/80 hover:border-slate-300 transition-colors h-9 shrink-0">
             <input
               type="checkbox"
               checked={showOverriddenOnly}
@@ -406,14 +410,14 @@ const SubLimitsOverridesView = ({
       </div>
 
       {error && (
-        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs font-medium text-rose-700 flex items-center gap-2">
-          <FontAwesomeIcon icon={faExclamationTriangle} className="shrink-0" />
+        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200/80 text-xs font-medium text-rose-700 flex items-center gap-2.5">
+          <FontAwesomeIcon icon={faExclamationTriangle} className="text-rose-500 shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
       {/* Entitlements Table */}
-      <div className={`${CARD_SHELL} p-0 overflow-hidden`}>
+      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.03)] overflow-hidden">
         {loadingRegistry && registryItems.length === 0 ? (
           <div className="py-12 text-center text-xs text-slate-400 flex flex-col items-center gap-2">
             <FontAwesomeIcon
@@ -434,15 +438,15 @@ const SubLimitsOverridesView = ({
             <p>Try clearing your search or category filter.</p>
           </div>
         ) : (
-          <div className="overflow-x-auto max-h-[420px] overflow-y-auto">
+          <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
-              <thead className="bg-slate-50/95 sticky top-0 z-10 border-b border-slate-200/80 text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
-                <tr>
-                  <th className="py-2.5 px-4">Entitlement</th>
-                  <th className="py-2.5 px-3">Category</th>
-                  <th className="py-2.5 px-3">Live Usage</th>
-                  <th className="py-2.5 px-3">Effective Limit</th>
-                  <th className="py-2.5 px-4 w-[320px]">
+              <thead>
+                <tr className="bg-[#F8FAFC] border-b border-slate-200/80 text-left text-[11px] font-semibold text-slate-500">
+                  <th className="py-3 px-4">Entitlement</th>
+                  <th className="py-3 px-3">Category</th>
+                  <th className="py-3 px-3">Live Usage</th>
+                  <th className="py-3 px-3">Effective Limit</th>
+                  <th className="py-3 px-4 w-[340px]">
                     Custom Override Editor
                   </th>
                 </tr>
@@ -462,13 +466,13 @@ const SubLimitsOverridesView = ({
                       key={item.key}
                       className={
                         hasOverride
-                          ? 'bg-amber-50/35 hover:bg-amber-50/60 transition-colors'
-                          : 'hover:bg-slate-50/70 transition-colors'
+                          ? 'bg-amber-50/30 hover:bg-amber-50/50 transition-colors'
+                          : 'hover:bg-[#F8FAFC] transition-colors'
                       }
                     >
                       {/* Name & Key */}
                       <td className="py-3 px-4">
-                        <div className="font-bold text-slate-800 flex items-center gap-1.5">
+                        <div className="font-semibold text-slate-900 flex items-center gap-1.5 flex-wrap">
                           <span>{item.label}</span>
                           {hasOverride && (
                             <ToneBadge tone="amber" dot={false}>
@@ -480,7 +484,7 @@ const SubLimitsOverridesView = ({
                           {item.key}
                         </div>
                         {item.description && (
-                          <div className="text-[11px] text-slate-500 mt-0.5 max-w-xs">
+                          <div className="text-[11px] text-slate-500 mt-0.5 max-w-xs leading-normal">
                             {item.description}
                           </div>
                         )}
@@ -494,7 +498,7 @@ const SubLimitsOverridesView = ({
                       </td>
 
                       {/* Usage */}
-                      <td className="py-3 px-3 font-mono font-semibold text-slate-700 whitespace-nowrap">
+                      <td className="py-3 px-3 font-mono font-semibold text-slate-700 whitespace-nowrap tnum">
                         {(() => {
                           if (currentUsage === null || currentUsage === undefined) return '—';
                           const n = Number(unwrapEntitlementValue(currentUsage));
@@ -518,28 +522,25 @@ const SubLimitsOverridesView = ({
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-2">
                           {item.type === 'BOOLEAN' ? (
-                            <select
-                              value={
-                                hasOverride ? String(Boolean(overrideVal)) : ''
-                              }
-                              onChange={(e) => {
-                                if (e.target.value === '') {
-                                  handleRemoveOverride(item.key);
-                                } else {
-                                  handleSetOverride(
-                                    item.key,
-                                    e.target.value === 'true'
-                                  );
-                                }
-                              }}
-                              className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-800 flex-1"
-                            >
-                              <option value="">Use Plan Default</option>
-                              <option value="true">Force Enabled (true)</option>
-                              <option value="false">
-                                Force Disabled (false)
-                              </option>
-                            </select>
+                            <div className="flex-1 min-w-[170px]">
+                              <StyledSelect
+                                value={hasOverride ? String(Boolean(overrideVal)) : ''}
+                                onChange={(val) => {
+                                  if (val === '') {
+                                    handleRemoveOverride(item.key);
+                                  } else {
+                                    handleSetOverride(item.key, val === 'true');
+                                  }
+                                }}
+                                options={[
+                                  { value: '', label: 'Use Plan Default' },
+                                  { value: 'true', label: 'Force Enabled (true)' },
+                                  { value: 'false', label: 'Force Disabled (false)' },
+                                ]}
+                                highlightActive={false}
+                                placeholder="Use Plan Default"
+                              />
+                            </div>
                           ) : item.type === 'STRING_ARRAY' ? (
                             <input
                               type="text"
@@ -562,8 +563,8 @@ const SubLimitsOverridesView = ({
                                   );
                                 }
                               }}
-                              placeholder="Comma-separated values (or empty for default)"
-                              className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-mono text-slate-800 flex-1"
+                              placeholder="Comma-separated items (or empty for default)"
+                              className="h-8 px-3 rounded-xl border border-slate-200/80 bg-[#F8FAFC] focus:bg-white text-xs font-mono text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#125FE2]/20 focus:border-[#125FE2] flex-1 transition-all"
                             />
                           ) : (
                             <div className="flex items-center gap-1.5 flex-1">
@@ -583,36 +584,36 @@ const SubLimitsOverridesView = ({
                                   }
                                 }}
                                 placeholder="Plan default"
-                                className="w-28 h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-mono text-slate-800"
+                                className="w-28 h-8 px-2.5 rounded-xl border border-slate-200/80 bg-[#F8FAFC] focus:bg-white text-xs font-mono text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#125FE2]/20 focus:border-[#125FE2] transition-all"
                               />
                               <button
                                 type="button"
                                 onClick={() => handleSetOverride(item.key, -1)}
-                                className={`h-8 px-2 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
+                                className={`h-8 px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 transition-all shadow-2xs ${
                                   hasOverride && Number(overrideVal) === -1
-                                    ? 'bg-[#125FE2] text-white border-[#125FE2]'
-                                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                                    ? 'bg-[#125FE2] text-white border-[#125FE2] shadow-xs'
+                                    : 'bg-white text-slate-600 border-slate-200/80 hover:bg-slate-50 hover:text-slate-900'
                                 }`}
                                 title="Set Unlimited (-1)"
                               >
                                 <FontAwesomeIcon
                                   icon={faInfinity}
-                                  className="text-[10px]"
+                                  className="text-[11px]"
                                 />
                               </button>
                               <button
                                 type="button"
                                 onClick={() => handleSetOverride(item.key, 0)}
-                                className={`h-8 px-2 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
+                                className={`h-8 px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 transition-all shadow-2xs ${
                                   hasOverride && Number(overrideVal) === 0
-                                    ? 'bg-rose-600 text-white border-rose-600'
-                                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                                    ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
+                                    : 'bg-white text-slate-600 border-slate-200/80 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200'
                                 }`}
                                 title="Block / Set 0"
                               >
                                 <FontAwesomeIcon
                                   icon={faBan}
-                                  className="text-[10px]"
+                                  className="text-[11px]"
                                 />
                               </button>
                             </div>
@@ -622,10 +623,10 @@ const SubLimitsOverridesView = ({
                             <button
                               type="button"
                               onClick={() => handleRemoveOverride(item.key)}
-                              className="h-8 px-2 rounded-lg bg-white border border-slate-200 text-slate-400 hover:text-rose-600 hover:border-rose-200 text-[11px] transition-colors"
+                              className="h-8 px-2.5 rounded-xl bg-white border border-slate-200/80 text-slate-400 hover:text-rose-600 hover:border-rose-200 text-xs transition-colors shadow-2xs shrink-0"
                               title="Reset to Plan Default"
                             >
-                              <FontAwesomeIcon icon={faUndo} />
+                              <FontAwesomeIcon icon={faUndo} className="text-[11px]" />
                             </button>
                           )}
                         </div>
@@ -653,14 +654,14 @@ const SubLimitsOverridesView = ({
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             placeholder="Audit reason for limit overrides (optional)..."
-            className="w-full h-9 px-3 rounded-xl border border-slate-200 bg-[#F8FAFC] focus:bg-white text-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-[#125FE2]/20 focus:border-[#125FE2]"
+            className="w-full h-9 px-3.5 rounded-xl border border-slate-200/80 bg-[#F8FAFC] focus:bg-white text-slate-900 placeholder-slate-400 text-xs focus:outline-none focus:ring-2 focus:ring-[#125FE2]/20 focus:border-[#125FE2] transition-all"
           />
         </div>
 
         <button
           type="submit"
           disabled={!isDirty || saving}
-          className="h-9 px-4 rounded-xl bg-[#125FE2] hover:bg-[#0F54D0] text-white text-xs font-semibold inline-flex items-center gap-2 transition-colors shadow-sm disabled:opacity-40"
+          className="btn-primary h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-2 transition-all disabled:opacity-40"
         >
           <FontAwesomeIcon
             icon={saving ? faSyncAlt : faSave}

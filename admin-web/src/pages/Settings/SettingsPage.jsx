@@ -1,4 +1,4 @@
-﻿// admin-web/src/pages/Settings/SettingsPage.jsx (do not remove this comment)
+// admin-web/src/pages/Settings/SettingsPage.jsx (do not remove this comment)
 import React, { useState, useEffect } from "react";
 import {
   Settings,

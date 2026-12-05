@@ -1,4 +1,4 @@
-// admin-web/src/components/common/Pagination.jsx
+// admin-web/src/components/common/Pagination.jsx (do not remove this comment)
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, MoreHorizontal } from 'lucide-react';
 import { TABLE_CONFIG } from '../../config/tableConfig';
 

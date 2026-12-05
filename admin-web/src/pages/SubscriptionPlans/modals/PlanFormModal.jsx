@@ -1,6 +1,6 @@
 // admin-web/src/pages/SubscriptionPlans/modals/PlanFormModal.jsx (do not remove this comment)
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { motion } from 'framer-motion';
+import { motion, AnimatePresence } from 'framer-motion';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
   faTimes,
@@ -13,7 +13,6 @@ import {
   faTag,
   faEye,
   faCoins,
-  faCalendarDays,
   faArrowRight,
   faArrowLeft,
 } from '@fortawesome/free-solid-svg-icons';
@@ -30,9 +29,8 @@ import { EntitlementEditor } from './EntitlementEditor';
 import StyledSelect from '../../../components/common/StyledSelect';
 import StyledDateFilter from '../../../components/common/StyledDateFilter';
 
-
 // StyledSelect renders its `icon` prop as <Icon size={15} className="..." />.
-// These adapters let it render FontAwesome icons without touching StyledSelect.
+// These adapters let it render FontAwesome icons seamlessly.
 const makeSelectIcon = (icon) => {
   const SelectIcon = ({ size = 15, className = '' }) => (
     <FontAwesomeIcon icon={icon} className={className} style={{ fontSize: size }} />
@@ -42,7 +40,6 @@ const makeSelectIcon = (icon) => {
 
 const PlanTypeSelectIcon = makeSelectIcon(faLayerGroup);
 const VisibilitySelectIcon = makeSelectIcon(faEye);
-
 
 const BASIC_TAB_FIELDS = new Set([
   'name',
@@ -61,7 +58,6 @@ const BASIC_TAB_FIELDS = new Set([
   'trialDays',
 ]);
 
-
 const MODAL_TABS = [
   {
     id: 'BASIC',
@@ -76,7 +72,6 @@ const MODAL_TABS = [
     icon: faSliders,
   },
 ];
-
 
 export const PlanFormModal = ({
   isOpen,
@@ -94,16 +89,13 @@ export const PlanFormModal = ({
   const [offerExpiredNote, setOfferExpiredNote] = useState(false);
   const scrollBodyRef = useRef(null);
 
-
   // Clone flag check: If _isClone is true, treat as a fresh creation
   const isClone = Boolean(editingPlan?._isClone);
   const isEditing = Boolean(editingPlan && !isClone);
 
-
   // Live edit locks from backend
   const editLocked = Boolean(isEditing && editingPlan?.locks?.editLocked);
   const locks = editingPlan?.locks || {};
-
 
   // Check if specific cycles existed previously (backend forbids modifying existing cycle prices when locked)
   const hadMonthlyPrice =
@@ -119,7 +111,6 @@ export const PlanFormModal = ({
     editingPlan?.annualPrice !== null &&
     editingPlan?.annualPrice !== undefined;
 
-
   const planTypeOptions = useMemo(
     () =>
       Object.entries(PLAN_TYPES).map(([key, item]) => ({
@@ -130,9 +121,7 @@ export const PlanFormModal = ({
     []
   );
 
-
-  // CUSTOM plans can only ever be HIDDEN (they are never bought by link),
-  // so the dropdown shows a single, accurate option for them.
+  // CUSTOM plans can only ever be HIDDEN (they are never bought by link)
   const visibilityOptions = useMemo(() => {
     if (formData.planType === 'CUSTOM') {
       return [
@@ -150,11 +139,9 @@ export const PlanFormModal = ({
     }));
   }, [formData.planType]);
 
-
   useEffect(() => {
     if (editingPlan) {
-      // A past offer date can never be saved (validator and backend both reject it),
-      // so an expired offer loads as empty and is cleared on save.
+      // A past offer date cannot be saved, so an expired offer loads as empty
       const offerExpired =
         Boolean(editingPlan.offerValidUntil) &&
         (Boolean(editingPlan.isOfferExpired) ||
@@ -174,12 +161,10 @@ export const PlanFormModal = ({
             : editingPlan.visibility || 'PUBLIC',
         sortOrder: editingPlan.sortOrder ?? 0,
         badgeText: editingPlan.badgeText || '',
-        // Convert integer Paise from backend to Rupees for form inputs
         monthlyPrice: paiseToRupees(editingPlan.monthlyPrice) ?? 0,
         quarterlyPrice: paiseToRupees(editingPlan.quarterlyPrice),
         annualPrice: paiseToRupees(editingPlan.annualPrice),
         originalPrice: paiseToRupees(editingPlan.originalPrice),
-        // Offer dates are always edited in Indian time (IST)
         offerValidUntil: offerExpired
           ? null
           : isoToIstInput(editingPlan.offerValidUntil) || null,
@@ -207,13 +192,11 @@ export const PlanFormModal = ({
     setActiveTab('BASIC');
   }, [editingPlan, isOpen]);
 
-
   useEffect(() => {
     if (scrollBodyRef.current) {
       scrollBodyRef.current.scrollTop = 0;
     }
   }, [activeTab]);
-
 
   // Calculate cycle discount percentages vs monthly
   const monthlyRupees = Number(formData.monthlyPrice) || 0;
@@ -225,7 +208,6 @@ export const PlanFormModal = ({
     return Math.round(((base - current) / base) * 100);
   }, [monthlyRupees, formData.quarterlyPrice]);
 
-
   const annualDiscount = useMemo(() => {
     if (monthlyRupees <= 0 || !formData.annualPrice) return null;
     const base = monthlyRupees * 12;
@@ -234,14 +216,11 @@ export const PlanFormModal = ({
     return Math.round(((base - current) / base) * 100);
   }, [monthlyRupees, formData.annualPrice]);
 
-
   if (!isOpen) return null;
-
 
   const handleInputChange = (field, value) => {
     setFormData((prev) => {
       const next = { ...prev, [field]: value };
-
 
       if (field === 'planType') {
         if (value === 'CUSTOM') {
@@ -255,7 +234,6 @@ export const PlanFormModal = ({
       return next;
     });
 
-
     if (field === 'offerValidUntil') {
       setOfferExpiredNote(false);
     }
@@ -266,7 +244,6 @@ export const PlanFormModal = ({
       setBannerError('');
     }
   };
-
 
   const handleNextStep = () => {
     const stepErrors = {};
@@ -282,29 +259,24 @@ export const PlanFormModal = ({
       stepErrors.monthlyPrice = 'Regular plans require a monthly price of at least ₹1';
     }
 
-
     if (Object.keys(stepErrors).length > 0) {
       setErrors(stepErrors);
       setBannerError('Please fix the highlighted basic settings before configuring entitlements.');
       return;
     }
 
-
     setErrors({});
     setBannerError('');
     setActiveTab('ENTITLEMENTS');
   };
 
-
   const handleSubmit = async (e) => {
     if (e) e.preventDefault();
-
 
     if (activeTab === 'BASIC') {
       handleNextStep();
       return;
     }
-
 
     try {
       setErrors({});
@@ -314,8 +286,6 @@ export const PlanFormModal = ({
         _isUpdate: isEditing,
       };
 
-
-      // Native validator converts Rupees to Paise and strips immutable fields for updates
       const validated = await planSchema.validate(payload, {
         isUpdate: isEditing,
       });
@@ -324,7 +294,6 @@ export const PlanFormModal = ({
       if (err.name === 'ValidationError') {
         const validationErrors = {};
         let hasBasicError = false;
-
 
         if (Array.isArray(err.inner) && err.inner.length > 0) {
           err.inner.forEach((error) => {
@@ -342,12 +311,10 @@ export const PlanFormModal = ({
           }
         }
 
-
         setErrors(validationErrors);
         setBannerError(
           err.errors?.[0] || 'Please fix the highlighted validation errors.'
         );
-
 
         if (hasBasicError) {
           setActiveTab('BASIC');
@@ -356,12 +323,8 @@ export const PlanFormModal = ({
     }
   };
 
-
   const basicStepComplete = Boolean(formData.name?.trim());
-
-  // Offer date picker minimum, always in Indian time
   const offerMin = nowIstInput();
-
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6">
@@ -374,7 +337,6 @@ export const PlanFormModal = ({
         className="fixed inset-0 bg-slate-900/45 backdrop-blur-[2px]"
       />
 
-
       {/* Locked-Height Modal Container */}
       <motion.div
         initial={{ opacity: 0, scale: 0.97, y: 10 }}
@@ -385,9 +347,9 @@ export const PlanFormModal = ({
       >
         {/* Modal Header */}
         <div className="px-6 py-4 bg-white border-b border-slate-200/80 flex items-center justify-between gap-4 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-3.5 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-[#125FE2]/10 border border-[#125FE2]/20 flex items-center justify-center text-[#125FE2] shrink-0">
-              <FontAwesomeIcon icon={faLayerGroup} className="text-[20px]" />
+              <FontAwesomeIcon icon={faLayerGroup} className="text-base" />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
@@ -398,43 +360,40 @@ export const PlanFormModal = ({
                     ? `Edit Plan: ${editingPlan.name}`
                     : 'Create Subscription Plan'}
                 </h2>
-                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-[#125FE2]/10 text-[#125FE2] border border-[#125FE2]/20">
+                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-[#125FE2]/10 text-[#125FE2] border border-[#125FE2]/20 tnum">
                   Step {activeTab === 'BASIC' ? '1 of 2' : '2 of 2'}
                 </span>
                 {editLocked && (
                   <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-md">
-                    <FontAwesomeIcon icon={faLock} className="text-[12px]" /> Edit Locked
+                    <FontAwesomeIcon icon={faLock} className="text-[10px]" /> Edit Locked
                   </span>
                 )}
               </div>
               <p className="text-xs font-medium text-slate-500 truncate mt-0.5">
-                Configure plan metadata, billing cycles, and V2 dynamic entitlement quotas
+                Configure plan metadata, billing cycles, and dynamic entitlement quotas
               </p>
             </div>
           </div>
-
 
           <button
             type="button"
             onClick={onClose}
             disabled={loading}
-            className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition-colors disabled:opacity-50 shrink-0"
+            className="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center transition-colors disabled:opacity-50 shrink-0"
           >
-            <FontAwesomeIcon icon={faTimes} className="text-[20px]" />
+            <FontAwesomeIcon icon={faTimes} className="text-sm" />
           </button>
         </div>
 
-
-        {/* Recessed Step Switcher Bar */}
-        <div className="px-6 py-2.5 bg-[#F8FAFC] border-b border-slate-200/80 shrink-0">
-          <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-200/70 rounded-xl border border-slate-200/80">
+        {/* Recessed Pill Dock Step Switcher */}
+        <div className="px-6 py-2 bg-white border-b border-slate-200/80 shrink-0">
+          <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#F4F7FB] border border-slate-200/80 rounded-xl relative">
             {MODAL_TABS.map((tab) => {
               const isActive = activeTab === tab.id;
               const isCompleted =
                 tab.id === 'BASIC' &&
                 basicStepComplete &&
                 activeTab === 'ENTITLEMENTS';
-
 
               return (
                 <button
@@ -448,33 +407,38 @@ export const PlanFormModal = ({
                       setActiveTab(tab.id);
                     }
                   }}
-                  className={`relative flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-bold transition-all ${
-                    isActive
-                      ? 'bg-[#125FE2] text-white shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                  className={`relative z-10 flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-bold transition-colors ${
+                    isActive ? 'text-white' : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
+                  {isActive && (
+                    <motion.div
+                      layoutId="planFormModalActiveTab"
+                      className="absolute inset-0 bg-[#125FE2] rounded-lg shadow-sm"
+                      transition={{ type: 'spring', stiffness: 450, damping: 35 }}
+                    />
+                  )}
                   <span
-                    className={`inline-flex items-center justify-center w-5 h-5 rounded-md text-[10px] font-bold ${
+                    className={`relative z-10 inline-flex items-center justify-center w-5 h-5 rounded-md text-[10px] font-bold ${
                       isActive
                         ? 'bg-white/20 text-white'
                         : isCompleted
                         ? 'bg-emerald-500/15 text-emerald-700'
-                        : 'bg-slate-300/70 text-slate-600'
+                        : 'bg-slate-200/80 text-slate-600'
                     }`}
                   >
                     {isCompleted ? (
-                      <FontAwesomeIcon icon={faCheck} className="text-[12px]" />
+                      <FontAwesomeIcon icon={faCheck} className="text-[10px]" />
                     ) : (
                       tab.step
                     )}
                   </span>
-                  <FontAwesomeIcon icon={tab.icon} className="text-[14px] shrink-0" />
-                  <span className="truncate">{tab.label}</span>
+                  <FontAwesomeIcon icon={tab.icon} className="relative z-10 text-[13px] shrink-0" />
+                  <span className="relative z-10 truncate">{tab.label}</span>
                   {tab.id === 'ENTITLEMENTS' && editLocked && (
                     <FontAwesomeIcon
                       icon={faLock}
-                      className={`text-[12px] shrink-0 ${
+                      className={`relative z-10 text-[11px] shrink-0 ${
                         isActive ? 'text-white/80' : 'text-amber-600'
                       }`}
                     />
@@ -485,17 +449,29 @@ export const PlanFormModal = ({
           </div>
         </div>
 
-
         {/* Pinned Validation Error Banner */}
-        {bannerError && (
-          <div className="px-6 pt-3 bg-[#F8FAFC] shrink-0">
-            <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
-              <FontAwesomeIcon icon={faExclamationCircle} className="text-[16px] text-rose-600 shrink-0" />
-              <span className="flex-1">{bannerError}</span>
-            </div>
-          </div>
-        )}
-
+        <AnimatePresence>
+          {bannerError && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              className="px-6 pt-3 bg-[#F8FAFC] shrink-0 overflow-hidden"
+            >
+              <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+                <FontAwesomeIcon icon={faExclamationCircle} className="text-sm text-rose-600 shrink-0" />
+                <span className="flex-1">{bannerError}</span>
+                <button
+                  type="button"
+                  onClick={() => setBannerError('')}
+                  className="text-rose-500 hover:text-rose-700 p-0.5 rounded transition-colors"
+                >
+                  <FontAwesomeIcon icon={faTimes} className="text-xs" />
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* Form Body */}
         <form
@@ -505,7 +481,7 @@ export const PlanFormModal = ({
         >
           <div
             ref={scrollBodyRef}
-            className={`flex-1 min-h-0 px-6 py-3 bg-[#F8FAFC] ${
+            className={`flex-1 min-h-0 px-6 py-4 bg-[#F8FAFC] ${
               activeTab === 'BASIC'
                 ? 'overflow-y-scroll [scrollbar-gutter:stable]'
                 : 'overflow-hidden flex flex-col'
@@ -515,9 +491,9 @@ export const PlanFormModal = ({
               <div className="space-y-4">
                 {/* Active Subscriber Edit-Lock Notice */}
                 {editLocked && (
-                  <div className="bg-amber-50/90 border border-amber-200/90 rounded-xl px-4 py-3 flex items-start gap-3 text-xs text-amber-900">
-                    <div className="w-7 h-7 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center shrink-0 mt-0.5">
-                      <FontAwesomeIcon icon={faLock} className="text-[14px]" />
+                  <div className="bg-amber-50/90 border border-amber-200/90 rounded-2xl p-4 flex items-start gap-3.5 text-xs text-amber-900 shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
+                    <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0 mt-0.5">
+                      <FontAwesomeIcon icon={faLock} className="text-sm" />
                     </div>
                     <div>
                       <p className="font-bold">
@@ -531,9 +507,15 @@ export const PlanFormModal = ({
                   </div>
                 )}
 
-
                 {/* Card 1: Plan Classification & Identity */}
-                <div className="bg-white rounded-xl border border-slate-200/85 shadow-[0_1px_3px_rgba(15,23,42,0.03)] p-4 space-y-4">
+                <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.03)] p-4 sm:p-5 space-y-4">
+                  <div className="flex items-center gap-2 border-b border-slate-100 pb-2.5">
+                    <FontAwesomeIcon icon={faLayerGroup} className="text-xs text-[#125FE2]" />
+                    <h4 className="text-xs font-semibold text-slate-800 uppercase tracking-wider">
+                      Plan Classification & Identity
+                    </h4>
+                  </div>
+
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                     <StyledSelect
                       label={
@@ -545,8 +527,8 @@ export const PlanFormModal = ({
                       value={formData.planType}
                       onChange={(val) => handleInputChange('planType', val)}
                       options={planTypeOptions}
+                      highlightActive={false}
                     />
-
 
                     <StyledSelect
                       label="Visibility Mode"
@@ -556,8 +538,8 @@ export const PlanFormModal = ({
                       value={formData.visibility}
                       onChange={(val) => handleInputChange('visibility', val)}
                       options={visibilityOptions}
+                      highlightActive={false}
                     />
-
 
                     <div>
                       <div className="flex items-center justify-between mb-1.5">
@@ -571,7 +553,7 @@ export const PlanFormModal = ({
                       <div className="relative">
                         <FontAwesomeIcon
                           icon={faTag}
-                          className="text-[14px] text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                          className="text-xs text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
                         />
                         <input
                           type="text"
@@ -581,7 +563,7 @@ export const PlanFormModal = ({
                           onChange={(e) =>
                             handleInputChange('badgeText', e.target.value)
                           }
-                          className="w-full pl-10 pr-3.5 py-2 bg-[#F8FAFC] border border-slate-200/90 rounded-xl text-xs font-semibold text-slate-900 placeholder:text-slate-400 placeholder:font-normal focus:bg-white focus:outline-none focus:border-[#125FE2] focus:ring-2 focus:ring-[#125FE2]/15 transition-all"
+                          className="w-full pl-9 pr-3.5 py-2 bg-[#F8FAFC] border border-slate-200/90 rounded-xl text-xs font-semibold text-slate-900 placeholder:text-slate-400 placeholder:font-normal focus:bg-white focus:outline-none focus:border-[#125FE2] focus:ring-2 focus:ring-[#125FE2]/15 transition-all"
                         />
                       </div>
                       {errors.badgeText && (
@@ -592,7 +574,6 @@ export const PlanFormModal = ({
                     </div>
                   </div>
 
-
                   {/* Plan Name & Sort Order */}
                   <div className="grid grid-cols-1 sm:grid-cols-4 gap-3.5">
                     <div className="sm:col-span-3">
@@ -600,7 +581,7 @@ export const PlanFormModal = ({
                         <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
                           Plan Name <span className="text-rose-500">*</span>
                         </label>
-                        <span className="text-[10px] font-semibold text-slate-400 tabular-nums">
+                        <span className="text-[10px] font-semibold text-slate-400 tnum">
                           {(formData.name || '').length}/50
                         </span>
                       </div>
@@ -625,7 +606,6 @@ export const PlanFormModal = ({
                       )}
                     </div>
 
-
                     <div>
                       <div className="flex items-center justify-between mb-1.5">
                         <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
@@ -643,11 +623,10 @@ export const PlanFormModal = ({
                             parseInt(e.target.value, 10) || 0
                           )
                         }
-                        className="w-full px-3.5 py-2 bg-[#F8FAFC] border border-slate-200/90 rounded-xl text-xs font-bold text-slate-900 focus:bg-white focus:outline-none focus:border-[#125FE2] focus:ring-2 focus:ring-[#125FE2]/15 transition-all tabular-nums"
+                        className="w-full px-3.5 py-2 bg-[#F8FAFC] border border-slate-200/90 rounded-xl text-xs font-bold text-slate-900 focus:bg-white focus:outline-none focus:border-[#125FE2] focus:ring-2 focus:ring-[#125FE2]/15 transition-all tnum font-mono"
                       />
                     </div>
                   </div>
-
 
                   {/* Description */}
                   <div>
@@ -655,7 +634,7 @@ export const PlanFormModal = ({
                       <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
                         Plan Description
                       </label>
-                      <span className="text-[10px] font-semibold text-slate-400 tabular-nums">
+                      <span className="text-[10px] font-semibold text-slate-400 tnum">
                         Optional · {(formData.description || '').length}/200
                       </span>
                     </div>
@@ -672,13 +651,12 @@ export const PlanFormModal = ({
                   </div>
                 </div>
 
-
                 {/* Card 2: Pricing Cycles & Promotional Offer */}
-                <div className="bg-white rounded-xl border border-slate-200/85 shadow-[0_1px_3px_rgba(15,23,42,0.03)] p-4 space-y-4">
+                <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.03)] p-4 sm:p-5 space-y-4">
                   <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
                     <div className="flex items-center gap-2">
-                      <FontAwesomeIcon icon={faCoins} className="text-[16px] text-[#125FE2]" />
-                      <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                      <FontAwesomeIcon icon={faCoins} className="text-xs text-[#125FE2]" />
+                      <h4 className="text-xs font-semibold text-slate-800 uppercase tracking-wider">
                         Billing Cycles (INR ₹)
                       </h4>
                     </div>
@@ -686,7 +664,6 @@ export const PlanFormModal = ({
                       Entered in Rupees · Stored in integer Paise
                     </span>
                   </div>
-
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                     {/* Monthly Price */}
@@ -719,7 +696,7 @@ export const PlanFormModal = ({
                                 : parseFloat(e.target.value)
                             )
                           }
-                          className={`w-full pl-8 pr-3.5 py-2 bg-[#F8FAFC] border rounded-xl text-xs font-bold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 transition-all disabled:bg-slate-100 disabled:text-slate-400 tabular-nums ${
+                          className={`w-full pl-8 pr-3.5 py-2 bg-[#F8FAFC] border rounded-xl text-xs font-bold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 transition-all disabled:bg-slate-100 disabled:text-slate-400 tnum font-mono ${
                             errors.monthlyPrice
                               ? 'border-rose-300 focus:border-rose-500 focus:ring-rose-500/15'
                               : 'border-slate-200/90 focus:border-[#125FE2] focus:ring-[#125FE2]/15'
@@ -732,7 +709,6 @@ export const PlanFormModal = ({
                         </p>
                       )}
                     </div>
-
 
                     {/* Quarterly Price */}
                     <div>
@@ -773,7 +749,7 @@ export const PlanFormModal = ({
                                 : parseFloat(e.target.value)
                             )
                           }
-                          className="w-full pl-8 pr-3.5 py-2 bg-[#F8FAFC] border border-slate-200/90 rounded-xl text-xs font-bold text-slate-900 placeholder:text-slate-400 placeholder:font-normal focus:bg-white focus:outline-none focus:border-[#125FE2] focus:ring-2 focus:ring-[#125FE2]/15 transition-all disabled:bg-slate-100 disabled:text-slate-400 tabular-nums"
+                          className="w-full pl-8 pr-3.5 py-2 bg-[#F8FAFC] border border-slate-200/90 rounded-xl text-xs font-bold text-slate-900 placeholder:text-slate-400 placeholder:font-normal focus:bg-white focus:outline-none focus:border-[#125FE2] focus:ring-2 focus:ring-[#125FE2]/15 transition-all disabled:bg-slate-100 disabled:text-slate-400 tnum font-mono"
                         />
                       </div>
                       {errors.quarterlyPrice && (
@@ -783,11 +759,11 @@ export const PlanFormModal = ({
                       )}
                       {quarterlyDiscount !== null && (
                         <div className="mt-1 flex items-center gap-1 text-[11px]">
-                          <FontAwesomeIcon icon={faPercent} className="text-[12px] text-emerald-600 shrink-0" />
+                          <FontAwesomeIcon icon={faPercent} className="text-[10px] text-emerald-600 shrink-0" />
                           <span
                             className={
                               quarterlyDiscount > 0
-                                ? 'text-emerald-700 font-bold'
+                                ? 'text-emerald-700 font-bold tnum'
                                 : 'text-slate-400'
                             }
                           >
@@ -798,7 +774,6 @@ export const PlanFormModal = ({
                         </div>
                       )}
                     </div>
-
 
                     {/* Annual Price */}
                     <div>
@@ -839,7 +814,7 @@ export const PlanFormModal = ({
                                 : parseFloat(e.target.value)
                             )
                           }
-                          className="w-full pl-8 pr-3.5 py-2 bg-[#F8FAFC] border border-slate-200/90 rounded-xl text-xs font-bold text-slate-900 placeholder:text-slate-400 placeholder:font-normal focus:bg-white focus:outline-none focus:border-[#125FE2] focus:ring-2 focus:ring-[#125FE2]/15 transition-all disabled:bg-slate-100 disabled:text-slate-400 tabular-nums"
+                          className="w-full pl-8 pr-3.5 py-2 bg-[#F8FAFC] border border-slate-200/90 rounded-xl text-xs font-bold text-slate-900 placeholder:text-slate-400 placeholder:font-normal focus:bg-white focus:outline-none focus:border-[#125FE2] focus:ring-2 focus:ring-[#125FE2]/15 transition-all disabled:bg-slate-100 disabled:text-slate-400 tnum font-mono"
                         />
                       </div>
                       {errors.annualPrice && (
@@ -849,11 +824,11 @@ export const PlanFormModal = ({
                       )}
                       {annualDiscount !== null && (
                         <div className="mt-1 flex items-center gap-1 text-[11px]">
-                          <FontAwesomeIcon icon={faPercent} className="text-[12px] text-emerald-600 shrink-0" />
+                          <FontAwesomeIcon icon={faPercent} className="text-[10px] text-emerald-600 shrink-0" />
                           <span
                             className={
                               annualDiscount > 0
-                                ? 'text-emerald-700 font-bold'
+                                ? 'text-emerald-700 font-bold tnum'
                                 : 'text-slate-400'
                             }
                           >
@@ -866,8 +841,7 @@ export const PlanFormModal = ({
                     </div>
                   </div>
 
-
-                  {/* Strikethrough Price & Offer Valid Until */}
+                  {/* Strikethrough Price & Offer Expiry */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-3 border-t border-slate-100">
                     <div>
                       <div className="flex items-center justify-between mb-1.5">
@@ -896,7 +870,7 @@ export const PlanFormModal = ({
                                 : parseFloat(e.target.value)
                             )
                           }
-                          className="w-full pl-8 pr-3.5 py-2 bg-[#F8FAFC] border border-slate-200/90 rounded-xl text-xs font-bold text-slate-900 placeholder:text-slate-400 placeholder:font-normal focus:bg-white focus:outline-none focus:border-[#125FE2] focus:ring-2 focus:ring-[#125FE2]/15 transition-all tabular-nums"
+                          className="w-full pl-8 pr-3.5 py-2 bg-[#F8FAFC] border border-slate-200/90 rounded-xl text-xs font-bold text-slate-900 placeholder:text-slate-400 placeholder:font-normal focus:bg-white focus:outline-none focus:border-[#125FE2] focus:ring-2 focus:ring-[#125FE2]/15 transition-all tnum font-mono"
                         />
                       </div>
                       {errors.originalPrice && (
@@ -905,7 +879,6 @@ export const PlanFormModal = ({
                         </p>
                       )}
                     </div>
-
 
                     <div>
                       <div className="flex items-center justify-between mb-1.5">
@@ -941,10 +914,9 @@ export const PlanFormModal = ({
                   </div>
                 </div>
 
-
                 {/* Card 3: Free Trial Settings (REGULAR plans only) */}
                 {formData.planType !== 'CUSTOM' && (
-                  <div className="bg-white rounded-xl border border-slate-200/85 shadow-[0_1px_3px_rgba(15,23,42,0.03)] px-4 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.03)] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                     <div className="flex items-center gap-3">
                       <button
                         type="button"
@@ -957,9 +929,7 @@ export const PlanFormModal = ({
                       >
                         <span
                           className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-xs ring-0 transition duration-200 ease-in-out ${
-                            formData.hasTrial
-                              ? 'translate-x-4'
-                              : 'translate-x-0'
+                            formData.hasTrial ? 'translate-x-4' : 'translate-x-0'
                           }`}
                         />
                       </button>
@@ -972,7 +942,6 @@ export const PlanFormModal = ({
                         </p>
                       </div>
                     </div>
-
 
                     {formData.hasTrial && (
                       <div className="flex items-center gap-2 sm:pl-4 sm:border-l sm:border-slate-200/80">
@@ -993,7 +962,7 @@ export const PlanFormModal = ({
                               )
                             )
                           }
-                          className="w-20 px-2.5 py-1.5 text-xs font-bold bg-[#F8FAFC] border border-[#125FE2]/40 rounded-lg text-center text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#125FE2]/15 tabular-nums"
+                          className="w-20 px-2.5 py-1.5 text-xs font-bold bg-[#F8FAFC] border border-[#125FE2]/40 rounded-lg text-center text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#125FE2]/15 tnum font-mono"
                         />
                         <span className="text-xs font-semibold text-slate-500">
                           Days
@@ -1003,14 +972,13 @@ export const PlanFormModal = ({
                   </div>
                 )}
 
-
-                {/* Card 4: Promotional Plan flag (REGULAR plans only) */}
+                {/* Card 4: Promotional Plan Flag (REGULAR plans only) */}
                 {formData.planType !== 'CUSTOM' && (
                   <div
-                    className={`rounded-xl border shadow-[0_1px_3px_rgba(15,23,42,0.03)] px-4 py-3.5 flex items-center gap-3 transition-colors ${
+                    className={`rounded-2xl border shadow-[0_1px_3px_rgba(15,23,42,0.03)] p-4 sm:p-5 flex items-center gap-3 transition-colors ${
                       formData.isPromo
                         ? 'bg-fuchsia-50/60 border-fuchsia-200/90'
-                        : 'bg-white border-slate-200/85'
+                        : 'bg-white border-slate-200/80'
                     }`}
                   >
                     <button
@@ -1056,23 +1024,23 @@ export const PlanFormModal = ({
             )}
           </div>
 
-
           {/* Sticky Modal Footer */}
           <div className="px-6 py-3.5 bg-white border-t border-slate-200/80 flex items-center justify-between gap-3 shrink-0">
             <div className="text-xs font-medium text-slate-500">
               {activeTab === 'BASIC' ? (
                 <span>Step 1 of 2 — Plan Identity & Billing Cycles</span>
               ) : (
-                <span>
+                <span className="tnum">
                   Step 2 of 2 — Entitlement Engine (
-                  {Object.keys(formData.entitlements || {}).length} custom
-                  overrides set)
+                  <span className="font-mono font-semibold text-slate-700">
+                    {Object.keys(formData.entitlements || {}).length}
+                  </span>{' '}
+                  custom overrides set)
                 </span>
               )}
             </div>
 
-
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2">
               {activeTab === 'ENTITLEMENTS' ? (
                 <button
                   type="button"
@@ -1081,9 +1049,9 @@ export const PlanFormModal = ({
                     setActiveTab('BASIC');
                   }}
                   disabled={loading}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-200/90 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 transition-all disabled:opacity-50"
+                  className="btn-secondary h-9 px-4 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 transition-colors disabled:opacity-50 inline-flex items-center gap-1.5"
                 >
-                  <FontAwesomeIcon icon={faArrowLeft} className="text-[14px]" />
+                  <FontAwesomeIcon icon={faArrowLeft} className="text-xs" />
                   Back
                 </button>
               ) : (
@@ -1091,29 +1059,28 @@ export const PlanFormModal = ({
                   type="button"
                   onClick={onClose}
                   disabled={loading}
-                  className="px-4 py-2 rounded-xl border border-slate-200/90 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 transition-all disabled:opacity-50"
+                  className="btn-secondary h-9 px-4 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 transition-colors disabled:opacity-50"
                 >
                   Cancel
                 </button>
               )}
-
 
               {activeTab === 'BASIC' ? (
                 <button
                   key="next-step"
                   type="button"
                   onClick={handleNextStep}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#125FE2] hover:bg-[#0f4fc0] text-white text-xs font-bold shadow-sm transition-all"
+                  className="btn-primary h-9 px-5 rounded-xl bg-[#125FE2] hover:bg-[#0f4fc0] text-white text-xs font-bold shadow-sm transition-all inline-flex items-center gap-2"
                 >
                   <span>Configure Entitlements</span>
-                  <FontAwesomeIcon icon={faArrowRight} className="text-[14px]" />
+                  <FontAwesomeIcon icon={faArrowRight} className="text-xs" />
                 </button>
               ) : (
                 <button
                   key="submit-plan"
                   type="submit"
                   disabled={loading}
-                  className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-[#125FE2] hover:bg-[#0f4fc0] text-white text-xs font-bold shadow-sm transition-all disabled:opacity-60"
+                  className="btn-primary h-9 px-5 rounded-xl bg-[#125FE2] hover:bg-[#0f4fc0] text-white text-xs font-bold shadow-sm transition-all disabled:opacity-60 inline-flex items-center gap-2"
                 >
                   {loading ? (
                     <>
@@ -1122,7 +1089,7 @@ export const PlanFormModal = ({
                     </>
                   ) : (
                     <>
-                      <FontAwesomeIcon icon={faCheck} className="text-[14px]" />
+                      <FontAwesomeIcon icon={faCheck} className="text-xs" />
                       <span>
                         {isClone
                           ? 'Create Cloned Plan'
@@ -1141,6 +1108,5 @@ export const PlanFormModal = ({
     </div>
   );
 };
-
 
 export default PlanFormModal;

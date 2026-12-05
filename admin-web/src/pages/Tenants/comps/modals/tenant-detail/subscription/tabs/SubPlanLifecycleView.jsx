@@ -1,4 +1,4 @@
-// admin-web/src/pages/Tenants/comps/modals/tabs/subscription/SubPlanLifecycleView.jsx (do not remove this comment)
+// admin-web/src/pages/Tenants/comps/modals/tenant-detail/subscription/tabs/SubPlanLifecycleView.jsx (do not remove this comment)
 import React from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
@@ -34,11 +34,11 @@ import {
 } from '../../../../../tenant.constants';
 
 const CARD_SHELL =
-  'p-4 rounded-2xl bg-white border border-slate-200/80 shadow-[0_2px_8px_-3px_rgba(15,23,42,0.04)]';
+  'bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.03)]';
 const TILE_SHELL =
-  'flex flex-col gap-1 p-3 rounded-xl bg-[#F8FAFC] border border-slate-200/70';
+  'flex flex-col gap-1 p-3 rounded-xl bg-[#F8FAFC] border border-slate-200/60';
 const LABEL_SHELL =
-  'text-[10.5px] font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5';
+  'text-[11px] font-medium text-slate-500 flex items-center gap-1.5';
 
 // Backend returns entitlements as { key, value, source, ... } objects and usage as
 // { entitlements: { [key]: { used, ... } } }. Unwrap defensively to avoid NaN.
@@ -143,13 +143,13 @@ const SubPlanLifecycleView = ({
     <div className="space-y-4">
       {/* 1. Critical Lifecycle Banners */}
       {isBlocked && (
-        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 flex items-start justify-between flex-wrap gap-3">
-          <div className="flex items-start gap-3">
-            <div className="w-8 h-8 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0 mt-0.5">
+        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200/90 flex items-start justify-between flex-wrap gap-3 shadow-[0_1px_2px_rgba(225,29,72,0.04)]">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-rose-100 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0 mt-0.5">
               <FontAwesomeIcon icon={faBan} className="text-sm" />
             </div>
-            <div className="text-xs space-y-0.5">
-              <p className="font-bold text-rose-900 text-sm">
+            <div className="text-xs space-y-0.5 min-w-0">
+              <p className="font-bold text-rose-900 text-sm tracking-tight">
                 Subscription Access Suspended
               </p>
               <p className="text-rose-700 font-medium">
@@ -164,7 +164,7 @@ const SubPlanLifecycleView = ({
           <button
             type="button"
             onClick={() => onTriggerAction('BLOCK')}
-            className="px-3 py-1.5 rounded-xl bg-white border border-rose-300 text-rose-800 hover:bg-rose-100 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+            className="h-8 px-3 rounded-xl bg-white border border-rose-300 hover:bg-rose-100/80 text-rose-800 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors shadow-xs shrink-0"
           >
             <FontAwesomeIcon icon={faShieldAlt} />
             <span>Manage Suspension</span>
@@ -173,13 +173,13 @@ const SubPlanLifecycleView = ({
       )}
 
       {subscription.inGrace && !isBlocked && (
-        <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 flex items-start justify-between flex-wrap gap-3">
-          <div className="flex items-start gap-3">
-            <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0 mt-0.5">
+        <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200/90 flex items-start justify-between flex-wrap gap-3 shadow-[0_1px_2px_rgba(245,158,11,0.04)]">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-amber-100 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0 mt-0.5">
               <FontAwesomeIcon icon={faHourglassHalf} className="text-sm" />
             </div>
-            <div className="text-xs space-y-0.5">
-              <p className="font-bold text-amber-900 text-sm">
+            <div className="text-xs space-y-0.5 min-w-0">
+              <p className="font-bold text-amber-950 text-sm tracking-tight">
                 Subscription Currently in Grace Period
               </p>
               <p className="text-amber-800 font-medium tnum">
@@ -192,7 +192,7 @@ const SubPlanLifecycleView = ({
           <button
             type="button"
             onClick={() => onTriggerAction('GRACE')}
-            className="px-3 py-1.5 rounded-xl bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+            className="h-8 px-3 rounded-xl bg-white border border-amber-300 hover:bg-amber-100/80 text-amber-900 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors shadow-xs shrink-0"
           >
             <FontAwesomeIcon icon={faClock} />
             <span>Extend Grace Window</span>
@@ -201,18 +201,18 @@ const SubPlanLifecycleView = ({
       )}
 
       {pendingPlan && (
-        <div className="p-4 rounded-2xl bg-indigo-50 border border-indigo-200 flex items-start justify-between flex-wrap gap-3">
-          <div className="flex items-start gap-3">
-            <div className="w-8 h-8 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0 mt-0.5">
+        <div className="p-4 rounded-2xl bg-indigo-50 border border-indigo-200/90 flex items-start justify-between flex-wrap gap-3 shadow-[0_1px_2px_rgba(99,102,241,0.04)]">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-indigo-100 border border-indigo-200 text-indigo-700 flex items-center justify-center shrink-0 mt-0.5">
               <FontAwesomeIcon icon={faClock} className="text-sm" />
             </div>
-            <div className="text-xs space-y-0.5">
-              <p className="font-bold text-indigo-950 text-sm">
+            <div className="text-xs space-y-0.5 min-w-0">
+              <p className="font-bold text-indigo-950 text-sm tracking-tight">
                 Staged Plan Scheduled for Next Billing Cycle
               </p>
               <p className="text-indigo-800 font-medium">
                 Migrating to{' '}
-                <strong>{pendingPlan.targetPlanName || pendingPlan.targetPlanId}</strong> (
+                <strong className="text-indigo-950 font-bold">{pendingPlan.targetPlanName || pendingPlan.targetPlanId}</strong> (
                 {pendingPlan.targetBillingCycle}) effective from{' '}
                 {formatDate(pendingPlan.effectiveAt || subscription.periodEnd)}.
               </p>
@@ -221,7 +221,7 @@ const SubPlanLifecycleView = ({
           <button
             type="button"
             onClick={() => onTriggerAction('CLEAR_PENDING')}
-            className="px-3 py-1.5 rounded-xl bg-white border border-indigo-300 text-indigo-900 hover:bg-indigo-100 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+            className="h-8 px-3 rounded-xl bg-white border border-indigo-300 hover:bg-indigo-100/80 text-indigo-900 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors shadow-xs shrink-0"
           >
             <FontAwesomeIcon icon={faTrashAlt} />
             <span>Discard Staged Plan</span>
@@ -230,11 +230,11 @@ const SubPlanLifecycleView = ({
       )}
 
       {subscription.cancelRequestedAt && (
-        <div className="p-3.5 rounded-xl bg-amber-50/80 border border-amber-200 text-xs text-amber-800 flex items-center gap-2">
-          <FontAwesomeIcon icon={faInfoCircle} className="text-amber-600 shrink-0" />
+        <div className="p-3.5 rounded-xl bg-amber-50/80 border border-amber-200/80 text-xs text-amber-800 flex items-center gap-2.5">
+          <FontAwesomeIcon icon={faInfoCircle} className="text-amber-600 text-sm shrink-0" />
           <span>
             Owner requested subscription cancellation on{' '}
-            {formatDateTime(subscription.cancelRequestedAt)}. Workspace will downgrade at period end.
+            <strong className="font-semibold text-amber-900">{formatDateTime(subscription.cancelRequestedAt)}</strong>. Workspace will downgrade at period end.
           </span>
         </div>
       )}
@@ -245,13 +245,13 @@ const SubPlanLifecycleView = ({
         <div className="lg:col-span-8 space-y-4">
           {/* Plan Header Hero */}
           <div className={`${CARD_SHELL} flex items-center justify-between flex-wrap gap-3`}>
-            <div className="flex items-start gap-3.5">
+            <div className="flex items-start gap-3.5 min-w-0">
               <div className="w-11 h-11 rounded-xl bg-[#125FE2] text-white flex items-center justify-center shrink-0 shadow-[0_4px_10px_-2px_rgba(18,95,226,0.35)]">
                 <FontAwesomeIcon icon={faCreditCard} className="text-base" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <h3 className="text-base font-bold text-slate-900">
+                  <h3 className="text-base font-bold text-slate-900 tracking-tight truncate">
                     {subscription.planName || 'No Active Plan Assigned'}
                   </h3>
                   <SubscriptionStatusBadge
@@ -265,14 +265,14 @@ const SubPlanLifecycleView = ({
                       ? `Tier: ${subscription.planType}`
                       : 'Tier: Standard'}
                   </span>
-                  <span>•</span>
+                  <span className="text-slate-300">•</span>
                   <span>
                     {BILLING_CYCLE_LABELS[subscription.billingCycle] ||
                       subscription.billingCycle ||
                       'Monthly'}{' '}
                     Cycle
                   </span>
-                  <span>•</span>
+                  <span className="text-slate-300">•</span>
                   <span>
                     Source:{' '}
                     {PLAN_SOURCE_LABELS[subscription.planSource] ||
@@ -295,11 +295,15 @@ const SubPlanLifecycleView = ({
           </div>
 
           {/* Billing Dates & Period Grid */}
-          <div className={`${CARD_SHELL} space-y-3`}>
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-              <FontAwesomeIcon icon={faCalendarAlt} className="text-xs" />
-              Billing Period &amp; State Registry
-            </h4>
+          <div className={CARD_SHELL}>
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="text-xs font-semibold text-slate-800 flex items-center gap-2">
+                <FontAwesomeIcon icon={faCalendarAlt} className="text-xs text-[#125FE2]" />
+                <span>Billing Period &amp; State Registry</span>
+              </h4>
+              <span className="text-[11px] text-slate-400">Current schedule</span>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
               <div className={TILE_SHELL}>
                 <span className={LABEL_SHELL}>Plan Activated</span>
@@ -339,11 +343,15 @@ const SubPlanLifecycleView = ({
           </div>
 
           {/* AutoPay & Grace Policy Grid */}
-          <div className={`${CARD_SHELL} space-y-3`}>
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-              <FontAwesomeIcon icon={faRepeat} className="text-xs" />
-              AutoPay Mandate &amp; Grace Policy
-            </h4>
+          <div className={CARD_SHELL}>
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="text-xs font-semibold text-slate-800 flex items-center gap-2">
+                <FontAwesomeIcon icon={faRepeat} className="text-xs text-[#125FE2]" />
+                <span>AutoPay Mandate &amp; Grace Policy</span>
+              </h4>
+              <span className="text-[11px] text-slate-400">Retention rules</span>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
               <div className={TILE_SHELL}>
                 <span className={LABEL_SHELL}>AutoPay Mandate</span>
@@ -352,7 +360,7 @@ const SubPlanLifecycleView = ({
                 </div>
               </div>
 
-                            <div className={TILE_SHELL}>
+              <div className={TILE_SHELL}>
                 <span className={LABEL_SHELL}>Mandate Method</span>
                 <span className="text-sm font-semibold text-slate-800 mt-0.5 truncate">
                   {autopay?.method ||
@@ -385,19 +393,23 @@ const SubPlanLifecycleView = ({
           </div>
 
           {/* Quick Entitlement Usage Mini-Grid */}
-          <div className={`${CARD_SHELL} space-y-2.5`}>
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-              <FontAwesomeIcon icon={faCheckCircle} className="text-xs" />
-              Primary Resource Allowances
-            </h4>
+          <div className={CARD_SHELL}>
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="text-xs font-semibold text-slate-800 flex items-center gap-2">
+                <FontAwesomeIcon icon={faCheckCircle} className="text-xs text-[#125FE2]" />
+                <span>Primary Resource Allowances</span>
+              </h4>
+              <span className="text-[11px] text-slate-400">Used / Allocated</span>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               {/* Team Members / Agents */}
               <div className={TILE_SHELL}>
                 <span className={LABEL_SHELL}>
-                  <FontAwesomeIcon icon={faUsers} className="text-[10px]" />
+                  <FontAwesomeIcon icon={faUsers} className="text-[10px] text-slate-400" />
                   Team Agents
                 </span>
-                <span className="text-sm font-bold text-slate-800 tnum">
+                <span className="text-sm font-bold text-slate-800 tnum mt-0.5">
                   {(() => {
                     const hasPlan = Boolean(subscription?.planId || subscription?.plan?.id);
                     const limitRaw = getLimitForKeys(entitlements, ['MAX_AGENTS', 'maxAgents', 'maxTeamMembers', 'MAX_TEAM_MEMBERS']);
@@ -411,10 +423,10 @@ const SubPlanLifecycleView = ({
               {/* Audience Contacts */}
               <div className={TILE_SHELL}>
                 <span className={LABEL_SHELL}>
-                  <FontAwesomeIcon icon={faAddressBook} className="text-[10px]" />
+                  <FontAwesomeIcon icon={faAddressBook} className="text-[10px] text-slate-400" />
                   Audience Contacts
                 </span>
-                <span className="text-sm font-bold text-slate-800 tnum">
+                <span className="text-sm font-bold text-slate-800 tnum mt-0.5">
                   {(() => {
                     const hasPlan = Boolean(subscription?.planId || subscription?.plan?.id);
                     const limitRaw = getLimitForKeys(entitlements, ['MAX_CONTACTS', 'maxContacts', 'maxAudienceContacts', 'MAX_AUDIENCE_CONTACTS']);
@@ -428,10 +440,10 @@ const SubPlanLifecycleView = ({
               {/* Monthly Broadcasts */}
               <div className={TILE_SHELL}>
                 <span className={LABEL_SHELL}>
-                  <FontAwesomeIcon icon={faComments} className="text-[10px]" />
+                  <FontAwesomeIcon icon={faComments} className="text-[10px] text-slate-400" />
                   Monthly Broadcasts
                 </span>
-                <span className="text-sm font-bold text-slate-800 tnum">
+                <span className="text-sm font-bold text-slate-800 tnum mt-0.5">
                   {(() => {
                     const hasPlan = Boolean(subscription?.planId || subscription?.plan?.id);
                     const limitRaw = getLimitForKeys(entitlements, ['MAX_BROADCASTS_PER_MONTH', 'maxBroadcastsPerMonth', 'maxBroadcasts', 'MAX_BROADCASTS']);
@@ -447,30 +459,31 @@ const SubPlanLifecycleView = ({
 
         {/* Right 4 Cols: Lifecycle Command Action Triggers */}
         <div className="lg:col-span-4 space-y-3">
-          <div className={`${CARD_SHELL} space-y-3`}>
-            <div className="pb-2 border-b border-slate-100">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                Subscription Governance Actions
+          <div className={CARD_SHELL}>
+            <div className="pb-3 border-b border-slate-100 space-y-0.5">
+              <h4 className="text-xs font-semibold text-slate-800 flex items-center gap-2">
+                <FontAwesomeIcon icon={faShieldAlt} className="text-xs text-[#125FE2]" />
+                <span>Subscription Governance</span>
               </h4>
-              <p className="text-[11px] text-slate-500 mt-0.5">
+              <p className="text-[11px] text-slate-500 leading-relaxed">
                 Execute proration, overrides, and billing changes directly on this tenant.
               </p>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-2 pt-1">
               <button
                 type="button"
                 onClick={() => onTriggerAction('ASSIGN')}
-                className="w-full p-3 rounded-xl border border-slate-200/80 bg-[#F8FAFC] hover:bg-[#125FE2]/[0.05] hover:border-[#125FE2]/40 text-left transition-all flex items-start gap-3 group"
+                className="w-full p-3 rounded-xl border border-slate-200/80 bg-[#F8FAFC] hover:bg-[#125FE2]/[0.05] hover:border-[#125FE2]/30 text-left transition-all flex items-start gap-3 group"
               >
-                <div className="w-8 h-8 rounded-lg bg-white border border-slate-200 text-[#125FE2] flex items-center justify-center shrink-0 group-hover:bg-[#125FE2] group-hover:text-white transition-colors">
+                <div className="w-8 h-8 rounded-lg bg-white border border-slate-200/80 text-[#125FE2] flex items-center justify-center shrink-0 group-hover:bg-[#125FE2] group-hover:text-white group-hover:border-[#125FE2] shadow-xs transition-all">
                   <FontAwesomeIcon icon={faCompass} className="text-xs" />
                 </div>
-                <div>
-                  <div className="text-xs font-bold text-slate-800 group-hover:text-[#125FE2] transition-colors">
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-semibold text-slate-800 group-hover:text-[#125FE2] transition-colors">
                     Assign Plan
                   </div>
-                  <div className="text-[11px] text-slate-400">
+                  <div className="text-[11px] text-slate-500 leading-snug mt-0.5">
                     Complimentary or offline paid direct plan assignment.
                   </div>
                 </div>
@@ -479,16 +492,16 @@ const SubPlanLifecycleView = ({
               <button
                 type="button"
                 onClick={() => onTriggerAction('MIGRATE')}
-                className="w-full p-3 rounded-xl border border-slate-200/80 bg-[#F8FAFC] hover:bg-[#125FE2]/[0.05] hover:border-[#125FE2]/40 text-left transition-all flex items-start gap-3 group"
+                className="w-full p-3 rounded-xl border border-slate-200/80 bg-[#F8FAFC] hover:bg-[#125FE2]/[0.05] hover:border-[#125FE2]/30 text-left transition-all flex items-start gap-3 group"
               >
-                <div className="w-8 h-8 rounded-lg bg-white border border-slate-200 text-[#125FE2] flex items-center justify-center shrink-0 group-hover:bg-[#125FE2] group-hover:text-white transition-colors">
+                <div className="w-8 h-8 rounded-lg bg-white border border-slate-200/80 text-[#125FE2] flex items-center justify-center shrink-0 group-hover:bg-[#125FE2] group-hover:text-white group-hover:border-[#125FE2] shadow-xs transition-all">
                   <FontAwesomeIcon icon={faRightLeft} className="text-xs" />
                 </div>
-                <div>
-                  <div className="text-xs font-bold text-slate-800 group-hover:text-[#125FE2] transition-colors">
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-semibold text-slate-800 group-hover:text-[#125FE2] transition-colors">
                     Migrate Plan Tier
                   </div>
-                  <div className="text-[11px] text-slate-400">
+                  <div className="text-[11px] text-slate-500 leading-snug mt-0.5">
                     Upgrade/downgrade with live proration calculations.
                   </div>
                 </div>
@@ -497,16 +510,16 @@ const SubPlanLifecycleView = ({
               <button
                 type="button"
                 onClick={() => onTriggerAction('EXTEND')}
-                className="w-full p-3 rounded-xl border border-slate-200/80 bg-[#F8FAFC] hover:bg-[#125FE2]/[0.05] hover:border-[#125FE2]/40 text-left transition-all flex items-start gap-3 group"
+                className="w-full p-3 rounded-xl border border-slate-200/80 bg-[#F8FAFC] hover:bg-[#125FE2]/[0.05] hover:border-[#125FE2]/30 text-left transition-all flex items-start gap-3 group"
               >
-                <div className="w-8 h-8 rounded-lg bg-white border border-slate-200 text-[#125FE2] flex items-center justify-center shrink-0 group-hover:bg-[#125FE2] group-hover:text-white transition-colors">
+                <div className="w-8 h-8 rounded-lg bg-white border border-slate-200/80 text-[#125FE2] flex items-center justify-center shrink-0 group-hover:bg-[#125FE2] group-hover:text-white group-hover:border-[#125FE2] shadow-xs transition-all">
                   <FontAwesomeIcon icon={faCalendarPlus} className="text-xs" />
                 </div>
-                <div>
-                  <div className="text-xs font-bold text-slate-800 group-hover:text-[#125FE2] transition-colors">
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-semibold text-slate-800 group-hover:text-[#125FE2] transition-colors">
                     Extend Period
                   </div>
-                  <div className="text-[11px] text-slate-400">
+                  <div className="text-[11px] text-slate-500 leading-snug mt-0.5">
                     Lengthen current period end date without charging.
                   </div>
                 </div>
@@ -515,16 +528,16 @@ const SubPlanLifecycleView = ({
               <button
                 type="button"
                 onClick={() => onTriggerAction('GRACE')}
-                className="w-full p-3 rounded-xl border border-slate-200/80 bg-[#F8FAFC] hover:bg-amber-50 hover:border-amber-300 text-left transition-all flex items-start gap-3 group"
+                className="w-full p-3 rounded-xl border border-slate-200/80 bg-[#F8FAFC] hover:bg-amber-500/[0.06] hover:border-amber-300 text-left transition-all flex items-start gap-3 group"
               >
-                <div className="w-8 h-8 rounded-lg bg-white border border-slate-200 text-amber-600 flex items-center justify-center shrink-0 group-hover:bg-amber-500 group-hover:text-white transition-colors">
+                <div className="w-8 h-8 rounded-lg bg-white border border-slate-200/80 text-amber-600 flex items-center justify-center shrink-0 group-hover:bg-amber-500 group-hover:text-white group-hover:border-amber-500 shadow-xs transition-all">
                   <FontAwesomeIcon icon={faClock} className="text-xs" />
                 </div>
-                <div>
-                  <div className="text-xs font-bold text-slate-800 group-hover:text-amber-900 transition-colors">
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-semibold text-slate-800 group-hover:text-amber-800 transition-colors">
                     Extend Grace Window
                   </div>
-                  <div className="text-[11px] text-slate-400">
+                  <div className="text-[11px] text-slate-500 leading-snug mt-0.5">
                     Override policy grace days to delay data deletion.
                   </div>
                 </div>
@@ -535,15 +548,15 @@ const SubPlanLifecycleView = ({
                 onClick={() => onTriggerAction('BLOCK')}
                 className={`w-full p-3 rounded-xl border text-left transition-all flex items-start gap-3 group ${
                   isBlocked
-                    ? 'border-emerald-200 bg-emerald-50/50 hover:bg-emerald-100/60'
-                    : 'border-slate-200/80 bg-[#F8FAFC] hover:bg-rose-50 hover:border-rose-300'
+                    ? 'border-emerald-200/80 bg-emerald-50/50 hover:bg-emerald-50 hover:border-emerald-300'
+                    : 'border-slate-200/80 bg-[#F8FAFC] hover:bg-rose-50/70 hover:border-rose-300'
                 }`}
               >
                 <div
-                  className={`w-8 h-8 rounded-lg bg-white border flex items-center justify-center shrink-0 transition-colors ${
+                  className={`w-8 h-8 rounded-lg bg-white border flex items-center justify-center shrink-0 shadow-xs transition-all ${
                     isBlocked
-                      ? 'border-emerald-200 text-emerald-600 group-hover:bg-emerald-600 group-hover:text-white'
-                      : 'border-slate-200 text-rose-600 group-hover:bg-rose-600 group-hover:text-white'
+                      ? 'border-emerald-200 text-emerald-600 group-hover:bg-emerald-600 group-hover:text-white group-hover:border-emerald-600'
+                      : 'border-slate-200/80 text-rose-600 group-hover:bg-rose-600 group-hover:text-white group-hover:border-rose-600'
                   }`}
                 >
                   <FontAwesomeIcon
@@ -551,11 +564,11 @@ const SubPlanLifecycleView = ({
                     className="text-xs"
                   />
                 </div>
-                <div>
+                <div className="min-w-0 flex-1">
                   <div
-                    className={`text-xs font-bold transition-colors ${
+                    className={`text-xs font-semibold transition-colors ${
                       isBlocked
-                        ? 'text-emerald-900'
+                        ? 'text-emerald-900 group-hover:text-emerald-800'
                         : 'text-slate-800 group-hover:text-rose-900'
                     }`}
                   >
@@ -563,7 +576,7 @@ const SubPlanLifecycleView = ({
                       ? 'Unblock Subscription'
                       : 'Block Subscription'}
                   </div>
-                  <div className="text-[11px] text-slate-400">
+                  <div className="text-[11px] text-slate-500 leading-snug mt-0.5">
                     {isBlocked
                       ? 'Restore access to active workspace.'
                       : 'Immediately suspend tenant subscription access.'}

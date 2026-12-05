@@ -1,5 +1,6 @@
-// admin-web/src/pages/Tenants/comps/modals/tenant-detail/TenantDetailModal.jsx
+// admin-web/src/pages/Tenants/comps/modals/tenant-detail/TenantDetailModal.jsx (do not remove this comment)
 import React, { useState, useEffect, useCallback, useRef } from "react";
+import { motion, AnimatePresence } from "framer-motion";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faTimes,
@@ -16,6 +17,9 @@ import {
   faInfoCircle,
   faSliders,
   faPen,
+  faLayerGroup,
+  faPuzzlePiece,
+  faFileInvoiceDollar,
 } from "@fortawesome/free-solid-svg-icons";
 import {
   ToneBadge,
@@ -38,17 +42,17 @@ import TenantSubscriptionTab from "./subscription/TenantSubscriptionTab";
 
 const FEEDBACK_TONES = {
   success: {
-    wrap: "bg-emerald-50/90 border-emerald-200 text-emerald-800",
+    wrap: "bg-emerald-50/90 border-emerald-200/80 text-emerald-800",
     icon: faCheckCircle,
     iconColor: "text-emerald-600",
   },
   error: {
-    wrap: "bg-rose-50/90 border-rose-200 text-rose-800",
+    wrap: "bg-rose-50 border-rose-200/80 text-rose-700",
     icon: faExclamationTriangle,
     iconColor: "text-rose-600",
   },
   info: {
-    wrap: "bg-[#EBF2FE]/90 border-[#125FE2]/25 text-slate-800",
+    wrap: "bg-[#125FE2]/[0.06] border-[#125FE2]/25 text-slate-800",
     icon: faInfoCircle,
     iconColor: "text-[#125FE2]",
   },
@@ -105,12 +109,12 @@ export function TabFeedbackBanner({ feedback, onDismiss, className = "" }) {
     <div
       role="status"
       aria-live="polite"
-      className={`px-3.5 py-2.5 rounded-xl border text-xs font-medium flex items-center justify-between gap-3 transition-all ${tone.wrap} ${className}`}
+      className={`p-3 rounded-xl border text-xs font-medium flex items-center justify-between gap-2.5 transition-all ${tone.wrap} ${className}`}
     >
-      <div className="flex items-center gap-2 min-w-0">
+      <div className="flex items-center gap-2.5 min-w-0">
         <FontAwesomeIcon
           icon={tone.icon}
-          className={`${tone.iconColor} shrink-0 text-xs`}
+          className={`${tone.iconColor} shrink-0 text-sm`}
         />
         <span className="leading-snug break-words">{feedback.text}</span>
       </div>
@@ -118,7 +122,7 @@ export function TabFeedbackBanner({ feedback, onDismiss, className = "" }) {
         <button
           type="button"
           onClick={onDismiss}
-          className="text-current opacity-60 hover:opacity-100 p-0.5 shrink-0 transition-opacity"
+          className="text-current opacity-60 hover:opacity-100 p-1 rounded-lg shrink-0 transition-opacity"
           aria-label="Dismiss message"
         >
           <FontAwesomeIcon icon={faTimes} className="text-[11px]" />
@@ -135,6 +139,10 @@ const TAB_ICONS = {
   integrations: faPlug,
   credentials: faKey,
   activity: faHistory,
+  lifecycle: faLayerGroup,
+  limits: faSliders,
+  addons: faPuzzlePiece,
+  history: faFileInvoiceDollar,
 };
 
 const MODE_ICONS = {
@@ -201,6 +209,8 @@ const TenantDetailModal = ({
   const [profileDraft, setProfileDraft] = useState(null);
   const [profileSaving, setProfileSaving] = useState(false);
 
+  const scrollBodyRef = useRef(null);
+
   const {
     feedback: modalFeedback,
     notify: modalNotify,
@@ -217,6 +227,12 @@ const TenantDetailModal = ({
       setProfileDraft(null);
     }
   }, [isModalOpen, initialMode, initialTab, resolvedTenantId]);
+
+  useEffect(() => {
+    if (scrollBodyRef.current) {
+      scrollBodyRef.current.scrollTop = 0;
+    }
+  }, [activeMode, activeTab]);
 
   useEffect(() => {
     if (resolvedSnapshot && (!detail || detail.id !== resolvedSnapshot.id)) {
@@ -408,120 +424,155 @@ const TenantDetailModal = ({
   const detailsTabs = TENANT_MODE_TABS[TENANT_MODES.DETAILS];
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-3 sm:p-5 overflow-y-auto"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose?.();
-      }}
-    >
-      <div className="bg-[#F8FAFC] w-full max-w-6xl rounded-2xl shadow-2xl border border-slate-200/90 flex flex-col h-[90vh] max-h-[900px] overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-        {/* Top Modal Header */}
-        <div className="bg-white px-5 pt-4 pb-0 border-b border-slate-200/80 shrink-0">
-          <div className="flex items-start justify-between gap-4 pb-3.5">
-            <div className="flex items-start gap-3.5 min-w-0">
-              <div className="w-11 h-11 rounded-2xl bg-[#EBF2FE] text-[#125FE2] border border-[#125FE2]/15 flex items-center justify-center font-bold text-base shrink-0">
-                {(tenant.name || "T").slice(0, 2).toUpperCase()}
-              </div>
+    <AnimatePresence>
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4"
+        onClick={onClose}
+      >
+        {/* Backdrop */}
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.15 }}
+          className="fixed inset-0 bg-slate-900/40 backdrop-blur-[2px]"
+        />
 
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h2 className="text-base font-bold text-slate-900 truncate">
-                    {tenant.name || "Tenant Workspace"}
-                  </h2>
-                  {tenant.companyCode && (
-                    <span className="font-mono text-[11px] font-semibold text-slate-600 bg-slate-100 border border-slate-200/80 px-2 py-0.5 rounded-md">
-                      {tenant.companyCode}
-                    </span>
-                  )}
-                  <AccountStatusBadge
-                    status={tenant.status}
-                    isActive={tenant.isActive}
-                  />
-                  <SubscriptionStatusBadge state={subState} />
-                  {planName && (
-                    <ToneBadge tone="blue" dot={false}>
-                      {planName}
-                    </ToneBadge>
-                  )}
-                  {autoPayStatus && <AutoPayBadge status={autoPayStatus} />}
+        {/* Modal Dialog — Locked Height so Tabs Never Jump */}
+        <motion.div
+          initial={{ opacity: 0, scale: 0.97, y: 10 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          exit={{ opacity: 0, scale: 0.97, y: 10 }}
+          transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+          className="relative z-10 bg-white rounded-2xl border border-slate-200/80 shadow-[0_24px_60px_-15px_rgba(15,23,42,0.18)] w-full max-w-6xl h-[90vh] max-h-[900px] shrink-0 flex flex-col overflow-hidden"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {/* Top Modal Header */}
+          <div className="bg-white px-6 pt-5 pb-4 shrink-0">
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-[#125FE2]/10 border border-[#125FE2]/20 text-[#125FE2] flex items-center justify-center font-bold text-sm shrink-0">
+                  {(tenant.name || "T").slice(0, 2).toUpperCase()}
                 </div>
 
-                <div className="flex items-center gap-3 mt-1 text-xs text-slate-500 flex-wrap">
-                  {tenant.email && <span>{tenant.email}</span>}
-                  {tenant.phone && (
-                    <>
-                      <span className="text-slate-300">•</span>
-                      <span>{tenant.phone}</span>
-                    </>
-                  )}
-                  {tenant.id && (
-                    <>
-                      <span className="text-slate-300">•</span>
-                      <span className="font-mono text-[11px] text-slate-400">
-                        ID: {tenant.id}
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-base font-bold text-slate-900 tracking-tight truncate">
+                      {tenant.name || "Tenant Workspace"}
+                    </h2>
+                    {tenant.companyCode && (
+                      <span className="font-mono text-[11px] font-semibold text-slate-600 bg-slate-100 border border-slate-200/80 px-2 py-0.5 rounded-lg">
+                        {tenant.companyCode}
                       </span>
-                    </>
-                  )}
+                    )}
+                    <AccountStatusBadge
+                      status={tenant.status}
+                      isActive={tenant.isActive}
+                    />
+                    <SubscriptionStatusBadge state={subState} />
+                    {planName && (
+                      <ToneBadge tone="blue" dot={false}>
+                        {planName}
+                      </ToneBadge>
+                    )}
+                    {autoPayStatus && <AutoPayBadge status={autoPayStatus} />}
+                  </div>
+
+                  <div className="flex items-center gap-2.5 mt-0.5 text-xs text-slate-500 flex-wrap">
+                    {tenant.email && <span>{tenant.email}</span>}
+                    {tenant.phone && (
+                      <>
+                        <span className="text-slate-300">•</span>
+                        <span className="tnum">{tenant.phone}</span>
+                      </>
+                    )}
+                    {tenant.id && (
+                      <>
+                        <span className="text-slate-300">•</span>
+                        <span className="font-mono text-[11px] text-slate-400 tnum">
+                          ID: {tenant.id}
+                        </span>
+                      </>
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
 
-            {/* Right Controls: Mode Switcher + Refresh + Close */}
-            <div className="flex items-center gap-2 shrink-0">
-              <div className="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200/80">
-                {Object.values(TENANT_MODES).map((modeKey) => {
-                  const meta = TENANT_MODE_META[modeKey];
-                  const isActiveMode = activeMode === modeKey;
-                  return (
-                    <button
-                      key={modeKey}
-                      type="button"
-                      onClick={() => handleSwitchMode(modeKey)}
-                      className={`h-7 px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-all ${
-                        isActiveMode
-                          ? "bg-white text-[#125FE2] shadow-xs border border-slate-200/60"
-                          : "text-slate-600 hover:text-slate-900"
-                      }`}
-                    >
-                      <FontAwesomeIcon
-                        icon={MODE_ICONS[modeKey]}
-                        className="text-[11px]"
-                      />
-                      <span>{meta.shortLabel || meta.label}</span>
-                    </button>
-                  );
-                })}
+              {/* Right Controls: Recessed Mode Switcher + Refresh + Close */}
+              <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1 p-1 rounded-xl bg-[#F4F7FB] border border-slate-200/70">
+                  {Object.values(TENANT_MODES).map((modeKey) => {
+                    const meta = TENANT_MODE_META[modeKey];
+                    const isActiveMode = activeMode === modeKey;
+                    return (
+                      <button
+                        key={modeKey}
+                        type="button"
+                        onClick={() => handleSwitchMode(modeKey)}
+                        className={`relative h-7 px-3 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors focus:outline-none ${
+                          isActiveMode
+                            ? "text-white"
+                            : "text-slate-500 hover:text-slate-800 hover:bg-white/60"
+                        }`}
+                      >
+                        {isActiveMode && (
+                          <motion.div
+                            layoutId="tenantDetailModePill"
+                            transition={{
+                              type: "spring",
+                              stiffness: 420,
+                              damping: 32,
+                            }}
+                            className="absolute inset-0 bg-[#125FE2] rounded-lg shadow-xs"
+                          />
+                        )}
+                        <FontAwesomeIcon
+                          icon={MODE_ICONS[modeKey]}
+                          className="relative z-10 text-[11px] shrink-0"
+                        />
+                        <span className="relative z-10">
+                          {meta.shortLabel || meta.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={fetchAll}
+                  disabled={loadingDetail}
+                  title="Refresh workspace data"
+                  className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0 disabled:opacity-40"
+                >
+                  <FontAwesomeIcon
+                    icon={faSyncAlt}
+                    className={`text-xs ${
+                      loadingDetail ? "animate-spin text-[#125FE2]" : ""
+                    }`}
+                  />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0"
+                  aria-label="Close modal"
+                >
+                  <FontAwesomeIcon icon={faTimes} className="text-sm" />
+                </button>
               </div>
-
-              <button
-                type="button"
-                onClick={fetchAll}
-                disabled={loadingDetail}
-                title="Refresh workspace data"
-                className="w-8 h-8 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-500 hover:text-slate-800 flex items-center justify-center transition-colors disabled:opacity-50"
-              >
-                <FontAwesomeIcon
-                  icon={faSyncAlt}
-                  className={`text-xs ${loadingDetail ? "animate-spin text-[#125FE2]" : ""}`}
-                />
-              </button>
-
-              <button
-                type="button"
-                onClick={onClose}
-                className="w-8 h-8 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-400 hover:text-slate-700 flex items-center justify-center transition-colors"
-                aria-label="Close modal"
-              >
-                <FontAwesomeIcon icon={faTimes} className="text-sm" />
-              </button>
             </div>
           </div>
 
-          {/* Sub-Navigation Bar for DETAILS Mode */}
-          {activeMode === TENANT_MODES.DETAILS && (
-            <div className="flex items-center justify-between gap-3 overflow-x-auto no-scrollbar -mb-px">
-              <div className="flex items-center gap-1 min-w-0">
-                {detailsTabs.map((tab) => {
+          {/* Recessed Dock-Style Sub-Navigation Bar */}
+          <div className="px-6 pb-3 bg-white border-b border-slate-200/80 shrink-0">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-1 p-1 rounded-xl bg-[#F4F7FB] border border-slate-200/70 overflow-x-auto no-scrollbar min-w-0">
+                {(activeMode === TENANT_MODES.DETAILS
+                  ? detailsTabs
+                  : TENANT_MODE_TABS[TENANT_MODES.BILLING] || []
+                ).map((tab) => {
                   const isActive = activeTab === tab.key;
                   const icon = TAB_ICONS[tab.key] || faBuilding;
                   return (
@@ -529,37 +580,47 @@ const TenantDetailModal = ({
                       key={tab.key}
                       type="button"
                       onClick={() => handleSwitchDetailsTab(tab.key)}
-                      className={`px-3.5 py-2.5 text-xs font-semibold border-b-2 inline-flex items-center gap-2 whitespace-nowrap transition-colors ${
+                      className={`relative py-1.5 px-3 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-2 whitespace-nowrap transition-colors focus:outline-none ${
                         isActive
-                          ? "border-[#125FE2] text-[#125FE2] bg-[#EBF2FE]/30 rounded-t-lg"
-                          : "border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-200"
+                          ? "text-white"
+                          : "text-slate-500 hover:text-slate-800 hover:bg-white/60"
                       }`}
                     >
+                      {isActive && (
+                        <motion.div
+                          layoutId="tenantDetailSubTabPill"
+                          transition={{
+                            type: "spring",
+                            stiffness: 420,
+                            damping: 32,
+                          }}
+                          className="absolute inset-0 bg-[#125FE2] rounded-lg shadow-xs"
+                        />
+                      )}
                       <FontAwesomeIcon
                         icon={icon}
-                        className={`text-[11px] ${
-                          isActive ? "text-[#125FE2]" : "text-slate-400"
-                        }`}
+                        className="relative z-10 text-[11px] shrink-0"
                       />
-                      <span>{tab.label}</span>
+                      <span className="relative z-10">{tab.label}</span>
                     </button>
                   );
                 })}
               </div>
 
-              {/* Profile Edit Trigger Controls (Overview tab only) */}
-              {activeTab === "overview" &&
+              {/* Right Action: Profile Edit Controls (Overview tab) or Refresh Billing (Billing Mode) */}
+              {activeMode === TENANT_MODES.DETAILS ? (
+                activeTab === "overview" &&
                 tenant.status !== "DELETED" &&
                 tenant.accountStatus !== "DELETED" &&
                 !tenant.deletedAt && (
-                  <div className="flex items-center gap-2 pb-1.5 shrink-0">
+                  <div className="flex items-center gap-2 shrink-0">
                     {isEditingProfile ? (
                       <>
                         <button
                           type="button"
                           onClick={handleCancelEditProfile}
                           disabled={profileSaving}
-                          className="h-7 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                          className="btn-secondary h-8 px-3 text-xs rounded-xl inline-flex items-center gap-1.5 disabled:opacity-50"
                         >
                           <FontAwesomeIcon
                             icon={faTimes}
@@ -571,11 +632,13 @@ const TenantDetailModal = ({
                           type="button"
                           onClick={handleSaveProfile}
                           disabled={profileSaving}
-                          className="h-7 px-3 rounded-lg bg-[#125FE2] hover:bg-[#0E4FC3] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-all shadow-xs disabled:opacity-50"
+                          className="btn-primary h-8 px-3.5 text-xs rounded-xl inline-flex items-center gap-1.5 disabled:opacity-50"
                         >
                           <FontAwesomeIcon
                             icon={profileSaving ? faSyncAlt : faCheckCircle}
-                            className={`text-[11px] ${profileSaving ? "animate-spin" : ""}`}
+                            className={`text-[11px] ${
+                              profileSaving ? "animate-spin" : ""
+                            }`}
                           />
                           <span>
                             {profileSaving ? "Saving..." : "Save Changes"}
@@ -586,75 +649,100 @@ const TenantDetailModal = ({
                       <button
                         type="button"
                         onClick={handleStartEditProfile}
-                        className="h-7 px-3 rounded-lg border border-[#125FE2]/30 bg-[#EBF2FE]/60 hover:bg-[#EBF2FE] text-[#125FE2] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                        className="h-8 px-3 rounded-xl border border-[#125FE2]/25 bg-[#125FE2]/[0.08] hover:bg-[#125FE2]/[0.14] text-[#125FE2] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
                       >
-                        <FontAwesomeIcon icon={faPen} className="text-[11px]" />
+                        <FontAwesomeIcon
+                          icon={faPen}
+                          className="text-[11px]"
+                        />
                         <span>Edit Profile</span>
                       </button>
                     )}
                   </div>
-                )}
-            </div>
-          )}
-        </div>
-
-        {/* Modal Body */}
-        <div className="flex-1 overflow-y-auto p-5">
-          <TabFeedbackBanner
-            feedback={modalFeedback}
-            onDismiss={clearModalFeedback}
-            className="mb-4"
-          />
-          {error ? (
-            <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <FontAwesomeIcon icon={faExclamationTriangle} />
-                <span>{error}</span>
-              </div>
-              <button
-                type="button"
-                onClick={fetchAll}
-                className="px-3 py-1.5 rounded-lg bg-white border border-rose-200 text-rose-700 font-semibold hover:bg-rose-100 transition-colors"
-              >
-                Retry
-              </button>
-            </div>
-          ) : activeMode === TENANT_MODES.DETAILS ? (
-            <TenantDetailsTab
-              activeTab={activeTab}
-              tenantId={resolvedTenantId}
-              detail={detail}
-              subscription={subscription}
-              loading={loadingDetail}
-              isEditingProfile={isEditingProfile}
-              profileDraft={profileDraft}
-              onProfileFieldChange={handleProfileFieldChange}
-              profileSaving={profileSaving}
-              onRefresh={fetchAll}
-              onTenantMutated={handleTenantMutated}
-              onTenantDeleted={onTenantDeleted}
-              onOpenSubscription={(subTab) =>
-                handleSwitchMode(
-                  TENANT_MODES.BILLING,
-                  typeof subTab === "string" ? subTab : "lifecycle",
                 )
-              }
-              notify={notifyFn}
+              ) : (
+                <div className="flex items-center gap-2 shrink-0">
+                  
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Scrollable Modal Body (Stable Gutter) */}
+          <div
+            ref={scrollBodyRef}
+            className="flex-1 min-h-0 overflow-y-scroll [scrollbar-gutter:stable] p-5 sm:p-6 bg-[#F8FAFC]"
+          >
+            <TabFeedbackBanner
+              feedback={modalFeedback}
+              onDismiss={clearModalFeedback}
+              className="mb-4"
             />
-          ) : (
-            <TenantSubscriptionTab
-              tenantId={resolvedTenantId}
-              detail={detail}
-              initialSubView={activeTab}
-              onSubViewChange={setActiveTab}
-              onParentRefresh={fetchAll}
-              onTenantMutated={handleTenantMutated}
-              notify={notify}
-            />
-          )}
-        </div>
+
+            {error ? (
+              <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200/80 text-rose-700 text-xs font-medium flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <FontAwesomeIcon
+                    icon={faExclamationTriangle}
+                    className="text-rose-600 shrink-0 text-sm"
+                  />
+                  <span>{error}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={fetchAll}
+                  className="h-8 px-3 rounded-xl bg-white border border-rose-200/80 text-rose-700 text-xs font-semibold hover:bg-rose-100/70 transition-colors shrink-0"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : (
+              <motion.div
+                key={`${activeMode}-${activeTab}`}
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.15 }}
+              >
+                {activeMode === TENANT_MODES.DETAILS ? (
+                  <TenantDetailsTab
+                    activeTab={activeTab}
+                    tenantId={resolvedTenantId}
+                    detail={detail}
+                    subscription={subscription}
+                    loading={loadingDetail}
+                    isEditingProfile={isEditingProfile}
+                    profileDraft={profileDraft}
+                    onProfileFieldChange={handleProfileFieldChange}
+                    profileSaving={profileSaving}
+                    onRefresh={fetchAll}
+                    onTenantMutated={handleTenantMutated}
+                    onTenantDeleted={onTenantDeleted}
+                    onOpenSubscription={(subTab) =>
+                      handleSwitchMode(
+                        TENANT_MODES.BILLING,
+                        typeof subTab === "string" ? subTab : "lifecycle",
+                      )
+                    }
+                    notify={notifyFn}
+                  />
+                ) : (
+                  <TenantSubscriptionTab
+                    tenantId={resolvedTenantId}
+                    detail={detail}
+                    activeSubView={activeTab}
+                    initialSubView={activeTab}
+                    onSubViewChange={setActiveTab}
+                    onParentRefresh={fetchAll}
+                    onTenantMutated={handleTenantMutated}
+                    notify={notify}
+                  />
+                )}
+              </motion.div>
+            )}
+          </div>
+        </motion.div>
       </div>
-    </div>
+    </AnimatePresence>
   );
 };
 

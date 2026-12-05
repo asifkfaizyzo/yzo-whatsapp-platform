@@ -1,4 +1,4 @@
-﻿// admin-web/src/pages/Dashboard/DashboardPage.jsx (do not remove this comment)
+// admin-web/src/pages/dashboard/DashboardPage.jsx (do not remove this comment)
 
 import React, { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
