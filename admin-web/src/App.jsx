@@ -3,6 +3,8 @@ import React, { useEffect } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { useAdminAuthStore } from './store/useAdminAuthStore';
 import { useMenuStore } from './store/useMenuStore';
+import { ToastProvider } from './context/ToastContext';
+
 
 // Layout
 import { AppLayout } from './components/layout/AppLayout';
@@ -161,7 +163,7 @@ export default function App() {
   }, [checkAuth]);
 
   return (
-    <>
+    <ToastProvider>
       <BreadcrumbSync />
       <Routes>
         {/* ================================================================= */}
@@ -240,10 +242,10 @@ export default function App() {
         </Route>
 
         {/* ================================================================= */}
-        {/* Fallback 404 Route                                                */}
+        {/* Fallback 404 Route                                               */}
         {/* ================================================================= */}
         <Route path="*" element={<Navigate to="/dashboard" replace />} />
       </Routes>
-    </>
+    </ToastProvider>
   );
 }

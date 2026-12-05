@@ -177,8 +177,20 @@ const validatePlan = (data, options = {}) => {
   sanitized.description = description || null;
 
 
-  // 14. Entitlements Payload
+    // 14. Entitlements Payload
   sanitized.entitlements = data.entitlements && typeof data.entitlements === "object" ? data.entitlements : {};
+
+
+
+  // 15. Allowed Add-Ons
+  if (Array.isArray(data.allowedAddOnIds)) {
+    sanitized.allowedAddOnIds = Array.from(
+      new Set(data.allowedAddOnIds.filter((id) => typeof id === "string" && id.trim().length > 0))
+    );
+  } else {
+    sanitized.allowedAddOnIds = [];
+  }
+
 
 
   if (errors.length > 0) {
@@ -186,13 +198,120 @@ const validatePlan = (data, options = {}) => {
   }
 
 
+
   return sanitized;
 };
 
 
 
+
 export const planSchema = {
   validate: async (data, options = {}) => validatePlan(data, options),
+};
+
+
+
+/**
+ * Native V2 Add-On / Top-Up Pack Form Validator
+ * Matches backend Zod schema constraints (sradmin.addons.schema.js + sradmin.addons.service.js rules)
+ * Converts input price (Rupees) to integer Paise for backend persistence.
+ * @param {Object} data Raw form input data
+ * @param {Object} [options]
+ * @param {boolean} [options.isUpdate=false] When true, validates in update mode
+ * @param {boolean} [options.isLocked=false] When true, strips price/type/cycle/entitlement if edit-locked
+ */
+const validateAddOn = (data, options = {}) => {
+  const errors = [];
+  const sanitized = {};
+  const isUpdate = Boolean(options.isUpdate || data._isUpdate);
+  const isLocked = Boolean(options.isLocked || data._isLocked);
+
+  // 1. Name
+  const name = typeof data.name === "string" ? data.name.trim() : "";
+  if (!name) {
+    errors.push({ path: "name", message: "Add-On name is required" });
+  } else if (name.length < 2) {
+    errors.push({ path: "name", message: "Add-On name must be at least 2 characters" });
+  } else if (name.length > 60) {
+    errors.push({ path: "name", message: "Add-On name must not exceed 60 characters" });
+  }
+  sanitized.name = name;
+
+  // 2. Description
+  const description = typeof data.description === "string" ? data.description.trim() : "";
+  if (description.length > 2000) {
+    errors.push({ path: "description", message: "Description cannot exceed 2000 characters" });
+  }
+  sanitized.description = description || null;
+
+  // 3. Type
+  const validTypes = ["RECURRING", "ONE_TIME"];
+  const type = validTypes.includes(data.type) ? data.type : "RECURRING";
+  if (!isUpdate || !isLocked) {
+    sanitized.type = type;
+  }
+
+  // 4. Billing Cycle
+  const validCycles = ["MONTHLY", "QUARTERLY", "ANNUAL", "ONE_OFF"];
+  let billingCycle = data.billingCycle;
+  if (type === "ONE_TIME") {
+    billingCycle = "ONE_OFF";
+  } else if (!billingCycle || billingCycle === "ONE_OFF") {
+    billingCycle = "MONTHLY";
+  }
+  if (!validCycles.includes(billingCycle)) {
+    errors.push({ path: "billingCycle", message: "Invalid billing cycle selected" });
+  }
+  if (!isUpdate || !isLocked) {
+    sanitized.billingCycle = billingCycle;
+  }
+
+  // 5. Price (Input in Rupees, stored in integer Paise; minimum ₹1)
+  const priceRupees = Number(data.price);
+  if (isNaN(priceRupees) || priceRupees < 1) {
+    errors.push({ path: "price", message: "Price must be at least ₹1" });
+  } else if (priceRupees > 10000000) {
+    errors.push({ path: "price", message: "Price exceeds maximum allowed (₹10,000,000)" });
+  }
+  if (!isUpdate || !isLocked) {
+    sanitized.price = isNaN(priceRupees) ? 0 : Math.round(priceRupees * 100);
+  }
+
+  // 6. Sort Order
+  const sortOrder = Number.isInteger(Number(data.sortOrder)) ? Number(data.sortOrder) : 0;
+  if (sortOrder < 0 || sortOrder > 100000) {
+    errors.push({ path: "sortOrder", message: "Sort order must be between 0 and 100,000" });
+  }
+  sanitized.sortOrder = sortOrder;
+
+  // 7. Entitlements Delta
+  const entitlements = data.entitlements && typeof data.entitlements === "object" ? data.entitlements : {};
+  if (!isUpdate || !isLocked) {
+    sanitized.entitlements = entitlements;
+  }
+
+  // 8. Allowed Plan Links (planIds) - Always mutable even on edit-locked add-ons
+  const rawPlanIds = data.planIds || data.allowedPlanIds || [];
+  if (Array.isArray(rawPlanIds)) {
+    sanitized.planIds = Array.from(
+      new Set(rawPlanIds.filter((id) => typeof id === "string" && id.trim().length > 0))
+    );
+  } else {
+    sanitized.planIds = [];
+  }
+
+  if (errors.length > 0) {
+    throw new ValidationError(errors);
+  }
+
+  return sanitized;
+};
+
+
+
+
+export const addOnSchema = {
+  validate: async (data, options = {}) => validateAddOn(data, options),
 };
 
 
