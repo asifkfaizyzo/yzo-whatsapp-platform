@@ -24,11 +24,17 @@ const processQueue = (error, token = null) => {
   failedQueue = [];
 };
 
-// Attach Access Token
+// Wait for initial checkAuth if still loading, then attach Access Token
 api.interceptors.request.use(
-  (config) => {
-    const token = useAdminAuthStore.getState().accessToken;
+  async (config) => {
+    const store = useAdminAuthStore.getState();
 
+    // If app is still mounting/checking auth, wait for it before dispatching
+    if (store.isLoading && store.checkAuth) {
+      await store.checkAuth();
+    }
+
+    const token = useAdminAuthStore.getState().accessToken;
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
@@ -37,11 +43,19 @@ api.interceptors.request.use(
   (error) => Promise.reject(error),
 );
 
-// Queue Concurrent Refresh Requests
+// Queue Concurrent Refresh Requests via useAdminAuthStore.checkAuth
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalRequest = error.config;
+
+    // Do not attempt refresh on auth routes themselves
+    if (
+      originalRequest.url?.includes("/login") ||
+      originalRequest.url?.includes("/refresh")
+    ) {
+      return Promise.reject(error);
+    }
 
     if (error.response?.status === 401 && !originalRequest._retry) {
       if (isRefreshing) {
@@ -59,14 +73,12 @@ api.interceptors.response.use(
       isRefreshing = true;
 
       try {
-        const response = await axios.post(
-          `${import.meta.env.VITE_API_URL}/sradmin/refresh`,
-          {},
-          { withCredentials: true },
-        );
+        const result = await useAdminAuthStore.getState().checkAuth();
+        const newAccessToken = useAdminAuthStore.getState().accessToken;
 
-        const newAccessToken = response.data?.data?.accessToken || response.data?.accessToken;
-        useAdminAuthStore.setState({ accessToken: newAccessToken });
+        if (!result?.success || !newAccessToken) {
+          throw new Error("Token refresh failed");
+        }
 
         processQueue(null, newAccessToken);
         originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;

@@ -5,7 +5,6 @@ import { useAdminAuthStore } from './store/useAdminAuthStore';
 import { useMenuStore } from './store/useMenuStore';
 import { ToastProvider } from './context/ToastContext';
 
-
 // Layout
 import { AppLayout } from './components/layout/AppLayout';
 
@@ -155,7 +154,7 @@ const BreadcrumbSync = () => {
 };
 
 export default function App() {
-  const { checkAuth } = useAdminAuthStore();
+  const checkAuth = useAdminAuthStore((state) => state.checkAuth);
 
   // Validate or restore authentication session on initial mount
   useEffect(() => {
@@ -242,7 +241,7 @@ export default function App() {
         </Route>
 
         {/* ================================================================= */}
-        {/* Fallback 404 Route                                               */}
+        {/* Fallback 404 Route                                                */}
         {/* ================================================================= */}
         <Route path="*" element={<Navigate to="/dashboard" replace />} />
       </Routes>
