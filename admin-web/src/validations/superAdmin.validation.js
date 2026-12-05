@@ -237,36 +237,54 @@ const validateAddOn = (data, options = {}) => {
   }
   sanitized.name = name;
 
-  // 2. Description
+  // 2. Key (Creation only - backend rejects key in update schema)
+  if (!isUpdate) {
+    const rawKey = typeof data.key === "string" ? data.key.trim().toLowerCase() : "";
+    const slugRegex = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+    if (!rawKey) {
+      errors.push({ path: "key", message: "Add-On unique key is required" });
+    } else if (rawKey.length < 3 || rawKey.length > 50) {
+      errors.push({ path: "key", message: "Key must be between 3 and 50 characters" });
+    } else if (!slugRegex.test(rawKey)) {
+      errors.push({ path: "key", message: "Key must be a lowercase slug (letters, digits, single hyphens)" });
+    }
+    sanitized.key = rawKey;
+  }
+
+  // 3. Description
   const description = typeof data.description === "string" ? data.description.trim() : "";
   if (description.length > 2000) {
     errors.push({ path: "description", message: "Description cannot exceed 2000 characters" });
   }
-  sanitized.description = description || null;
+  sanitized.description = description || "";
 
-  // 3. Type
-  const validTypes = ["RECURRING", "ONE_TIME"];
+  // 4. Type (Creation only - backend rejects type in update schema)
+  const validTypes = ["RECURRING", "ONE_TIME_TOPUP"];
   const type = validTypes.includes(data.type) ? data.type : "RECURRING";
-  if (!isUpdate || !isLocked) {
+  if (!isUpdate) {
     sanitized.type = type;
   }
 
-  // 4. Billing Cycle
-  const validCycles = ["MONTHLY", "QUARTERLY", "ANNUAL", "ONE_OFF"];
+  // 5. Billing Cycle
+  // Backend allows RECURRING_CYCLES ("MONTHLY", "QUARTERLY", "ANNUAL") on update.
+  // For ONE_TIME_TOPUP, cycle must be "ONE_TIME".
   let billingCycle = data.billingCycle;
-  if (type === "ONE_TIME") {
-    billingCycle = "ONE_OFF";
-  } else if (!billingCycle || billingCycle === "ONE_OFF") {
+  if (type === "ONE_TIME_TOPUP") {
+    billingCycle = "ONE_TIME";
+  } else if (!billingCycle || billingCycle === "ONE_TIME") {
     billingCycle = "MONTHLY";
   }
+  const validCycles = ["MONTHLY", "QUARTERLY", "ANNUAL", "ONE_TIME"];
   if (!validCycles.includes(billingCycle)) {
     errors.push({ path: "billingCycle", message: "Invalid billing cycle selected" });
   }
-  if (!isUpdate || !isLocked) {
+  if (!isUpdate) {
+    sanitized.billingCycle = billingCycle;
+  } else if (!isLocked && type === "RECURRING") {
     sanitized.billingCycle = billingCycle;
   }
 
-  // 5. Price (Input in Rupees, stored in integer Paise; minimum ₹1)
+  // 6. Price (stored in integer paise, min 100 paise = ₹1)
   const priceRupees = Number(data.price);
   if (isNaN(priceRupees) || priceRupees < 1) {
     errors.push({ path: "price", message: "Price must be at least ₹1" });
@@ -274,23 +292,43 @@ const validateAddOn = (data, options = {}) => {
     errors.push({ path: "price", message: "Price exceeds maximum allowed (₹10,000,000)" });
   }
   if (!isUpdate || !isLocked) {
-    sanitized.price = isNaN(priceRupees) ? 0 : Math.round(priceRupees * 100);
+    sanitized.price = isNaN(priceRupees) ? 100 : Math.round(priceRupees * 100);
   }
 
-  // 6. Sort Order
-  const sortOrder = Number.isInteger(Number(data.sortOrder)) ? Number(data.sortOrder) : 0;
-  if (sortOrder < 0 || sortOrder > 100000) {
-    errors.push({ path: "sortOrder", message: "Sort order must be between 0 and 100,000" });
+  // 7. Sort Order (Creation only - reordering uses /reorder)
+  if (!isUpdate) {
+    const sortOrder = Number.isInteger(Number(data.sortOrder)) ? Number(data.sortOrder) : 0;
+    if (sortOrder < 0 || sortOrder > 100000) {
+      errors.push({ path: "sortOrder", message: "Sort order must be between 0 and 100,000" });
+    }
+    sanitized.sortOrder = sortOrder;
   }
-  sanitized.sortOrder = sortOrder;
 
-  // 7. Entitlements Delta
-  const entitlements = data.entitlements && typeof data.entitlements === "object" ? data.entitlements : {};
+  // 8. Entitlement Key & Value (targets registry)
+  const entitlementKey = typeof data.entitlementKey === "string" ? data.entitlementKey.trim() : "";
+  if (!entitlementKey) {
+    errors.push({ path: "entitlementKey", message: "Target entitlement is required" });
+  }
+
+  let entitlementValue = data.entitlementValue;
+  if (typeof entitlementValue === "string" && !isNaN(Number(entitlementValue)) && entitlementValue !== "") {
+    entitlementValue = Number(entitlementValue);
+  }
+
+  if (typeof entitlementValue === "number") {
+    if (!Number.isInteger(entitlementValue) || entitlementValue < 1) {
+      errors.push({ path: "entitlementValue", message: "Entitlement increment must be a positive whole number" });
+    }
+  } else if (typeof entitlementValue !== "boolean" && !Array.isArray(entitlementValue)) {
+    errors.push({ path: "entitlementValue", message: "Invalid entitlement value" });
+  }
+
   if (!isUpdate || !isLocked) {
-    sanitized.entitlements = entitlements;
+    sanitized.entitlementKey = entitlementKey;
+    sanitized.entitlementValue = entitlementValue;
   }
 
-  // 8. Allowed Plan Links (planIds) - Always mutable even on edit-locked add-ons
+  // 9. Allowed Plan Links (planIds) - Always mutable even when price is edit-locked
   const rawPlanIds = data.planIds || data.allowedPlanIds || [];
   if (Array.isArray(rawPlanIds)) {
     sanitized.planIds = Array.from(

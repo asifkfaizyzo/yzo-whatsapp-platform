@@ -20,7 +20,7 @@ export const useAddOns = () => {
 
   // Filter & Search states
   const [searchQuery, setSearchQuery] = useState('');
-  const [typeFilter, setTypeFilter] = useState('ALL'); // 'ALL' | 'RECURRING' | 'ONE_TIME'
+  const [typeFilter, setTypeFilter] = useState('ALL'); // 'ALL' | 'RECURRING' | 'ONE_TIME_TOPUP'
   const [statusFilter, setStatusFilter] = useState('ALL'); // 'ALL' | 'ACTIVE' | 'INACTIVE'
   const [planFilter, setPlanFilter] = useState('ALL'); // 'ALL' | planId
 
@@ -42,7 +42,7 @@ export const useAddOns = () => {
     } catch (err) {
       const msg = err.response?.data?.message || err.message || 'Failed to fetch add-ons';
       setError(msg);
-      showError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -87,7 +87,7 @@ export const useAddOns = () => {
     const totalCount = addOns.length;
     const activeCount = addOns.filter((a) => a.isActive).length;
     const recurringCount = addOns.filter((a) => a.type === 'RECURRING').length;
-    const oneTimeCount = addOns.filter((a) => a.type === 'ONE_TIME').length;
+    const oneTimeCount = addOns.filter((a) => a.type === 'ONE_TIME_TOPUP').length;
     return {
       totalCount,
       activeCount,
@@ -130,10 +130,10 @@ export const useAddOns = () => {
 
         if (isUpdate) {
           await updateAddOn(editingAddOn.id, sanitized);
-          showSuccess('Add-On updated successfully');
+          toast.success('Add-On updated successfully');
         } else {
           await createAddOn(sanitized);
-          showSuccess('Add-On created successfully');
+          toast.success('Add-On created successfully');
         }
 
         closeFormModal();
@@ -142,10 +142,10 @@ export const useAddOns = () => {
       } catch (err) {
         if (err.name === 'ValidationError' && err.inner) {
           const firstError = err.inner[0]?.message || 'Please check form errors';
-          showError(firstError);
+          toast.error(firstError);
         } else {
           const msg = err.response?.data?.message || err.message || 'Failed to save add-on';
-          showError(msg);
+          toast.error(msg);
         }
         return false;
       } finally {
@@ -161,11 +161,11 @@ export const useAddOns = () => {
       try {
         setActionLoadingId(addOn.id);
         await toggleAddOnStatus(addOn.id);
-        showSuccess(`Add-On ${addOn.isActive ? 'deactivated' : 'activated'} successfully`);
+        toast.success(`Add-On ${addOn.isActive ? 'deactivated' : 'activated'} successfully`);
         await fetchAddOns();
       } catch (err) {
         const msg = err.response?.data?.message || err.message || 'Failed to toggle status';
-        showError(msg);
+        toast.error(msg);
       } finally {
         setActionLoadingId(null);
       }
@@ -179,12 +179,12 @@ export const useAddOns = () => {
       try {
         setActionLoadingId(addOn.id);
         await deleteAddOn(addOn.id);
-        showSuccess('Add-On deleted successfully');
+        toast.success('Add-On deleted successfully');
         await fetchAddOns();
         return true;
       } catch (err) {
         const msg = err.response?.data?.message || err.message || 'Failed to delete add-on';
-        showError(msg);
+        toast.error(msg);
         return false;
       } finally {
         setActionLoadingId(null);
@@ -198,11 +198,11 @@ export const useAddOns = () => {
     async (orderedIds) => {
       try {
         await reorderAddOns(orderedIds);
-        showSuccess('Add-On order saved');
+        toast.success('Add-On order saved');
         await fetchAddOns();
       } catch (err) {
         const msg = err.response?.data?.message || err.message || 'Failed to save order';
-        showError(msg);
+        toast.error(msg);
         await fetchAddOns();
       }
     },

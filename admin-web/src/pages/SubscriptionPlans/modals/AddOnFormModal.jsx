@@ -11,31 +11,30 @@ import {
   faArrowLeft,
   faLayerGroup,
   faSlidersH,
-  faRotate,
-  faBolt,
+  faKey,
   faSpinner,
 } from '@fortawesome/free-solid-svg-icons';
 import StyledSelect from '../../../components/common/StyledSelect';
 import {
   DEFAULT_ADDON_FORM_VALUES,
-  ADDON_TYPES,
-  ADDON_CYCLES,
+  ADDON_ENTITLEMENT_CATALOG,
+  slugify,
   paiseToRupees,
   formatRupees,
 } from '../plans.constants';
 
 const WIZARD_STEPS = [
   { id: 1, label: 'Identity & Pricing', icon: faBoxesStacked },
-  { id: 2, label: 'Entitlements Delta', icon: faSlidersH },
+  { id: 2, label: 'Entitlement Target', icon: faSlidersH },
   { id: 3, label: 'Allowed Base Plans', icon: faLayerGroup },
 ];
 
 const TYPE_OPTIONS = [
   { value: 'RECURRING', label: 'Recurring Add-On (Periodic renewal)' },
-  { value: 'ONE_TIME', label: 'One-Time Top-Up (Consumable balance)' },
+  { value: 'ONE_TIME_TOPUP', label: 'One-Time Top-Up (Consumable credit balance)' },
 ];
 
-const CYCLE_OPTIONS = [
+const RECURRING_CYCLE_OPTIONS = [
   { value: 'MONTHLY', label: 'Monthly (/mo)' },
   { value: 'QUARTERLY', label: 'Quarterly (/quarter)' },
   { value: 'ANNUAL', label: 'Annual (/year)' },
@@ -52,29 +51,34 @@ export default function AddOnFormModal({
   const [currentStep, setCurrentStep] = useState(1);
   const [formData, setFormData] = useState(DEFAULT_ADDON_FORM_VALUES);
   const [errors, setErrors] = useState({});
+  const [hasManuallyEditedKey, setHasManuallyEditedKey] = useState(false);
 
   const isUpdate = Boolean(editingAddOn?.id);
-  const isLocked = Boolean(editingAddOn?.isLocked);
+  const isLocked = Boolean(editingAddOn?.locks?.editLocked || editingAddOn?.isLocked);
 
   // Initialize or reset form
   useEffect(() => {
     if (editingAddOn) {
       setFormData({
         name: editingAddOn.name || '',
+        key: editingAddOn.key || '',
         description: editingAddOn.description || '',
         type: editingAddOn.type || 'RECURRING',
         billingCycle: editingAddOn.billingCycle || 'MONTHLY',
         price: paiseToRupees(editingAddOn.price) ?? 0,
         sortOrder: editingAddOn.sortOrder ?? 0,
-        entitlements: editingAddOn.entitlements ? { ...editingAddOn.entitlements } : {},
+        entitlementKey: editingAddOn.entitlementKey || 'maxAgents',
+        entitlementValue: editingAddOn.entitlementValue ?? 1,
         planIds: Array.isArray(editingAddOn.linkedPlans)
           ? editingAddOn.linkedPlans.map((p) => p.id)
           : Array.isArray(editingAddOn.planIds)
           ? [...editingAddOn.planIds]
           : [],
       });
+      setHasManuallyEditedKey(true);
     } else {
       setFormData(DEFAULT_ADDON_FORM_VALUES);
+      setHasManuallyEditedKey(false);
     }
     setCurrentStep(1);
     setErrors({});
@@ -82,9 +86,32 @@ export default function AddOnFormModal({
 
   if (!isOpen) return null;
 
-  // Input change handlers
+  // Selected entitlement metadata from catalog
+  const selectedMeta = ADDON_ENTITLEMENT_CATALOG.find(
+    (item) => item.key === formData.entitlementKey
+  ) || null;
+
+  // Entitlement options filtered by selected add-on type
+  const availableEntitlementOptions = ADDON_ENTITLEMENT_CATALOG.filter((item) => {
+    if (formData.type === 'ONE_TIME_TOPUP') {
+      return item.type === 'INT' && item.usage === 'METERED';
+    }
+    return true;
+  }).map((item) => ({
+    value: item.key,
+    label: `${item.label} [${item.category}]`,
+  }));
+
   const handleChange = (field, value) => {
-    setFormData((prev) => ({ ...prev, [field]: value }));
+    setFormData((prev) => {
+      const next = { ...prev, [field]: value };
+      // Auto-slugify key from name if creating and key has not been manually touched
+      if (field === 'name' && !isUpdate && !hasManuallyEditedKey) {
+        next.key = slugify(value);
+      }
+      return next;
+    });
+
     if (errors[field]) {
       setErrors((prev) => {
         const next = { ...prev };
@@ -94,14 +121,34 @@ export default function AddOnFormModal({
     }
   };
 
-  const handleEntitlementChange = (key, rawValue) => {
-    const val = rawValue === '' ? null : Number(rawValue);
+  const handleTypeChange = (newType) => {
+    const val = typeof newType === 'object' && newType !== null ? newType.value : newType;
+    setFormData((prev) => {
+      const next = { ...prev, type: val };
+      if (val === 'ONE_TIME_TOPUP') {
+        next.billingCycle = 'ONE_TIME';
+        // Auto-switch to a metered entitlement if current is static
+        const currentIsMetered = ADDON_ENTITLEMENT_CATALOG.some(
+          (e) => e.key === prev.entitlementKey && e.type === 'INT' && e.usage === 'METERED'
+        );
+        if (!currentIsMetered) {
+          next.entitlementKey = 'maxBroadcasts';
+          next.entitlementValue = 5000;
+        }
+      } else if (prev.billingCycle === 'ONE_TIME') {
+        next.billingCycle = 'MONTHLY';
+      }
+      return next;
+    });
+  };
+
+  const handleEntitlementKeyChange = (newKey) => {
+    const key = typeof newKey === 'object' && newKey !== null ? newKey.value : newKey;
+    const meta = ADDON_ENTITLEMENT_CATALOG.find((m) => m.key === key);
     setFormData((prev) => ({
       ...prev,
-      entitlements: {
-        ...prev.entitlements,
-        [key]: val,
-      },
+      entitlementKey: key,
+      entitlementValue: meta?.type === 'BOOLEAN' ? true : meta?.defaultIncrement ?? 1,
     }));
   };
 
@@ -133,14 +180,43 @@ export default function AddOnFormModal({
   const validateStep = (step) => {
     const errs = {};
     if (step === 1) {
-      if (!formData.name.trim()) errs.name = 'Add-on name is required';
-      else if (formData.name.trim().length < 2) errs.name = 'Must be at least 2 characters';
+      if (!formData.name.trim()) {
+        errs.name = 'Add-on name is required';
+      } else if (formData.name.trim().length < 2) {
+        errs.name = 'Must be at least 2 characters';
+      }
+
+      if (!isUpdate) {
+        const slugRegex = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+        if (!formData.key.trim()) {
+          errs.key = 'Unique key is required';
+        } else if (formData.key.trim().length < 3) {
+          errs.key = 'Key must be at least 3 characters';
+        } else if (!slugRegex.test(formData.key.trim())) {
+          errs.key = 'Must be lowercase letters, numbers, and hyphens (e.g. extra-seats)';
+        }
+      }
 
       if (!isLocked) {
         const priceNum = Number(formData.price);
-        if (isNaN(priceNum) || priceNum < 1) errs.price = 'Price must be at least ₹1';
+        if (isNaN(priceNum) || priceNum < 1) {
+          errs.price = 'Price must be at least ₹1';
+        }
       }
     }
+
+    if (step === 2) {
+      if (!formData.entitlementKey) {
+        errs.entitlementKey = 'Please select an entitlement to boost';
+      }
+      if (selectedMeta?.type === 'INT') {
+        const num = Number(formData.entitlementValue);
+        if (isNaN(num) || !Number.isInteger(num) || num < 1) {
+          errs.entitlementValue = 'Increment value must be a whole number >= 1';
+        }
+      }
+    }
+
     setErrors(errs);
     return Object.keys(errs).length === 0;
   };
@@ -161,6 +237,10 @@ export default function AddOnFormModal({
       setCurrentStep(1);
       return;
     }
+    if (!validateStep(2)) {
+      setCurrentStep(2);
+      return;
+    }
     onSave(formData);
   };
 
@@ -179,10 +259,10 @@ export default function AddOnFormModal({
             </div>
             <div>
               <h2 className="text-lg font-bold text-gray-900">
-                {isUpdate ? 'Edit Add-On / Top-Up' : 'Create New Add-On / Top-Up'}
+                {isUpdate ? 'Edit Add-On / Top-Up Pack' : 'Create New Add-On / Top-Up Pack'}
               </h2>
               <p className="text-xs text-gray-500">
-                Configure pricing, quota increments, and allowed subscription plans
+                Configure pricing, quota increment, and allowed subscription plans
               </p>
             </div>
           </div>
@@ -233,9 +313,9 @@ export default function AddOnFormModal({
           <div className="flex items-start gap-2.5 border-b border-amber-200 bg-amber-50 px-6 py-2.5 text-xs text-amber-900">
             <FontAwesomeIcon icon={faLock} className="mt-0.5 text-amber-700" />
             <div>
-              <p className="font-semibold">Add-On Configuration Edit-Locked</p>
+              <p className="font-semibold">Add-On Pricing & Entitlements Locked</p>
               <p className="text-amber-800/90 leading-relaxed">
-                Active tenant subscriptions hold this add-on. Pricing, type, cycle, and quota increments cannot be modified. Plan links and metadata remain fully editable.
+                Active tenant subscriptions or AutoPay mandates hold this add-on. Pricing, type, billing cycle, and entitlement quota cannot be modified. Plan linking and metadata remain editable.
               </p>
             </div>
           </div>
@@ -265,6 +345,42 @@ export default function AddOnFormModal({
                 {errors.name && <p className="mt-1 text-xs text-red-500">{errors.name}</p>}
               </div>
 
+              {/* Unique Key (Slug) */}
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-gray-700 mb-1.5">
+                  Unique Slug Key <span className="text-red-500">*</span>
+                  {isUpdate && <FontAwesomeIcon icon={faLock} className="text-xs text-gray-400 ml-1.5" />}
+                </label>
+                <div className="relative">
+                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 text-xs">
+                    <FontAwesomeIcon icon={faKey} />
+                  </span>
+                  <input
+                    type="text"
+                    disabled={isUpdate}
+                    value={formData.key}
+                    onChange={(e) => {
+                      setHasManuallyEditedKey(true);
+                      handleChange('key', slugify(e.target.value));
+                    }}
+                    placeholder="e.g. extra-agent-seat, topup-10k-broadcasts"
+                    className={`w-full rounded-xl border pl-9 pr-3.5 py-2 text-xs font-mono font-medium text-gray-900 transition ${
+                      isUpdate
+                        ? 'border-gray-200 bg-gray-100 text-gray-500 cursor-not-allowed'
+                        : errors.key
+                        ? 'border-red-400 bg-red-50/20 focus:border-red-500'
+                        : 'border-gray-200 bg-slate-50/50 focus:border-[#125FE2] focus:bg-white'
+                    }`}
+                  />
+                </div>
+                {errors.key && <p className="mt-1 text-xs text-red-500">{errors.key}</p>}
+                <p className="mt-1 text-[11px] text-gray-400">
+                  {isUpdate
+                    ? 'Unique identifier is immutable once created.'
+                    : 'System identifier slug used for billing and API references.'}
+                </p>
+              </div>
+
               {/* Description */}
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-gray-700 mb-1.5">
@@ -279,25 +395,17 @@ export default function AddOnFormModal({
                 />
               </div>
 
-              {/* Add-On Type & Billing Cycle */}
+              {/* Type & Billing Cycle */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold uppercase tracking-wider text-gray-700 mb-1.5">
-                    Type {isLocked && <FontAwesomeIcon icon={faLock} className="text-xs text-amber-600 ml-1" />}
+                    Type {isUpdate && <FontAwesomeIcon icon={faLock} className="text-xs text-gray-400 ml-1" />}
                   </label>
                   <StyledSelect
                     options={TYPE_OPTIONS}
                     value={formData.type}
-                    disabled={isLocked}
-                    onChange={(val) => {
-                      const nextType = typeof val === 'object' && val !== null ? val.value : val;
-                      handleChange('type', nextType);
-                      if (nextType === 'ONE_TIME') {
-                        handleChange('billingCycle', 'ONE_OFF');
-                      } else if (formData.billingCycle === 'ONE_OFF') {
-                        handleChange('billingCycle', 'MONTHLY');
-                      }
-                    }}
+                    disabled={isUpdate}
+                    onChange={handleTypeChange}
                   />
                 </div>
 
@@ -305,16 +413,16 @@ export default function AddOnFormModal({
                   <label className="block text-xs font-bold uppercase tracking-wider text-gray-700 mb-1.5">
                     Billing Cycle {isLocked && <FontAwesomeIcon icon={faLock} className="text-xs text-amber-600 ml-1" />}
                   </label>
-                  {formData.type === 'ONE_TIME' ? (
+                  {formData.type === 'ONE_TIME_TOPUP' ? (
                     <input
                       type="text"
                       disabled
-                      value="One-Off Charge"
+                      value="One-Time (Non-renewing)"
                       className="w-full rounded-xl border border-gray-200 bg-gray-100 px-3.5 py-2 text-xs font-medium text-gray-500"
                     />
                   ) : (
                     <StyledSelect
-                      options={CYCLE_OPTIONS}
+                      options={RECURRING_CYCLE_OPTIONS}
                       value={formData.billingCycle}
                       disabled={isLocked}
                       onChange={(val) => {
@@ -373,124 +481,82 @@ export default function AddOnFormModal({
             </div>
           )}
 
-          {/* STEP 2: Entitlements Delta */}
+          {/* STEP 2: Entitlement Target */}
           {currentStep === 2 && (
             <div className="space-y-4 animate-in fade-in duration-150">
               <div className="rounded-xl border border-[#BFDBFE]/60 bg-[#EBF2FE]/50 p-3 text-xs text-[#1E40AF]">
                 <p className="font-semibold flex items-center gap-1.5">
                   <FontAwesomeIcon icon={faInfoCircle} />
-                  Quota Increments (Entitlement Deltas)
+                  Entitlement Delta Mapping
                 </p>
                 <p className="mt-1 text-xs text-[#1E40AF]/90">
-                  Specify the quota values granted by this add-on pack. Leave fields blank or 0 if unaffected.
+                  {formData.type === 'ONE_TIME_TOPUP'
+                    ? 'Top-up packs add consumable bonus credits to metered quotas (e.g. broadcasts, campaigns, AI credits).'
+                    : 'Recurring add-ons boost plan limits each cycle or unlock specialized feature flags.'}
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-gray-700 mb-1.5">
-                    + Additional Team Members
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    disabled={isLocked}
-                    value={formData.entitlements.maxTeamMembers ?? ''}
-                    onChange={(e) => handleEntitlementChange('maxTeamMembers', e.target.value)}
-                    placeholder="e.g. 5"
-                    className="w-full rounded-xl border border-gray-200 bg-slate-50/50 px-3.5 py-2 text-xs font-medium text-gray-900 disabled:bg-gray-100 disabled:text-gray-500"
-                  />
-                </div>
+              {/* Target Entitlement Select */}
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-gray-700 mb-1.5">
+                  Target Entitlement <span className="text-red-500">*</span>
+                  {isLocked && <FontAwesomeIcon icon={faLock} className="text-xs text-amber-600 ml-1" />}
+                </label>
+                <StyledSelect
+                  options={availableEntitlementOptions}
+                  value={formData.entitlementKey}
+                  disabled={isLocked}
+                  onChange={handleEntitlementKeyChange}
+                />
+                {errors.entitlementKey && (
+                  <p className="mt-1 text-xs text-red-500">{errors.entitlementKey}</p>
+                )}
+              </div>
 
-                <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-gray-700 mb-1.5">
-                    + Additional Contacts
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    disabled={isLocked}
-                    value={formData.entitlements.maxContacts ?? ''}
-                    onChange={(e) => handleEntitlementChange('maxContacts', e.target.value)}
-                    placeholder="e.g. 5000"
-                    className="w-full rounded-xl border border-gray-200 bg-slate-50/50 px-3.5 py-2 text-xs font-medium text-gray-900 disabled:bg-gray-100 disabled:text-gray-500"
-                  />
-                </div>
+              {/* Value Input based on entitlement type */}
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-gray-700 mb-1.5">
+                  {selectedMeta?.type === 'BOOLEAN' ? 'Feature Access' : `Increment Value (${selectedMeta?.unit || 'units'})`}
+                  <span className="text-red-500">*</span>
+                  {isLocked && <FontAwesomeIcon icon={faLock} className="text-xs text-amber-600 ml-1" />}
+                </label>
 
-                <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-gray-700 mb-1.5">
-                    + Monthly Broadcasts
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    disabled={isLocked}
-                    value={formData.entitlements.maxBroadcastsPerMonth ?? ''}
-                    onChange={(e) => handleEntitlementChange('maxBroadcastsPerMonth', e.target.value)}
-                    placeholder="e.g. 10000"
-                    className="w-full rounded-xl border border-gray-200 bg-slate-50/50 px-3.5 py-2 text-xs font-medium text-gray-900 disabled:bg-gray-100 disabled:text-gray-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-gray-700 mb-1.5">
-                    + Automations & Flows
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    disabled={isLocked}
-                    value={formData.entitlements.maxAutomations ?? ''}
-                    onChange={(e) => handleEntitlementChange('maxAutomations', e.target.value)}
-                    placeholder="e.g. 10"
-                    className="w-full rounded-xl border border-gray-200 bg-slate-50/50 px-3.5 py-2 text-xs font-medium text-gray-900 disabled:bg-gray-100 disabled:text-gray-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-gray-700 mb-1.5">
-                    + Additional Storage (MB)
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    disabled={isLocked}
-                    value={formData.entitlements.maxStorageMb ?? ''}
-                    onChange={(e) => handleEntitlementChange('maxStorageMb', e.target.value)}
-                    placeholder="e.g. 2048"
-                    className="w-full rounded-xl border border-gray-200 bg-slate-50/50 px-3.5 py-2 text-xs font-medium text-gray-900 disabled:bg-gray-100 disabled:text-gray-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-gray-700 mb-1.5">
-                    + AI Prompt Credits
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    disabled={isLocked}
-                    value={formData.entitlements.aiCredits ?? ''}
-                    onChange={(e) => handleEntitlementChange('aiCredits', e.target.value)}
-                    placeholder="e.g. 500"
-                    className="w-full rounded-xl border border-gray-200 bg-slate-50/50 px-3.5 py-2 text-xs font-medium text-gray-900 disabled:bg-gray-100 disabled:text-gray-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-gray-700 mb-1.5">
-                    + WhatsApp Calling Minutes
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    disabled={isLocked}
-                    value={formData.entitlements.callingMinutes ?? ''}
-                    onChange={(e) => handleEntitlementChange('callingMinutes', e.target.value)}
-                    placeholder="e.g. 100"
-                    className="w-full rounded-xl border border-gray-200 bg-slate-50/50 px-3.5 py-2 text-xs font-medium text-gray-900 disabled:bg-gray-100 disabled:text-gray-500"
-                  />
-                </div>
+                {selectedMeta?.type === 'BOOLEAN' ? (
+                  <div className="flex items-center gap-2.5 rounded-xl border border-gray-200 bg-slate-50/50 p-3 text-xs">
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-100 text-emerald-600 font-bold text-xs">
+                      <FontAwesomeIcon icon={faCheck} />
+                    </span>
+                    <span className="font-semibold text-gray-700">
+                      Enables feature flag: <span className="text-gray-900">{selectedMeta?.label}</span>
+                    </span>
+                  </div>
+                ) : (
+                  <div className="relative">
+                    <input
+                      type="number"
+                      min="1"
+                      disabled={isLocked}
+                      value={formData.entitlementValue}
+                      onChange={(e) => handleChange('entitlementValue', e.target.value)}
+                      placeholder="e.g. 5"
+                      className={`w-full rounded-xl border px-3.5 py-2 text-xs font-bold text-gray-900 transition ${
+                        isLocked
+                          ? 'border-gray-200 bg-gray-100 text-gray-500 cursor-not-allowed'
+                          : errors.entitlementValue
+                          ? 'border-red-400 bg-red-50/20 focus:border-red-500'
+                          : 'border-gray-200 bg-slate-50/50 focus:border-[#125FE2] focus:bg-white'
+                      }`}
+                    />
+                    {selectedMeta?.unit && (
+                      <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-gray-400">
+                        {selectedMeta.unit}
+                      </span>
+                    )}
+                  </div>
+                )}
+                {errors.entitlementValue && (
+                  <p className="mt-1 text-xs text-red-500">{errors.entitlementValue}</p>
+                )}
               </div>
             </div>
           )}

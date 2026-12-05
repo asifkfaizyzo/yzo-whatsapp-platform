@@ -8,32 +8,77 @@ import {
   faBolt,
   faLayerGroup,
   faCheck,
+  faToggleOn,
+  faListCheck,
 } from '@fortawesome/free-solid-svg-icons';
 import { formatRupees } from '../plans.constants';
 import AddOnActionsMenu from './AddOnActionsMenu';
 
-const formatEntitlementSummary = (entitlements = {}) => {
-  if (!entitlements || typeof entitlements !== 'object') return [];
-  const items = [];
+/**
+ * Resolves the entitlement display data from the discrete model:
+ * { entitlementKey, entitlementValue, entitlementLabel, entitlementUnit }
+ */
+const resolveEntitlementBadge = (addOn) => {
+  if (!addOn) return null;
 
-  const labels = {
-    maxTeamMembers: 'Team Members',
-    maxContacts: 'Contacts',
-    maxBroadcastsPerMonth: 'Broadcasts/mo',
-    maxAutomations: 'Automations',
-    maxStorageMb: 'MB Storage',
-    aiCredits: 'AI Credits',
-    callingMinutes: 'Calling Mins',
-  };
+  // Discrete single-entitlement structure
+  if (addOn.entitlementKey) {
+    const key = addOn.entitlementKey;
+    const val = addOn.entitlementValue;
+    const label = addOn.entitlementLabel || key;
+    const unit = addOn.entitlementUnit;
 
-  Object.entries(entitlements).forEach(([key, val]) => {
-    if (val !== null && val !== undefined && val !== 0 && labels[key]) {
-      const formattedVal = typeof val === 'number' ? `+${val.toLocaleString('en-IN')}` : `+${val}`;
-      items.push(`${formattedVal} ${labels[key]}`);
+    if (typeof val === 'number') {
+      const formattedVal = `+${val.toLocaleString('en-IN')}${unit ? ` ${unit}` : ''}`;
+      return {
+        type: 'number',
+        badge: formattedVal,
+        label,
+        icon: faCheck,
+      };
     }
-  });
 
-  return items;
+    if (typeof val === 'boolean') {
+      return {
+        type: 'boolean',
+        badge: val ? 'Feature Enabled' : 'Disabled',
+        label,
+        icon: faToggleOn,
+      };
+    }
+
+    if (Array.isArray(val)) {
+      return {
+        type: 'array',
+        badge: val.join(', '),
+        label,
+        icon: faListCheck,
+      };
+    }
+
+    return {
+      type: 'raw',
+      badge: String(val),
+      label,
+      icon: faCheck,
+    };
+  }
+
+  // Fallback for legacy dictionary format if present
+  if (addOn.entitlements && typeof addOn.entitlements === 'object') {
+    const entries = Object.entries(addOn.entitlements);
+    if (entries.length > 0) {
+      const [firstKey, firstVal] = entries[0];
+      return {
+        type: 'legacy',
+        badge: typeof firstVal === 'number' ? `+${firstVal.toLocaleString('en-IN')}` : String(firstVal),
+        label: firstKey,
+        icon: faCheck,
+      };
+    }
+  }
+
+  return null;
 };
 
 export default function AddOnCard({
@@ -44,8 +89,10 @@ export default function AddOnCard({
   isLoading = false,
 }) {
   const isRecurring = addOn.type === 'RECURRING';
-  const entitlementBadges = formatEntitlementSummary(addOn.entitlements);
+  const entitlement = resolveEntitlementBadge(addOn);
   const linkedPlans = addOn.linkedPlans || [];
+  const isEditLocked = Boolean(addOn.isLocked || addOn.locks?.editLocked);
+  const activeSubscribers = addOn.activeSubscribers ?? addOn.activeSubscribersCount ?? addOn.locks?.liveHolders ?? 0;
 
   const cycleDisplay = isRecurring
     ? addOn.billingCycle === 'ANNUAL'
@@ -79,7 +126,7 @@ export default function AddOnCard({
               {isRecurring ? 'Recurring Add-On' : 'One-Time Pack'}
             </span>
 
-            {/* Active / Inactive Pill (Tonal Blue) */}
+            {/* Active / Inactive Pill */}
             <span
               className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
                 addOn.isActive
@@ -96,9 +143,9 @@ export default function AddOnCard({
             </span>
 
             {/* Edit Lock Indicator */}
-            {addOn.isLocked && (
+            {isEditLocked && (
               <span
-                title="Price, type, and entitlement changes are locked because active tenants currently hold this add-on."
+                title="Price, type, and entitlement changes are locked because active tenants or checkouts depend on this add-on."
                 className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800"
               >
                 <FontAwesomeIcon icon={faLock} className="text-[10px]" />
@@ -139,19 +186,17 @@ export default function AddOnCard({
         {/* Entitlements Delta Chips */}
         <div className="mt-3">
           <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider">
-            Quota Entitlements
+            Capability / Quota Grant
           </p>
-          {entitlementBadges.length > 0 ? (
-            <div className="mt-1.5 flex flex-wrap gap-1.5">
-              {entitlementBadges.map((badge, idx) => (
-                <span
-                  key={idx}
-                  className="inline-flex items-center gap-1 rounded-md border border-[#BFDBFE]/60 bg-[#EBF2FE]/60 px-2 py-0.5 text-xs font-medium text-[#1E40AF]"
-                >
-                  <FontAwesomeIcon icon={faCheck} className="text-[9px] text-[#125FE2]" />
-                  {badge}
-                </span>
-              ))}
+          {entitlement ? (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-[#BFDBFE]/80 bg-[#EBF2FE] px-2.5 py-1 text-xs font-semibold text-[#1E40AF]">
+                <FontAwesomeIcon icon={entitlement.icon} className="text-[10px] text-[#125FE2]" />
+                {entitlement.badge}
+              </span>
+              <span className="text-xs text-gray-500 font-medium">
+                ({entitlement.label})
+              </span>
             </div>
           ) : (
             <p className="mt-1 text-xs text-gray-400 italic">No direct quota increments configured</p>
@@ -167,15 +212,13 @@ export default function AddOnCard({
             Allowed Plans ({linkedPlans.length}):
           </span>
 
-          {addOn.activeSubscribersCount !== undefined && (
-            <span
-              className="flex items-center gap-1 text-[11px] font-medium text-gray-500"
-              title={`${addOn.activeSubscribersCount} active tenant subscriptions currently use this add-on`}
-            >
-              <FontAwesomeIcon icon={faUsers} className="text-[10px] text-gray-400" />
-              {addOn.activeSubscribersCount} active
-            </span>
-          )}
+          <span
+            className="flex items-center gap-1 text-[11px] font-medium text-gray-500"
+            title={`${activeSubscribers} active tenant subscriptions currently hold this add-on`}
+          >
+            <FontAwesomeIcon icon={faUsers} className="text-[10px] text-gray-400" />
+            {activeSubscribers} active
+          </span>
         </div>
 
         {linkedPlans.length > 0 ? (

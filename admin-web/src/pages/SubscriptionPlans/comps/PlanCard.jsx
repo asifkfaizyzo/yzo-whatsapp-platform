@@ -6,7 +6,6 @@ import {
   faWandMagicSparkles,
   faTag,
   faUsers,
-  faClock,
   faGlobe,
   faLink,
   faLock,
@@ -18,9 +17,16 @@ import {
   faCalendarDays,
   faPenToSquare,
   faBoxesStacked,
+  faRotate,
+  faBolt,
 } from '@fortawesome/free-solid-svg-icons';
 import { PlanActionsMenu } from './PlanActionsMenu';
-import { formatRupees, formatIstDateTime, UNLIMITED_VALUE } from '../plans.constants';
+import {
+  formatRupees,
+  formatIstDateTime,
+  UNLIMITED_VALUE,
+  ADDON_ENTITLEMENT_CATALOG,
+} from '../plans.constants';
 
 const VISIBILITY_META = {
   PUBLIC: {
@@ -63,7 +69,7 @@ export const PlanCard = ({
   onDelete,
   onClone,
 }) => {
-  const [activeTab, setActiveTab] = useState('QUOTAS'); // 'QUOTAS' | 'FEATURES' | 'ALL'
+  const [activeTab, setActiveTab] = useState('QUOTAS'); // 'QUOTAS' | 'ADDONS' | 'FEATURES' | 'ALL'
 
   const isCustom = plan.planType === 'CUSTOM';
   const isPromo = Boolean(plan.isPromo);
@@ -77,7 +83,12 @@ export const PlanCard = ({
     [plan.resolvedEntitlements, plan.entitlements]
   );
 
-  // CUSTOM plans are always hidden from the catalog, so they keep the "Admin Only" badge
+  const allowedAddOns = useMemo(
+    () => (Array.isArray(plan.allowedAddOns) ? plan.allowedAddOns : []),
+    [plan.allowedAddOns]
+  );
+
+  // CUSTOM plans are always hidden from the catalog
   const visMeta = isCustom
     ? VISIBILITY_META.ADMIN_ONLY
     : VISIBILITY_META[plan.visibility] || VISIBILITY_META.PUBLIC;
@@ -94,7 +105,7 @@ export const PlanCard = ({
 
   // Core 6 Quotas for the primary grid
   const primaryQuotas = useMemo(() => {
-    const items = [
+    return [
       {
         key: 'maxAgents',
         label: 'Agent Seats',
@@ -142,7 +153,6 @@ export const PlanCard = ({
             : '',
       },
     ];
-    return items;
   }, [resolved]);
 
   // Extract Channels, Integrations, and Enabled Booleans
@@ -209,9 +219,9 @@ export const PlanCard = ({
             {(() => {
               const hasSubscribers = Boolean(
                 (plan.activeSubscribers && plan.activeSubscribers > 0) ||
-                plan.locks?.editLocked ||
-                (plan.locks?.liveSubscriptions && plan.locks.liveSubscriptions > 0) ||
-                plan.hasHistory
+                  plan.locks?.editLocked ||
+                  (plan.locks?.liveSubscriptions && plan.locks.liveSubscriptions > 0) ||
+                  plan.hasHistory
               );
 
               return (
@@ -321,8 +331,7 @@ export const PlanCard = ({
           </p>
         )}
 
-        {/* Offer Validity Banner (shown for any plan that has an offer date) */}
-
+        {/* Offer Validity Banner */}
         {(plan.offerValidUntil || plan.isOfferExpired) && (
           <div
             className={`mt-2.5 flex items-center justify-between gap-2 text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border ${
@@ -403,44 +412,15 @@ export const PlanCard = ({
         </div>
       </div>
 
-
-      {/* 2.5 Allowed Add-Ons Preview Strip */}
-      {Array.isArray(plan.allowedAddOns) && plan.allowedAddOns.length > 0 && (
-        <div className="mx-5 mt-2.5 px-3 py-1.5 rounded-xl bg-[#EBF2FE]/60 border border-[#BFDBFE]/60 flex items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <FontAwesomeIcon icon={faBoxesStacked} className="text-[12px] text-[#125FE2] shrink-0" />
-            <span className="text-[11px] font-bold text-[#1E40AF] shrink-0">
-              Allowed Add-Ons ({plan.allowedAddOns.length}):
-            </span>
-            <div className="flex items-center gap-1 overflow-hidden truncate">
-              {plan.allowedAddOns.slice(0, 2).map((addon) => (
-                <span
-                  key={addon.id || addon.name}
-                  className="px-1.5 py-0.2 rounded bg-white text-[10px] font-semibold text-[#125FE2] border border-[#BFDBFE] truncate"
-                >
-                  {addon.name}
-                </span>
-              ))}
-              {plan.allowedAddOns.length > 2 && (
-                <span className="text-[10px] font-bold text-[#1E40AF]">
-                  +{plan.allowedAddOns.length - 2} more
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-
-      {/* 3. Built-In 3-Tab Capability Inspector */}
+      {/* 3. Built-In 4-Tab Capability Inspector */}
       <div className="p-5 pt-3.5 flex-1 flex flex-col">
-        {/* Mini Recessed Tab Bar */}
+        {/* Recessed Tab Bar */}
         <div className="flex items-center justify-between gap-2 mb-2.5">
           <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F4F7FB] border border-slate-200/80 w-full">
             <button
               type="button"
               onClick={() => setActiveTab('QUOTAS')}
-              className={`flex-1 py-1 px-2 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+              className={`flex-1 py-1 px-1.5 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
                 activeTab === 'QUOTAS'
                   ? 'bg-white text-[#125FE2] shadow-2xs border border-slate-200/60'
                   : 'text-slate-500 hover:text-slate-800'
@@ -448,10 +428,32 @@ export const PlanCard = ({
             >
               Quotas
             </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('ADDONS')}
+              className={`flex-1 py-1 px-1.5 rounded-md text-[11px] font-bold transition-all cursor-pointer inline-flex items-center justify-center gap-1 ${
+                activeTab === 'ADDONS'
+                  ? 'bg-white text-[#125FE2] shadow-2xs border border-slate-200/60'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <span>Add-Ons</span>
+              <span
+                className={`text-[10px] px-1 rounded tabular-nums ${
+                  activeTab === 'ADDONS'
+                    ? 'bg-[#EBF2FE] text-[#125FE2] font-extrabold'
+                    : 'bg-slate-200/80 text-slate-600'
+                }`}
+              >
+                {allowedAddOns.length}
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={() => setActiveTab('FEATURES')}
-              className={`flex-1 py-1 px-2 rounded-md text-[11px] font-bold transition-all cursor-pointer inline-flex items-center justify-center gap-1 ${
+              className={`flex-1 py-1 px-1.5 rounded-md text-[11px] font-bold transition-all cursor-pointer inline-flex items-center justify-center gap-1 ${
                 activeTab === 'FEATURES'
                   ? 'bg-white text-[#125FE2] shadow-2xs border border-slate-200/60'
                   : 'text-slate-500 hover:text-slate-800'
@@ -462,10 +464,11 @@ export const PlanCard = ({
                 {channels.length + integrations.length + enabledFlags.length}
               </span>
             </button>
+
             <button
               type="button"
               onClick={() => setActiveTab('ALL')}
-              className={`flex-1 py-1 px-2 rounded-md text-[11px] font-bold transition-all cursor-pointer inline-flex items-center justify-center gap-1 ${
+              className={`flex-1 py-1 px-1.5 rounded-md text-[11px] font-bold transition-all cursor-pointer inline-flex items-center justify-center gap-1 ${
                 activeTab === 'ALL'
                   ? 'bg-white text-[#125FE2] shadow-2xs border border-slate-200/60'
                   : 'text-slate-500 hover:text-slate-800'
@@ -524,28 +527,119 @@ export const PlanCard = ({
                 })}
               </div>
 
-              {/* Bottom Summary Strip for Channels & Unlocked Flags */}
+              {/* Bottom Summary Strip */}
               <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px]">
                 <div className="flex items-center gap-1.5 min-w-0">
-                  <FontAwesomeIcon icon={faShareNodes} className="w-3.5 h-3.5 text-[#125FE2] shrink-0" />
+                  <FontAwesomeIcon icon={faBoxesStacked} className="w-3.5 h-3.5 text-[#125FE2] shrink-0" />
                   <span className="text-slate-600 font-semibold truncate">
-                    {channels.length > 0
-                      ? channels.map((c) => c.replace(/_/g, ' ')).join(', ')
-                      : 'No channels enabled'}
+                    {allowedAddOns.length > 0
+                      ? `${allowedAddOns.length} add-on pack(s) linked`
+                      : 'No add-ons linked'}
                   </span>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setActiveTab('FEATURES')}
+                  onClick={() => setActiveTab('ADDONS')}
                   className="text-[11px] font-bold text-[#125FE2] hover:underline shrink-0 cursor-pointer"
                 >
-                  +{integrations.length + enabledFlags.length} extras
+                  View Add-Ons →
                 </button>
               </div>
             </div>
           )}
 
-          {/* TAB 2: CHANNELS, INTEGRATIONS & BOOLEAN FLAGS */}
+          {/* TAB 2: ALLOWED ADD-ONS */}
+          {activeTab === 'ADDONS' && (
+            <div className="h-full overflow-y-auto pr-1 space-y-1.5">
+              {allowedAddOns.length === 0 ? (
+                <div className="h-full flex flex-col items-center justify-center text-center p-4">
+                  <div className="w-9 h-9 rounded-xl bg-slate-100 flex items-center justify-center text-slate-400 mb-2">
+                    <FontAwesomeIcon icon={faBoxesStacked} className="text-sm" />
+                  </div>
+                  <p className="text-xs font-bold text-slate-700">No Add-Ons Linked</p>
+                  <p className="text-[11px] text-slate-400 mt-0.5 max-w-xs leading-relaxed">
+                    Tenants on this plan cannot discover or purchase add-on or top-up packs.
+                  </p>
+                </div>
+              ) : (
+                allowedAddOns.map((addon) => {
+                  const isRecurring = addon.type === 'RECURRING';
+                  const isTopUp = addon.type === 'ONE_TIME_TOPUP';
+                  const meta = ADDON_ENTITLEMENT_CATALOG?.find(
+                    (m) => m.key === addon.entitlementKey
+                  );
+                  const label = meta?.label || humanizeKey(addon.entitlementKey);
+                  const isBool = typeof addon.entitlementValue === 'boolean';
+
+                  return (
+                    <div
+                      key={addon.id || addon.key}
+                      className={`p-2 rounded-lg border flex items-center justify-between gap-2.5 transition-all ${
+                        addon.isActive
+                          ? 'bg-[#F8FAFC] border-slate-200/80 hover:border-[#125FE2]/30'
+                          : 'bg-slate-50/70 border-slate-200/60 opacity-75'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div
+                          className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                            isTopUp
+                              ? 'bg-amber-100/70 text-amber-700'
+                              : 'bg-[#EBF2FE] text-[#125FE2]'
+                          }`}
+                        >
+                          <FontAwesomeIcon icon={isTopUp ? faBolt : faRotate} className="text-xs" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className="text-xs font-bold text-slate-900 truncate"
+                              title={addon.name}
+                            >
+                              {addon.name}
+                            </span>
+                            {!addon.isActive && (
+                              <span className="px-1 py-0.2 rounded bg-amber-100 text-amber-800 text-[9px] font-bold shrink-0">
+                                Inactive
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5 text-[10px] text-slate-500 font-medium">
+                            <span className="font-mono text-slate-400">{addon.key}</span>
+                            <span>•</span>
+                            <span className="font-semibold text-slate-700">
+                              {formatRupees(addon.price)}
+                              {isRecurring
+                                ? ` / ${
+                                    addon.billingCycle === 'ANNUAL'
+                                      ? 'yr'
+                                      : addon.billingCycle === 'QUARTERLY'
+                                      ? 'qtr'
+                                      : 'mo'
+                                  }`
+                                : ' (one-off)'}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="shrink-0 text-right">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-[#EBF2FE] text-[#125FE2] border border-[#BFDBFE]/70">
+                          {isBool
+                            ? `Unlocks ${label}`
+                            : `+${Number(addon.entitlementValue).toLocaleString('en-IN')} ${
+                                meta?.unit || label
+                              }`}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+
+          {/* TAB 3: CHANNELS, INTEGRATIONS & BOOLEAN FLAGS */}
           {activeTab === 'FEATURES' && (
             <div className="h-full overflow-y-auto pr-1 space-y-2.5">
               {/* Channels */}
@@ -625,7 +719,7 @@ export const PlanCard = ({
             </div>
           )}
 
-          {/* TAB 3: ALL CONFIGURED RULES AUDIT LIST */}
+          {/* TAB 4: ALL CONFIGURED RULES AUDIT LIST */}
           {activeTab === 'ALL' && (
             <div className="h-full overflow-y-auto pr-1 divide-y divide-slate-100 border border-slate-200/70 rounded-lg bg-[#F8FAFC] px-2.5">
               {allEntries.length === 0 ? (

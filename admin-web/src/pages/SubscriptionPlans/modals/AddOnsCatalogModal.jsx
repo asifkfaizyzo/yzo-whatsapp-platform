@@ -185,9 +185,9 @@ export default function AddOnsCatalogModal({
               </button>
               <button
                 type="button"
-                onClick={() => setTypeFilter('ONE_TIME')}
+                onClick={() => setTypeFilter('ONE_TIME_TOPUP')}
                 className={`rounded-md px-2.5 py-1 font-medium transition ${
-                  typeFilter === 'ONE_TIME'
+                  typeFilter === 'ONE_TIME_TOPUP'
                     ? 'bg-white text-[#125FE2] shadow-xs'
                     : 'text-gray-500 hover:text-gray-900'
                 }`}

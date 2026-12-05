@@ -5,11 +5,13 @@ import { validateEntitlementsObject } from "../src/lib/entitlements/registry.js"
 const prisma = new PrismaClient();
 
 // ══════════════════════════════════════════════════════════════════
-// 🔧 CONFIGURABLE PLANS & POLICY SEED VARIABLES
+// CONFIGURABLE PLANS + ADD-ONS SEED
+// Prices are INTEGER PAISE (Rs 1 = 100 paise). Catalog only, no tenant assignment.
 // ══════════════════════════════════════════════════════════════════
 const PLANS_SEED_CONFIG = {
   toggles: {
     seedPlatformSettings: true,
+    seedAddOns: true,
     seedPlans: true,
   },
 
@@ -30,58 +32,217 @@ const PLANS_SEED_CONFIG = {
     paidRetentionDays: 90,
   },
 
+  addOns: [
+    {
+      name: "Extra Agent Seat",
+      key: "addon-extra-agent-seat",
+      description: "Add 1 extra agent seat to your team. Perfect for onboarding one more support or sales teammate without upgrading your plan.",
+      type: "RECURRING",
+      billingCycle: "MONTHLY",
+      price: 49900,
+      isActive: true,
+      sortOrder: 0,
+      entitlementKey: "maxAgents",
+      entitlementValue: 1,
+    },
+    {
+      name: "Team Booster — 5 Agent Seats",
+      key: "addon-agent-seat-pack-5",
+      description: "Add 5 agent seats at a bundled discount. Ideal for growing support pods and sales teams.",
+      type: "RECURRING",
+      billingCycle: "MONTHLY",
+      price: 199900,
+      isActive: true,
+      sortOrder: 1,
+      entitlementKey: "maxAgents",
+      entitlementValue: 5,
+    },
+    {
+      name: "Flow Automations Pack — +10 Flows",
+      key: "addon-extra-flows-10",
+      description: "Unlock 10 additional active automation flows (chatbots, cart recovery, lead nurturing, post-purchase journeys).",
+      type: "RECURRING",
+      billingCycle: "MONTHLY",
+      price: 99900,
+      isActive: true,
+      sortOrder: 2,
+      entitlementKey: "maxAutomations",
+      entitlementValue: 10,
+    },
+    {
+      name: "Omnichannel Expansion — Instagram + Messenger",
+      key: "addon-omnichannel-expansion",
+      description: "Connect Instagram DMs and Facebook Messenger alongside WhatsApp. Manage all conversations from one inbox.",
+      type: "RECURRING",
+      billingCycle: "MONTHLY",
+      price: 149900,
+      isActive: true,
+      sortOrder: 3,
+      entitlementKey: "allowedChannels",
+      entitlementValue: ["INSTAGRAM", "MESSENGER"],
+    },
+    {
+      name: "WhatsApp Audio Calling",
+      key: "addon-whatsapp-calling",
+      description: "Enable 1:1 WhatsApp audio calling with agents, call history and recordings.",
+      type: "RECURRING",
+      billingCycle: "MONTHLY",
+      price: 129900,
+      isActive: true,
+      sortOrder: 4,
+      entitlementKey: "enableWhatsappCalling",
+      entitlementValue: true,
+    },
+    {
+      name: "Zoho CRM Deep Sync",
+      key: "addon-zoho-crm-sync",
+      description: "Two-way sync for Zoho CRM — contacts, deals, tasks and timeline events with automation triggers.",
+      type: "RECURRING",
+      billingCycle: "MONTHLY",
+      price: 79900,
+      isActive: true,
+      sortOrder: 5,
+      entitlementKey: "allowedIntegrations",
+      entitlementValue: ["ZOHO"],
+    },
+    {
+      name: "Priority Support SLA",
+      key: "addon-priority-support",
+      description: "Jump the queue with priority ticket routing, same-business-day responses and a dedicated success check-in.",
+      type: "RECURRING",
+      billingCycle: "MONTHLY",
+      price: 249900,
+      isActive: true,
+      sortOrder: 6,
+      entitlementKey: "enablePrioritySupport",
+      entitlementValue: true,
+    },
+    {
+      name: "AI Credits Top-Up — 1,000 Credits",
+      key: "topup-ai-credits-1k",
+      description: "One-time top-up of 1,000 AI bot response credits. Never expires, consumed only after your monthly plan quota is used.",
+      type: "ONE_TIME_TOPUP",
+      billingCycle: "ONE_TIME",
+      price: 49900,
+      isActive: true,
+      sortOrder: 7,
+      entitlementKey: "maxAiCredits",
+      entitlementValue: 1000,
+    },
+    {
+      name: "AI Credits Booster — 10,000 Credits",
+      key: "topup-ai-credits-10k",
+      description: "One-time bulk top-up of 10,000 AI bot response credits at 20% savings. Never expires.",
+      type: "ONE_TIME_TOPUP",
+      billingCycle: "ONE_TIME",
+      price: 399900,
+      isActive: true,
+      sortOrder: 8,
+      entitlementKey: "maxAiCredits",
+      entitlementValue: 10000,
+    },
+    {
+      name: "AI Voice Minutes — 500 Minutes",
+      key: "topup-ai-voice-500",
+      description: "One-time top-up of 500 AI voice calling minutes for your conversational voice agent. Never expires.",
+      type: "ONE_TIME_TOPUP",
+      billingCycle: "ONE_TIME",
+      price: 199900,
+      isActive: true,
+      sortOrder: 9,
+      entitlementKey: "maxAiVoiceCredits",
+      entitlementValue: 500,
+    },
+    {
+      name: "Broadcast Boost — 25,000 Recipients",
+      key: "topup-broadcasts-25k",
+      description: "One-time boost of 25,000 broadcast recipient credits for festive drops, sale blasts and announcements. Never expires.",
+      type: "ONE_TIME_TOPUP",
+      billingCycle: "ONE_TIME",
+      price: 149900,
+      isActive: true,
+      sortOrder: 10,
+      entitlementKey: "maxBroadcasts",
+      entitlementValue: 25000,
+    },
+    {
+      name: "Automation Runs — 10,000 Triggers",
+      key: "topup-automation-triggers-10k",
+      description: "One-time pack of 10,000 automation run credits for high-volume flows and reorder journeys. Never expires.",
+      type: "ONE_TIME_TOPUP",
+      billingCycle: "ONE_TIME",
+      price: 79900,
+      isActive: true,
+      sortOrder: 11,
+      entitlementKey: "maxAutomationTriggers",
+      entitlementValue: 10000,
+    },
+    {
+      name: "Developer API Pack — 100,000 Calls",
+      key: "topup-api-calls-100k",
+      description: "One-time pack of 100,000 REST API calls for custom storefronts, middleware and reporting jobs. Never expires.",
+      type: "ONE_TIME_TOPUP",
+      billingCycle: "ONE_TIME",
+      price: 99900,
+      isActive: true,
+      sortOrder: 12,
+      entitlementKey: "maxApiCalls",
+      entitlementValue: 100000,
+    },
+  ],
+
   plans: [
     {
       name: "Starter",
-      description: "Perfect for small businesses getting started",
+      description: "Perfect for small businesses getting started on WhatsApp",
       status: "ACTIVE",
       planType: "REGULAR",
       isPromo: false,
       visibility: "PUBLIC",
       sortOrder: 0,
       badgeText: null,
-      monthlyPrice: 2999,
-      quarterlyPrice: 8097, // ₹2,699/mo equivalent (10% off)
-      annualPrice: 29988, // ₹2,499/mo equivalent
-      originalPrice: 3499,
+      monthlyPrice: 149900,
+      quarterlyPrice: 404700,
+      annualPrice: 1438800,
+      originalPrice: null,
+      offerValidUntil: null,
       hasTrial: true,
       trialDays: 14,
       trialRequiresCard: false,
+      allowedAddOnKeys: [
+        "addon-extra-agent-seat",
+        "addon-extra-flows-10",
+        "addon-whatsapp-calling",
+        "addon-zoho-crm-sync",
+        "topup-ai-credits-1k",
+        "topup-broadcasts-25k",
+        "topup-automation-triggers-10k",
+      ],
       entitlements: validateEntitlementsObject({
-        // Team
-        maxAgents: 3,
-        // Audience
-        maxContacts: 10000,
+        maxAgents: 2,
+        maxContacts: 5000,
         maxTags: 20,
         maxAttributes: 10,
         maxSegments: 5,
         maxContactLists: 10,
-        // Automation
         maxAutomations: 5,
-        maxAutomationTriggers: 1000,
-        // Messaging & Storage
+        maxAutomationTriggers: 2000,
         maxCampaigns: 10,
-        maxBroadcasts: 10000,
-        messagingSpeed: 40,
-        maxStorageMb: 1024, // 1 GB
-        // API & Webhooks
+        maxBroadcasts: 5000,
+        messagingSpeed: 30,
+        maxStorageMb: 1024,
         maxApiCalls: 10000,
-        enableApiAccess: true,
-        enableWebhooks: true,
-        // AI
-        enableAiAgent: false,
-        maxAiCredits: 0,
+        enableApiAccess: false,
+        enableWebhooks: false,
+        enableAiAgent: true,
+        maxAiCredits: 200,
         enableAiVoice: false,
         maxAiVoiceCredits: 0,
-        // Calling
         enableWhatsappCalling: false,
-        // Channels
         allowedChannels: ["WHATSAPP"],
         maxChannels: 1,
-        // Integrations
         allowedIntegrations: ["SHOPIFY", "RAZORPAY"],
         maxIntegrations: 2,
-        // Features
         enableCampaignScheduler: true,
         enableClickTracking: false,
         enableAutoRetry: false,
@@ -99,54 +260,52 @@ const PLANS_SEED_CONFIG = {
       visibility: "PUBLIC",
       sortOrder: 1,
       badgeText: "Most Popular",
-      monthlyPrice: 4999,
-      quarterlyPrice: 13497, // ₹4,499/mo equivalent (10% off)
-      annualPrice: 44988, // ₹3,749/mo equivalent
-      originalPrice: 5999,
+      monthlyPrice: 399900,
+      quarterlyPrice: 1079700,
+      annualPrice: 3838800,
+      originalPrice: null,
+      offerValidUntil: null,
       hasTrial: true,
       trialDays: 14,
       trialRequiresCard: false,
+      allowedAddOnKeys: [
+        "addon-extra-agent-seat",
+        "addon-agent-seat-pack-5",
+        "addon-extra-flows-10",
+        "addon-omnichannel-expansion",
+        "addon-zoho-crm-sync",
+        "addon-priority-support",
+        "topup-ai-credits-1k",
+        "topup-ai-credits-10k",
+        "topup-broadcasts-25k",
+        "topup-automation-triggers-10k",
+        "topup-api-calls-100k",
+      ],
       entitlements: validateEntitlementsObject({
-        // Team
-        maxAgents: 10,
-        // Audience
-        maxContacts: 50000,
+        maxAgents: 5,
+        maxContacts: 25000,
         maxTags: 100,
         maxAttributes: 50,
         maxSegments: 25,
         maxContactLists: 50,
-        // Automation
-        maxAutomations: 25,
-        maxAutomationTriggers: 5000,
-        // Messaging & Storage
-        maxCampaigns: -1, // Unlimited
-        maxBroadcasts: -1, // Unlimited
-        messagingSpeed: 100,
-        maxStorageMb: 5120, // 5 GB
-        // API & Webhooks
-        maxApiCalls: 500000,
+        maxAutomations: 20,
+        maxAutomationTriggers: 10000,
+        maxCampaigns: -1,
+        maxBroadcasts: 25000,
+        messagingSpeed: 80,
+        maxStorageMb: 5120,
+        maxApiCalls: 100000,
         enableApiAccess: true,
         enableWebhooks: true,
-        // AI
         enableAiAgent: true,
         maxAiCredits: 2000,
         enableAiVoice: false,
         maxAiVoiceCredits: 0,
-        // Calling
         enableWhatsappCalling: true,
-        // Channels
-        allowedChannels: ["WHATSAPP", "INSTAGRAM", "MESSENGER"],
+        allowedChannels: ["WHATSAPP", "INSTAGRAM"],
         maxChannels: 2,
-        // Integrations
-        allowedIntegrations: [
-          "SHOPIFY",
-          "WOOCOMMERCE",
-          "ZOHO",
-          "GOOGLE_SHEETS",
-          "RAZORPAY",
-        ],
+        allowedIntegrations: ["SHOPIFY", "WOOCOMMERCE", "GOOGLE_SHEETS", "RAZORPAY"],
         maxIntegrations: 5,
-        // Features
         enableCampaignScheduler: true,
         enableClickTracking: true,
         enableAutoRetry: true,
@@ -164,54 +323,51 @@ const PLANS_SEED_CONFIG = {
       visibility: "PUBLIC",
       sortOrder: 2,
       badgeText: "Best Value",
-      monthlyPrice: 9999,
-      quarterlyPrice: 26997, // ₹8,999/mo equivalent (10% off)
-      annualPrice: 89988, // ₹7,499/mo equivalent
-      originalPrice: 11999,
+      monthlyPrice: 899900,
+      quarterlyPrice: 2429700,
+      annualPrice: 8638800,
+      originalPrice: null,
+      offerValidUntil: null,
       hasTrial: true,
       trialDays: 14,
       trialRequiresCard: false,
+      allowedAddOnKeys: [
+        "addon-extra-agent-seat",
+        "addon-agent-seat-pack-5",
+        "addon-extra-flows-10",
+        "addon-omnichannel-expansion",
+        "topup-ai-credits-1k",
+        "topup-ai-credits-10k",
+        "topup-ai-voice-500",
+        "topup-broadcasts-25k",
+        "topup-automation-triggers-10k",
+        "topup-api-calls-100k",
+      ],
       entitlements: validateEntitlementsObject({
-        // Team
-        maxAgents: 25,
-        // Audience
-        maxContacts: -1, // Unlimited
+        maxAgents: 15,
+        maxContacts: 100000,
         maxTags: 250,
-        maxAttributes: -1, // Unlimited
+        maxAttributes: -1,
         maxSegments: 100,
         maxContactLists: 100,
-        // Automation
-        maxAutomations: -1, // Unlimited
-        maxAutomationTriggers: 25000,
-        // Messaging & Storage
-        maxCampaigns: -1, // Unlimited
-        maxBroadcasts: -1, // Unlimited
-        messagingSpeed: 500,
-        maxStorageMb: 20480, // 20 GB
-        // API & Webhooks
-        maxApiCalls: -1, // Unlimited
+        maxAutomations: -1,
+        maxAutomationTriggers: 50000,
+        maxCampaigns: -1,
+        maxBroadcasts: 100000,
+        messagingSpeed: 200,
+        maxStorageMb: 20480,
+        maxApiCalls: 1000000,
         enableApiAccess: true,
         enableWebhooks: true,
-        // AI
         enableAiAgent: true,
         maxAiCredits: 10000,
         enableAiVoice: true,
         maxAiVoiceCredits: 1000,
-        // Calling
         enableWhatsappCalling: true,
-        // Channels
         allowedChannels: ["WHATSAPP", "INSTAGRAM", "MESSENGER"],
         maxChannels: 3,
-        // Integrations
-        allowedIntegrations: [
-          "SHOPIFY",
-          "WOOCOMMERCE",
-          "ZOHO",
-          "GOOGLE_SHEETS",
-          "RAZORPAY",
-        ],
-        maxIntegrations: -1, // Unlimited
-        // Features
+        allowedIntegrations: ["SHOPIFY", "WOOCOMMERCE", "ZOHO", "GOOGLE_SHEETS", "RAZORPAY"],
+        maxIntegrations: -1,
         enableCampaignScheduler: true,
         enableClickTracking: true,
         enableAutoRetry: true,
@@ -220,23 +376,149 @@ const PLANS_SEED_CONFIG = {
         enablePrioritySupport: true,
       }),
     },
+    {
+      name: "Enterprise Pro",
+      description: "Custom high-volume setup with dedicated success and SLA",
+      status: "ACTIVE",
+      planType: "CUSTOM",
+      isPromo: false,
+      visibility: "HIDDEN",
+      sortOrder: 3,
+      badgeText: "Enterprise",
+      monthlyPrice: 2499900,
+      quarterlyPrice: 6749700,
+      annualPrice: 23998800,
+      originalPrice: null,
+      offerValidUntil: null,
+      hasTrial: false,
+      trialDays: 14,
+      trialRequiresCard: false,
+      allowedAddOnKeys: [
+        "addon-extra-agent-seat",
+        "addon-agent-seat-pack-5",
+        "addon-extra-flows-10",
+        "addon-omnichannel-expansion",
+        "topup-ai-credits-1k",
+        "topup-ai-credits-10k",
+        "topup-ai-voice-500",
+        "topup-broadcasts-25k",
+        "topup-automation-triggers-10k",
+        "topup-api-calls-100k",
+      ],
+      entitlements: validateEntitlementsObject({
+        maxAgents: 50,
+        maxContacts: -1,
+        maxTags: 500,
+        maxAttributes: -1,
+        maxSegments: -1,
+        maxContactLists: -1,
+        maxAutomations: -1,
+        maxAutomationTriggers: 200000,
+        maxCampaigns: -1,
+        maxBroadcasts: -1,
+        messagingSpeed: 500,
+        maxStorageMb: 51200,
+        maxApiCalls: -1,
+        enableApiAccess: true,
+        enableWebhooks: true,
+        enableAiAgent: true,
+        maxAiCredits: 25000,
+        enableAiVoice: true,
+        maxAiVoiceCredits: 2500,
+        enableWhatsappCalling: true,
+        allowedChannels: ["WHATSAPP", "INSTAGRAM", "MESSENGER"],
+        maxChannels: 5,
+        allowedIntegrations: ["SHOPIFY", "WOOCOMMERCE", "ZOHO", "GOOGLE_SHEETS", "RAZORPAY"],
+        maxIntegrations: -1,
+        enableCampaignScheduler: true,
+        enableClickTracking: true,
+        enableAutoRetry: true,
+        enableCatalog: true,
+        enableCustomRoles: true,
+        enablePrioritySupport: true,
+      }),
+    },
+    {
+      name: "Festive Growth Booster",
+      description: "Limited-time Growth bundle with extra broadcasts and AI credits",
+      status: "ACTIVE",
+      planType: "REGULAR",
+      isPromo: true,
+      visibility: "PUBLIC",
+      sortOrder: 4,
+      badgeText: "Limited Offer",
+      monthlyPrice: 299900,
+      quarterlyPrice: null,
+      annualPrice: null,
+      originalPrice: 399900,
+      offerValidUntil: new Date("2027-01-31T23:59:59.000Z"),
+      hasTrial: false,
+      trialDays: 14,
+      trialRequiresCard: false,
+      allowedAddOnKeys: [
+        "addon-extra-agent-seat",
+        "addon-extra-flows-10",
+        "topup-ai-credits-1k",
+        "topup-ai-credits-10k",
+        "topup-broadcasts-25k",
+        "topup-automation-triggers-10k",
+        "topup-api-calls-100k",
+      ],
+      entitlements: validateEntitlementsObject({
+        maxAgents: 5,
+        maxContacts: 25000,
+        maxTags: 100,
+        maxAttributes: 50,
+        maxSegments: 25,
+        maxContactLists: 50,
+        maxAutomations: 20,
+        maxAutomationTriggers: 12000,
+        maxCampaigns: -1,
+        maxBroadcasts: 40000,
+        messagingSpeed: 80,
+        maxStorageMb: 5120,
+        maxApiCalls: 100000,
+        enableApiAccess: true,
+        enableWebhooks: true,
+        enableAiAgent: true,
+        maxAiCredits: 3000,
+        enableAiVoice: false,
+        maxAiVoiceCredits: 0,
+        enableWhatsappCalling: true,
+        allowedChannels: ["WHATSAPP", "INSTAGRAM"],
+        maxChannels: 2,
+        allowedIntegrations: ["SHOPIFY", "WOOCOMMERCE", "ZOHO", "GOOGLE_SHEETS", "RAZORPAY"],
+        maxIntegrations: 5,
+        enableCampaignScheduler: true,
+        enableClickTracking: true,
+        enableAutoRetry: true,
+        enableCatalog: true,
+        enableCustomRoles: true,
+        enablePrioritySupport: false,
+      }),
+    },
   ],
 };
 // ══════════════════════════════════════════════════════════════════
 
-
 async function main() {
-  console.log("🌱 Starting Plans V2 & Billing Policy seed...\n");
+  console.log("Starting Plans + Add-Ons catalog seed...\n");
 
-
-  // ══════════════════════════════════════
-  // Step 1: Seed Platform Settings (GST + V2 Subscription Policy)
-  // ══════════════════════════════════════
+  // Step 1: Platform Settings
   if (PLANS_SEED_CONFIG.toggles.seedPlatformSettings) {
     const s = PLANS_SEED_CONFIG.platformSettings;
     await prisma.platformSettings.upsert({
       where: { id: s.id },
       update: {
+        gstEnabled: s.gstEnabled,
+        gstPercent: s.gstPercent,
+        gstType: s.gstType,
+        companyGstNumber: s.companyGstNumber,
+        pricingType: s.pricingType,
+        companyName: s.companyName,
+        companyEmail: s.companyEmail,
+        companyAddress: s.companyAddress,
+        sacCode: s.sacCode,
         defaultTrialDays: s.defaultTrialDays,
         defaultGraceDays: s.defaultGraceDays,
         trialRetentionDays: s.trialRetentionDays,
@@ -244,55 +526,98 @@ async function main() {
       },
       create: s,
     });
-    console.log("✅ Platform Settings (GST + Subscription Policy) seeded\n");
+    console.log("Platform Settings seeded");
   }
 
+  // Step 2: Add-Ons catalog (discrete items, no plan assignment here)
+  if (PLANS_SEED_CONFIG.toggles.seedAddOns) {
+    for (const addon of PLANS_SEED_CONFIG.addOns) {
+      await prisma.planAddOn.upsert({
+        where: { key: addon.key },
+        update: {
+          name: addon.name,
+          description: addon.description,
+          type: addon.type,
+          billingCycle: addon.billingCycle,
+          price: addon.price,
+          isActive: addon.isActive,
+          sortOrder: addon.sortOrder,
+          entitlementKey: addon.entitlementKey,
+          entitlementValue: addon.entitlementValue,
+        },
+        create: addon,
+      });
+      console.log(
+        `Add-On seeded: ${addon.name} (${addon.key}, Rs ${(addon.price / 100).toFixed(2)}, ${addon.type})`
+      );
+    }
+    console.log("");
+  }
 
-  // ══════════════════════════════════════
-  // Step 2: Seed V2 Subscription Plans (Catalog Only — No Tenant Assignment)
-  // ══════════════════════════════════════
+  // Step 3: Plans catalog
   if (PLANS_SEED_CONFIG.toggles.seedPlans) {
     for (const plan of PLANS_SEED_CONFIG.plans) {
+      const { allowedAddOnKeys, ...planData } = plan;
       await prisma.subscriptionPlan.upsert({
-        where: { name: plan.name },
+        where: { name: planData.name },
         update: {
-          description: plan.description,
-          status: plan.status,
-          planType: plan.planType,
-          isPromo: plan.isPromo,
-          visibility: plan.visibility,
-          sortOrder: plan.sortOrder,
-          badgeText: plan.badgeText,
-          monthlyPrice: plan.monthlyPrice,
-          quarterlyPrice: plan.quarterlyPrice,
-          annualPrice: plan.annualPrice,
-          originalPrice: plan.originalPrice,
-          hasTrial: plan.hasTrial,
-          trialDays: plan.trialDays,
-          trialRequiresCard: plan.trialRequiresCard,
-          entitlements: plan.entitlements,
+          description: planData.description,
+          status: planData.status,
+          planType: planData.planType,
+          isPromo: planData.isPromo,
+          visibility: planData.visibility,
+          sortOrder: planData.sortOrder,
+          badgeText: planData.badgeText,
+          monthlyPrice: planData.monthlyPrice,
+          quarterlyPrice: planData.quarterlyPrice,
+          annualPrice: planData.annualPrice,
+          originalPrice: planData.originalPrice,
+          offerValidUntil: planData.offerValidUntil,
+          hasTrial: planData.hasTrial,
+          trialDays: planData.trialDays,
+          trialRequiresCard: planData.trialRequiresCard,
+          entitlements: planData.entitlements,
         },
-        create: plan,
+        create: planData,
       });
-
       console.log(
-        `✅ Plan seeded: ${plan.name} (₹${plan.monthlyPrice}/mo, ${Object.keys(plan.entitlements).length} entitlements)`,
+        `Plan seeded: ${planData.name} (Rs ${(planData.monthlyPrice / 100).toFixed(2)}/mo, ${Object.keys(planData.entitlements).length} entitlements)`
       );
+    }
+    console.log("");
+
+    // Step 4: M2M PlanAllowedAddOns linking via set (idempotent)
+    for (const plan of PLANS_SEED_CONFIG.plans) {
+      const keys = plan.allowedAddOnKeys || [];
+      if (!keys.length) continue;
+      const rows = await prisma.planAddOn.findMany({
+        where: { key: { in: keys } },
+        select: { id: true, key: true },
+      });
+      const foundKeys = new Set(rows.map((r) => r.key));
+      const missing = keys.filter((k) => !foundKeys.has(k));
+      if (missing.length) {
+        console.warn(`Plan "${plan.name}" missing add-ons, skipped: ${missing.join(", ")}`);
+      }
+      await prisma.subscriptionPlan.update({
+        where: { name: plan.name },
+        data: { allowedAddOns: { set: rows.map((r) => ({ id: r.id })) } },
+      });
+      console.log(`Linked ${rows.length} add-on(s) -> Plan "${plan.name}"`);
     }
   }
 
   console.log("\n=================================");
-  console.log("🎉 PLANS V2 SEED COMPLETE!");
-  console.log(
-    `📋 Plans Seeded: ${PLANS_SEED_CONFIG.plans.length} (${PLANS_SEED_CONFIG.plans.map((p) => p.name).join(", ")})`,
-  );
-  console.log(`🔗 Assignments : 0 (ready for trial/checkout/admin testing)`);
+  console.log("PLANS + ADD-ONS SEED COMPLETE!");
+  console.log(`Plans Seeded: ${PLANS_SEED_CONFIG.plans.length} (${PLANS_SEED_CONFIG.plans.map((p) => p.name).join(", ")})`);
+  console.log(`Add-Ons Seeded: ${PLANS_SEED_CONFIG.addOns.length}`);
+  console.log(`Assignments : 0 (ready for trial/checkout/admin testing)`);
   console.log("=================================\n");
 }
 
 main()
   .catch((e) => {
-    console.error("❌ Plans seed failed:", e);
+    console.error("Plans seed failed:", e);
     process.exit(1);
   })
   .finally(() => prisma.$disconnect());

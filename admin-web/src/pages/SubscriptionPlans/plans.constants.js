@@ -158,35 +158,78 @@ export const DEFAULT_PLAN_FORM_VALUES = {
 };
 
 
+export const slugify = (text) => {
+  return (text || '')
+    .toString()
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, '-')
+    .replace(/[^\w-]+/g, '')
+    .replace(/--+/g, '-')
+    .replace(/^-+/, '')
+    .replace(/-+$/, '');
+};
+
 export const ADDON_TYPES = {
   RECURRING: {
     label: 'Recurring Add-On',
     description: 'Renews periodically aligned with the base subscription plan',
     badge: 'primary',
   },
-  ONE_TIME: {
+  ONE_TIME_TOPUP: {
     label: 'One-Time Top-Up',
     description: 'Consumable balance / top-up quota with non-renewing one-off charge',
     badge: 'secondary',
   },
 };
 
-
 export const ADDON_CYCLES = {
   MONTHLY: { label: 'Monthly (/mo)' },
   QUARTERLY: { label: 'Quarterly (/quarter)' },
   ANNUAL: { label: 'Annual (/year)' },
-  ONE_OFF: { label: 'One-Off' },
+  ONE_TIME: { label: 'One-Time' },
 };
-
 
 export const DEFAULT_ADDON_FORM_VALUES = {
   name: '',
+  key: '',
   description: '',
   type: 'RECURRING',
   billingCycle: 'MONTHLY',
   price: 0,
   sortOrder: 0,
-  entitlements: {},
+  entitlementKey: 'maxAgents',
+  entitlementValue: 1,
   planIds: [],
 };
+
+export const ADDON_ENTITLEMENT_CATALOG = [
+  // Team & Quotas (Recurring)
+  { key: 'maxAgents', label: 'Team Seats', category: 'TEAM', type: 'INT', usage: 'STATIC', unit: 'seats', defaultIncrement: 1 },
+  { key: 'maxContacts', label: 'Contacts Limit', category: 'AUDIENCE', type: 'INT', usage: 'STATIC', unit: 'contacts', defaultIncrement: 1000 },
+  { key: 'maxTags', label: 'Audience Tags Limit', category: 'AUDIENCE', type: 'INT', usage: 'STATIC', unit: 'tags', defaultIncrement: 10 },
+  { key: 'maxAttributes', label: 'Custom Attributes / Fields', category: 'AUDIENCE', type: 'INT', usage: 'STATIC', unit: 'fields', defaultIncrement: 10 },
+  { key: 'maxAutomations', label: 'Active Flow Automations', category: 'AUTOMATION', type: 'INT', usage: 'STATIC', unit: 'flows', defaultIncrement: 5 },
+  { key: 'maxStorageMb', label: 'Media Storage Space (MB)', category: 'STORAGE', type: 'INT', usage: 'STATIC', unit: 'MB', defaultIncrement: 1024 },
+
+  // Metered Quotas (Recurring & One-Time Top-Ups)
+  { key: 'maxBroadcasts', label: 'Broadcast Recipients / Month', category: 'MESSAGING', type: 'INT', usage: 'METERED', unit: 'recipients/mo', defaultIncrement: 5000 },
+  { key: 'maxCampaigns', label: 'Broadcast Campaigns / Month', category: 'MESSAGING', type: 'INT', usage: 'METERED', unit: 'campaigns/mo', defaultIncrement: 10 },
+  { key: 'maxAutomationTriggers', label: 'Automation Workflow Runs', category: 'AUTOMATION', type: 'INT', usage: 'METERED', unit: 'runs/mo', defaultIncrement: 1000 },
+  { key: 'maxAiCredits', label: 'AI Prompt / Response Credits', category: 'AI', type: 'INT', usage: 'METERED', unit: 'credits/mo', defaultIncrement: 500 },
+  { key: 'maxAiVoiceCredits', label: 'AI Voice Calling Credits', category: 'AI', type: 'INT', usage: 'METERED', unit: 'credits/mo', defaultIncrement: 100 },
+  { key: 'maxApiCalls', label: 'REST API Calls', category: 'API', type: 'INT', usage: 'METERED', unit: 'calls/mo', defaultIncrement: 10000 },
+
+  // Feature Flags (Recurring Only)
+  { key: 'enableWhatsappCalling', label: 'WhatsApp Calling Feature', category: 'CALLING', type: 'BOOLEAN', usage: 'STATIC', unit: null, defaultIncrement: true },
+  { key: 'enableAiAgent', label: 'AI Bot Assistant Agent', category: 'AI', type: 'BOOLEAN', usage: 'STATIC', unit: null, defaultIncrement: true },
+  { key: 'enableAiVoice', label: 'AI Voice Calling Agent', category: 'AI', type: 'BOOLEAN', usage: 'STATIC', unit: null, defaultIncrement: true },
+  { key: 'enableApiAccess', label: 'External REST API Access', category: 'API', type: 'BOOLEAN', usage: 'STATIC', unit: null, defaultIncrement: true },
+  { key: 'enableWebhooks', label: 'Outbound Webhook Subscriptions', category: 'API', type: 'BOOLEAN', usage: 'STATIC', unit: null, defaultIncrement: true },
+  { key: 'enableCampaignScheduler', label: 'Broadcast Campaign Scheduler', category: 'FEATURES', type: 'BOOLEAN', usage: 'STATIC', unit: null, defaultIncrement: true },
+  { key: 'enableClickTracking', label: 'Message Link Click Tracking', category: 'FEATURES', type: 'BOOLEAN', usage: 'STATIC', unit: null, defaultIncrement: true },
+  { key: 'enableAutoRetry', label: 'Failed Delivery Auto-Retry', category: 'FEATURES', type: 'BOOLEAN', usage: 'STATIC', unit: null, defaultIncrement: true },
+  { key: 'enableCatalog', label: 'Interactive Product Catalog Sync', category: 'FEATURES', type: 'BOOLEAN', usage: 'STATIC', unit: null, defaultIncrement: true },
+  { key: 'enableCustomRoles', label: 'Custom Granular Team Roles', category: 'FEATURES', type: 'BOOLEAN', usage: 'STATIC', unit: null, defaultIncrement: true },
+  { key: 'enablePrioritySupport', label: 'Priority Customer Support Queue', category: 'FEATURES', type: 'BOOLEAN', usage: 'STATIC', unit: null, defaultIncrement: true },
+];
