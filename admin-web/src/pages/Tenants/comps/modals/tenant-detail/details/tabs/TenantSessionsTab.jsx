@@ -13,10 +13,10 @@ import {
 import {
   forceLogoutTenant,
   listTenantSessions,
-} from "../../../../../api/tenants";
-import { ToneBadge } from "../../TenantBadges";
-import { formatDateTime, getRelativeTime } from "../../../tenant.constants";
-import { useTabFeedback } from "./useTabFeedback";
+} from "../../../../../../../api/tenants";
+import { ToneBadge } from "../../../../TenantBadges";
+import { formatDateTime, getRelativeTime } from "../../../../../tenant.constants";
+import { useTabFeedback } from "../../TenantDetailModal";
 
 const TenantSessionsTab = ({ tenant, onForceLogout, notify }) => {
   const { push, banner } = useTabFeedback(notify);

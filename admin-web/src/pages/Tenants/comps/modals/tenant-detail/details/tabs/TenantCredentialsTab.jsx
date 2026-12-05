@@ -1,6 +1,6 @@
 // admin-web/src/pages/Tenants/comps/modals/tabs/TenantCredentialsTab.jsx (do not remove this comment)
-import React, { useState } from 'react';
-import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
+import React, { useState } from "react";
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faKey,
   faEye,
@@ -16,22 +16,22 @@ import {
   faExclamationTriangle,
   faLock,
   faInfoCircle,
-} from '@fortawesome/free-solid-svg-icons';
-import { ToneBadge } from '../../TenantBadges';
-import { formatDateTime } from '../../../tenant.constants';
-import { useTabFeedback, TabFeedbackBanner } from './useTabFeedback';
+} from "@fortawesome/free-solid-svg-icons";
+import { ToneBadge } from '../../../../TenantBadges';
+import { formatDateTime } from '../../../../../tenant.constants';
+import { useTabFeedback, TabFeedbackBanner } from '../../TenantDetailModal';
 import {
   revealTempPassword,
   regenerateTempPassword,
   getTenantById,
-} from '../../../../../api/tenants';
+} from '../../../../../../../api/tenants';
 
 const CARD_SHELL =
-  'p-4 rounded-2xl bg-white border border-slate-200/80 shadow-[0_2px_8px_-3px_rgba(15,23,42,0.04)]';
+  "p-4 rounded-2xl bg-white border border-slate-200/80 shadow-[0_2px_8px_-3px_rgba(15,23,42,0.04)]";
 const TILE_SHELL =
-  'flex flex-col gap-1 p-3 rounded-xl bg-[#F8FAFC] border border-slate-200/70';
+  "flex flex-col gap-1 p-3 rounded-xl bg-[#F8FAFC] border border-slate-200/70";
 const LABEL_SHELL =
-  'text-[10.5px] font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5';
+  "text-[10.5px] font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5";
 
 const TenantCredentialsTab = ({
   tenant,
@@ -49,20 +49,20 @@ const TenantCredentialsTab = ({
   const [copied, setCopied] = useState(false);
 
   // Regenerate Form State
-  const [passwordMode, setPasswordMode] = useState('GENERATE');
-  const [customPassword, setCustomPassword] = useState('');
+  const [passwordMode, setPasswordMode] = useState("GENERATE");
+  const [customPassword, setCustomPassword] = useState("");
   const [sendEmail, setSendEmail] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
-  const [formError, setFormError] = useState('');
+  const [formError, setFormError] = useState("");
 
   const handleReveal = async () => {
     if (!tenant?.id) return;
     setRevealing(true);
-    setFormError('');
+    setFormError("");
 
     try {
       let res;
-      if (typeof onRevealTempPassword === 'function') {
+      if (typeof onRevealTempPassword === "function") {
         res = await onRevealTempPassword(tenant.id);
       } else {
         res = await revealTempPassword(tenant.id);
@@ -72,24 +72,24 @@ const TenantCredentialsTab = ({
         const pwd =
           res.data.tempPassword ||
           res.data.password ||
-          (typeof res.data === 'string' ? res.data : null);
+          (typeof res.data === "string" ? res.data : null);
         setRevealedPassword(pwd);
-        push('success', 'Temporary password revealed.');
+        push("success", "Temporary password revealed.");
       } else {
         const msg =
           res?.message ||
           res?.error ||
-          'Failed to reveal temporary password. It may have expired or already been read.';
+          "Failed to reveal temporary password. It may have expired or already been read.";
         setFormError(msg);
-        push('error', msg);
+        push("error", msg);
       }
     } catch (err) {
       const msg =
         err?.response?.data?.message ||
         err?.message ||
-        'Failed to reveal temporary password.';
+        "Failed to reveal temporary password.";
       setFormError(msg);
-      push('error', msg);
+      push("error", msg);
     } finally {
       setRevealing(false);
     }
@@ -101,31 +101,31 @@ const TenantCredentialsTab = ({
       await navigator.clipboard.writeText(text);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-      push('success', 'Password copied to clipboard.');
+      push("success", "Password copied to clipboard.");
     } catch {
-      push('error', 'Failed to copy to clipboard.');
+      push("error", "Failed to copy to clipboard.");
     }
   };
 
   const handleRegenerate = async (e) => {
     e.preventDefault();
-    setFormError('');
+    setFormError("");
 
-    if (passwordMode === 'TYPE' && customPassword.trim().length < 8) {
-      setFormError('Custom password must be at least 8 characters.');
+    if (passwordMode === "TYPE" && customPassword.trim().length < 8) {
+      setFormError("Custom password must be at least 8 characters.");
       return;
     }
 
     const payload = {
       passwordMode,
       sendEmail,
-      ...(passwordMode === 'TYPE' ? { password: customPassword.trim() } : {}),
+      ...(passwordMode === "TYPE" ? { password: customPassword.trim() } : {}),
     };
 
     setRegenerating(true);
     try {
       let res;
-      if (typeof onRegenerateTempPassword === 'function') {
+      if (typeof onRegenerateTempPassword === "function") {
         res = await onRegenerateTempPassword(tenant.id, payload);
       } else {
         res = await regenerateTempPassword(tenant.id, payload);
@@ -136,22 +136,22 @@ const TenantCredentialsTab = ({
           res.data?.credentials?.tempPassword ||
           res.data?.tempPassword ||
           res.data?.password ||
-          (passwordMode === 'TYPE' ? customPassword.trim() : null);
+          (passwordMode === "TYPE" ? customPassword.trim() : null);
 
         if (newPwd) {
           setRevealedPassword(newPwd);
         }
-        setCustomPassword('');
+        setCustomPassword("");
 
         const emailQueued =
           res.data?.email?.queued || res.data?.email?.requested;
         const successMsg = emailQueued
-          ? 'New temporary password issued and sent to owner via email.'
-          : 'New temporary password issued successfully.';
-        push('success', successMsg);
+          ? "New temporary password issued and sent to owner via email."
+          : "New temporary password issued successfully.";
+        push("success", successMsg);
 
         // Refresh parent tenant state if available
-        if (typeof onTenantUpdated === 'function') {
+        if (typeof onTenantUpdated === "function") {
           try {
             const fresh = await getTenantById(tenant.id);
             if (fresh?.success && fresh.data) {
@@ -165,17 +165,17 @@ const TenantCredentialsTab = ({
         const msg =
           res?.message ||
           res?.error ||
-          'Failed to regenerate temporary password.';
+          "Failed to regenerate temporary password.";
         setFormError(msg);
-        push('error', msg);
+        push("error", msg);
       }
     } catch (err) {
       const msg =
         err?.response?.data?.message ||
         err?.message ||
-        'Failed to regenerate temporary password.';
+        "Failed to regenerate temporary password.";
       setFormError(msg);
-      push('error', msg);
+      push("error", msg);
     } finally {
       setRegenerating(false);
     }
@@ -197,7 +197,8 @@ const TenantCredentialsTab = ({
                 Owner Password &amp; Temporary Credentials
               </h4>
               <p className="text-xs text-slate-500">
-                Manage initial login credentials and owner temporary password resets.
+                Manage initial login credentials and owner temporary password
+                resets.
               </p>
             </div>
           </div>
@@ -225,18 +226,18 @@ const TenantCredentialsTab = ({
               <span
                 className={`w-2 h-2 rounded-full ${
                   credentials.tempPasswordActive
-                    ? 'bg-emerald-500 animate-pulse'
+                    ? "bg-emerald-500 animate-pulse"
                     : credentials.tempPasswordExpired
-                    ? 'bg-amber-500'
-                    : 'bg-slate-300'
+                      ? "bg-amber-500"
+                      : "bg-slate-300"
                 }`}
               />
               <span className="text-sm font-semibold text-slate-800">
                 {credentials.tempPasswordActive
-                  ? 'Active'
+                  ? "Active"
                   : credentials.tempPasswordExpired
-                  ? 'Expired'
-                  : 'None'}
+                    ? "Expired"
+                    : "None"}
               </span>
             </div>
           </div>
@@ -277,7 +278,8 @@ const TenantCredentialsTab = ({
                     {revealedPassword}
                   </code>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    Make sure to copy or securely share this password with the owner.
+                    Make sure to copy or securely share this password with the
+                    owner.
                   </p>
                 </div>
                 <button
@@ -287,9 +289,9 @@ const TenantCredentialsTab = ({
                 >
                   <FontAwesomeIcon
                     icon={copied ? faCheck : faCopy}
-                    className={copied ? 'text-emerald-600' : 'text-slate-600'}
+                    className={copied ? "text-emerald-600" : "text-slate-600"}
                   />
-                  <span>{copied ? 'Copied' : 'Copy'}</span>
+                  <span>{copied ? "Copied" : "Copy"}</span>
                 </button>
               </div>
             ) : (
@@ -299,9 +301,7 @@ const TenantCredentialsTab = ({
                     icon={faClock}
                     className="text-amber-600 shrink-0"
                   />
-                  <span>
-                    An active temporary password is ready to reveal.
-                  </span>
+                  <span>An active temporary password is ready to reveal.</span>
                 </div>
                 <button
                   type="button"
@@ -311,9 +311,9 @@ const TenantCredentialsTab = ({
                 >
                   <FontAwesomeIcon
                     icon={revealing ? faSyncAlt : faEye}
-                    className={revealing ? 'animate-spin' : ''}
+                    className={revealing ? "animate-spin" : ""}
                   />
-                  <span>{revealing ? 'Revealing...' : 'Reveal Password'}</span>
+                  <span>{revealing ? "Revealing..." : "Reveal Password"}</span>
                 </button>
               </div>
             )}
@@ -348,18 +348,18 @@ const TenantCredentialsTab = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <button
             type="button"
-            onClick={() => setPasswordMode('GENERATE')}
+            onClick={() => setPasswordMode("GENERATE")}
             className={`p-3.5 rounded-xl border text-left transition-all flex items-start gap-3 ${
-              passwordMode === 'GENERATE'
-                ? 'bg-[#125FE2]/[0.05] border-[#125FE2] ring-2 ring-[#125FE2]/15'
-                : 'bg-[#F8FAFC] border-slate-200/80 text-slate-700 hover:bg-slate-100/70'
+              passwordMode === "GENERATE"
+                ? "bg-[#125FE2]/[0.05] border-[#125FE2] ring-2 ring-[#125FE2]/15"
+                : "bg-[#F8FAFC] border-slate-200/80 text-slate-700 hover:bg-slate-100/70"
             }`}
           >
             <div
               className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
-                passwordMode === 'GENERATE'
-                  ? 'bg-[#125FE2] text-white'
-                  : 'bg-white text-slate-500 border border-slate-200'
+                passwordMode === "GENERATE"
+                  ? "bg-[#125FE2] text-white"
+                  : "bg-white text-slate-500 border border-slate-200"
               }`}
             >
               <FontAwesomeIcon icon={faWandMagicSparkles} className="text-xs" />
@@ -367,9 +367,9 @@ const TenantCredentialsTab = ({
             <div>
               <div
                 className={`text-xs font-bold ${
-                  passwordMode === 'GENERATE'
-                    ? 'text-[#125FE2]'
-                    : 'text-slate-800'
+                  passwordMode === "GENERATE"
+                    ? "text-[#125FE2]"
+                    : "text-slate-800"
                 }`}
               >
                 Auto-Generate Password
@@ -382,18 +382,18 @@ const TenantCredentialsTab = ({
 
           <button
             type="button"
-            onClick={() => setPasswordMode('TYPE')}
+            onClick={() => setPasswordMode("TYPE")}
             className={`p-3.5 rounded-xl border text-left transition-all flex items-start gap-3 ${
-              passwordMode === 'TYPE'
-                ? 'bg-[#125FE2]/[0.05] border-[#125FE2] ring-2 ring-[#125FE2]/15'
-                : 'bg-[#F8FAFC] border-slate-200/80 text-slate-700 hover:bg-slate-100/70'
+              passwordMode === "TYPE"
+                ? "bg-[#125FE2]/[0.05] border-[#125FE2] ring-2 ring-[#125FE2]/15"
+                : "bg-[#F8FAFC] border-slate-200/80 text-slate-700 hover:bg-slate-100/70"
             }`}
           >
             <div
               className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
-                passwordMode === 'TYPE'
-                  ? 'bg-[#125FE2] text-white'
-                  : 'bg-white text-slate-500 border border-slate-200'
+                passwordMode === "TYPE"
+                  ? "bg-[#125FE2] text-white"
+                  : "bg-white text-slate-500 border border-slate-200"
               }`}
             >
               <FontAwesomeIcon icon={faKeyboard} className="text-xs" />
@@ -401,7 +401,7 @@ const TenantCredentialsTab = ({
             <div>
               <div
                 className={`text-xs font-bold ${
-                  passwordMode === 'TYPE' ? 'text-[#125FE2]' : 'text-slate-800'
+                  passwordMode === "TYPE" ? "text-[#125FE2]" : "text-slate-800"
                 }`}
               >
                 Specify Custom Password
@@ -413,7 +413,7 @@ const TenantCredentialsTab = ({
           </button>
         </div>
 
-        {passwordMode === 'TYPE' && (
+        {passwordMode === "TYPE" && (
           <div className="space-y-1.5">
             <label className="block text-xs font-semibold text-slate-700">
               Custom Temporary Password <span className="text-rose-500">*</span>
@@ -439,7 +439,10 @@ const TenantCredentialsTab = ({
               className="w-4 h-4 rounded border-slate-300 text-[#125FE2] focus:ring-[#125FE2]"
             />
             <span className="flex items-center gap-1.5">
-              <FontAwesomeIcon icon={faEnvelope} className="text-slate-400 text-xs" />
+              <FontAwesomeIcon
+                icon={faEnvelope}
+                className="text-slate-400 text-xs"
+              />
               Send new temporary password to owner via email
             </span>
           </label>
@@ -451,12 +454,10 @@ const TenantCredentialsTab = ({
           >
             <FontAwesomeIcon
               icon={faSyncAlt}
-              className={`text-xs ${regenerating ? 'animate-spin' : ''}`}
+              className={`text-xs ${regenerating ? "animate-spin" : ""}`}
             />
             <span>
-              {regenerating
-                ? 'Regenerating...'
-                : 'Issue Temporary Password'}
+              {regenerating ? "Regenerating..." : "Issue Temporary Password"}
             </span>
           </button>
         </div>

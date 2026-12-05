@@ -24,14 +24,14 @@ import {
   SubscriptionStatusBadge,
   AutoPayBadge,
   ToneBadge,
-} from '../../../TenantBadges';
+} from '../../../../TenantBadges';
 import {
   PLAN_SOURCE_LABELS,
   BILLING_CYCLE_LABELS,
   formatDate,
   formatDateTime,
   getDaysRemaining,
-} from '../../../../tenant.constants';
+} from '../../../../../tenant.constants';
 
 const CARD_SHELL =
   'p-4 rounded-2xl bg-white border border-slate-200/80 shadow-[0_2px_8px_-3px_rgba(15,23,42,0.04)]';

@@ -1,4 +1,4 @@
-// admin-web/src/pages/Tenants/comps/modals/tabs/TenantOverviewTab.jsx (do not remove this comment)
+// admin-web/src/pages/Tenants/comps/modals/tenant-detail/details/tabs/TenantOverviewTab.jsx (do not remove this comment)
 import React, { useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
@@ -13,6 +13,7 @@ import {
   faLock,
   faShieldAlt,
   faSitemap,
+  faSyncAlt,
   faTimesCircle,
   faTrashAlt,
   faUnlockAlt,
@@ -28,21 +29,23 @@ import {
   getProfileFieldsByGroup,
   getTenantProfileValue,
   TENANT_PROFILE_GROUPS,
-} from "../../../tenant.constants";
+} from "../../../../../tenant.constants";
+
 import {
   AccountStatusBadge,
   AutoPayBadge,
   OnboardingStatusBadge,
   SubscriptionStatusBadge,
   ToneBadge,
-} from "../../TenantBadges";
-import { useTabFeedback } from "./useTabFeedback";
+} from "../../../../TenantBadges";
+import { useTabFeedback, TabFeedbackBanner } from "../../TenantDetailModal";
+import StyledSelect from "../../../../../../../components/common/StyledSelect";
 import {
   blockTenant,
   deleteTenant,
   getTenantById,
   unblockTenant,
-} from "../../../../../api/tenants";
+} from "../../../../../../../api/tenants";
 
 const CARD_SHELL =
   "p-4 rounded-2xl bg-white border border-slate-200/80 shadow-[0_2px_8px_-3px_rgba(15,23,42,0.04)]";
@@ -118,9 +121,11 @@ const ReadOnlyProfileField = ({ tenant, field, showLock = false }) => {
   );
 };
 
+ 
 const EditableProfileField = ({ field, value, onChange, disabled = false }) => {
   const CONTROL_BASE =
     "w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-[13px] text-slate-800 placeholder:text-slate-300 focus:outline-none focus:border-[#125FE2] focus:ring-[3px] focus:ring-[#125FE2]/10 transition disabled:opacity-60 disabled:cursor-not-allowed";
+
 
   const selectOptions = (field.options || []).some((o) => o.value === "")
     ? field.options
@@ -128,6 +133,7 @@ const EditableProfileField = ({ field, value, onChange, disabled = false }) => {
         { value: "", label: field.placeholder || "Select..." },
         ...(field.options || []),
       ];
+
 
   let control;
   if (field.type === "textarea") {
@@ -144,18 +150,20 @@ const EditableProfileField = ({ field, value, onChange, disabled = false }) => {
     );
   } else if (field.type === "select") {
     control = (
-      <select
+      <StyledSelect
         value={value ?? ""}
         disabled={disabled}
-        onChange={(e) => onChange(e.target.value)}
-        className={`${CONTROL_BASE} cursor-pointer`}
-      >
-        {selectOptions.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
+        options={selectOptions}
+        onChange={(val) =>
+          onChange(
+            typeof val === "object" && val !== null && "target" in val
+              ? val.target.value
+              : val,
+          )
+        }
+        placeholder={field.placeholder || "Select..."}
+        className="w-full text-[13px]"
+      />
     );
   } else {
     control = (
@@ -171,6 +179,7 @@ const EditableProfileField = ({ field, value, onChange, disabled = false }) => {
       />
     );
   }
+
 
   return (
     <div className="flex flex-col gap-1 p-3 rounded-xl bg-white border border-[#125FE2]/25 focus-within:border-[#125FE2]/50 transition-colors">
@@ -203,29 +212,75 @@ const CapabilityPill = ({ ok, label }) => (
 
 const TenantOverviewTab = ({
   tenant,
+  detail,
+  tenantId,
+  subscription: propSubscription = null,
+  loading = false,
   isEditingProfile = false,
   profileDraft = null,
   onProfileFieldChange = null,
   profileSaving = false,
   onTenantUpdated = null,
+  onTenantMutated = null,
+  onRefresh = null,
   onTenantDeleted = null,
   onOpenSubscription = null,
   notify = null,
 }) => {
-  const { push, banner } = useTabFeedback(notify);
+  const { feedback, notify: localNotify, clearFeedback } = useTabFeedback();
+  const push = (type, msg) => {
+    localNotify(type, msg);
+    notify?.(type, msg);
+  };
+
   const [govPanel, setGovPanel] = useState(null); // 'block' | 'delete' | null
   const [govBusy, setGovBusy] = useState(null); // 'block' | 'unblock' | 'delete'
   const [blockReason, setBlockReason] = useState("");
   const [deleteConfirm, setDeleteConfirm] = useState("");
 
-  if (!tenant) return null;
+  const tenantData = detail || tenant || {};
+  const activeTenantId = tenantId || tenantData?.id;
 
-  const account = tenant.account || {};
-  const onboarding = tenant.onboarding || {};
-  const counts = tenant.counts || {};
-  const access = tenant.access || {};
-  const sub = tenant.subscription || {};
-  const autopay = tenant.autopay || {};
+  if (loading && !tenantData?.id) {
+    return (
+      <div className="py-12 text-center text-xs text-slate-400">
+        <FontAwesomeIcon
+          icon={faSyncAlt}
+          className="animate-spin text-lg text-[#125FE2] mb-2"
+        />
+        <p>Loading tenant overview...</p>
+      </div>
+    );
+  }
+
+  if (!tenantData?.id && !activeTenantId) return null;
+
+  const account = tenantData.account || {
+    status: tenantData.accountStatus || tenantData.status || "ACTIVE",
+    blockedReason: tenantData.blockedReason || tenantData.blockReason || null,
+    blockedAt: tenantData.blockedAt || null,
+    deletedAt: tenantData.deletedAt || null,
+    lastUnblockedAt: tenantData.lastUnblockedAt || null,
+  };
+  const onboarding = tenantData.onboarding || {};
+  const counts = tenantData.counts || {
+    agents: tenantData._count?.agents ?? 0,
+    activeAgents: 0,
+    contacts: tenantData._count?.contacts ?? 0,
+    broadcasts: tenantData._count?.broadcastCampaigns ?? 0,
+    templates: tenantData._count?.whatsappTemplates ?? 0,
+    flows: tenantData._count?.flows ?? 0,
+  };
+  const access = tenantData.access || {
+    canLogin: true,
+    canUseApp: account.status === "ACTIVE",
+    canUseBilling: true,
+    state: account.status === "ACTIVE" ? "ALLOWED" : "DENIED",
+    code:
+      account.status === "ACTIVE" ? "ACCESS_PERMITTED" : "ACCOUNT_SUSPENDED",
+  };
+  const sub = tenantData.subscription || propSubscription || {};
+  const autopay = tenantData.autopay || sub.autopay || {};
 
   const isBlocked = account.status === "BLOCKED";
   const isDeleted = account.status === "DELETED";
@@ -237,7 +292,7 @@ const TenantOverviewTab = ({
   const usageItems = [
     {
       label: "Total Agents",
-      value: counts.agents ?? 0,
+      value: counts.agents ?? tenantData._count?.agents ?? 0,
       sub: "All agent accounts",
       icon: faUsers,
     },
@@ -249,25 +304,25 @@ const TenantOverviewTab = ({
     },
     {
       label: "Contacts",
-      value: counts.contacts ?? 0,
+      value: counts.contacts ?? tenantData._count?.contacts ?? 0,
       sub: "Stored records",
       icon: faAddressBook,
     },
     {
       label: "Broadcasts",
-      value: counts.broadcasts ?? 0,
+      value: counts.broadcasts ?? tenantData._count?.broadcastCampaigns ?? 0,
       sub: "Campaigns sent",
       icon: faBullhorn,
     },
     {
       label: "Templates",
-      value: counts.templates ?? 0,
+      value: counts.templates ?? tenantData._count?.whatsappTemplates ?? 0,
       sub: "Message templates",
       icon: faCommentDots,
     },
     {
       label: "Automation Flows",
-      value: counts.flows ?? 0,
+      value: counts.flows ?? tenantData._count?.flows ?? 0,
       sub: "Configured workflows",
       icon: faSitemap,
     },
@@ -292,14 +347,23 @@ const TenantOverviewTab = ({
       : "No period end (non-expiring)";
 
   const refreshTenant = async () => {
-    const res = await getTenantById(tenant.id);
-    if (res.success && res.data && typeof onTenantUpdated === "function") {
-      onTenantUpdated(res.data);
+    const targetId = activeTenantId;
+    if (!targetId) return;
+    const res = await getTenantById(targetId);
+    if (res?.success && res.data) {
+      onTenantUpdated?.(res.data);
+      onTenantMutated?.(res.data);
     }
+    await onRefresh?.();
     return res;
   };
 
-  const expectedDeleteName = (tenant.tenantName || tenant.email || "")
+  const expectedDeleteName = (
+    tenantData.tenantName ||
+    tenantData.name ||
+    tenantData.email ||
+    ""
+  )
     .trim()
     .toLowerCase();
   const deleteConfirmed =
@@ -318,8 +382,9 @@ const TenantOverviewTab = ({
       push("error", "Please provide a block reason of at least 3 characters.");
       return;
     }
+    if (!activeTenantId) return;
     setGovBusy("block");
-    const res = await blockTenant(tenant.id, reason);
+    const res = await blockTenant(activeTenantId, reason);
     setGovBusy(null);
     if (!res.success) {
       push("error", res.message || "Failed to block account.");
@@ -336,8 +401,9 @@ const TenantOverviewTab = ({
   };
 
   const handleUnblock = async () => {
+    if (!activeTenantId) return;
     setGovBusy("unblock");
-    const res = await unblockTenant(tenant.id);
+    const res = await unblockTenant(activeTenantId);
     setGovBusy(null);
     if (!res.success) {
       push("error", res.message || "Failed to unblock account.");
@@ -348,9 +414,9 @@ const TenantOverviewTab = ({
   };
 
   const handleDelete = async () => {
-    if (!deleteConfirmed) return;
+    if (!deleteConfirmed || !activeTenantId) return;
     setGovBusy("delete");
-    const res = await deleteTenant(tenant.id, deleteConfirm.trim());
+    const res = await deleteTenant(activeTenantId, deleteConfirm.trim());
     setGovBusy(null);
     if (!res.success) {
       push("error", res.message || "Failed to delete organization.");
@@ -392,7 +458,7 @@ const TenantOverviewTab = ({
         </div>
       )}
 
-      {banner}
+      <TabFeedbackBanner feedback={feedback} onDismiss={clearFeedback} />
 
       {/* 1. Resource Usage Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2.5">
@@ -448,14 +514,18 @@ const TenantOverviewTab = ({
                   <EditableProfileField
                     key={field.key}
                     field={field}
-                    value={profileDraft[field.key] ?? getTenantProfileValue(tenant, field.key) ?? ""}
+                    value={
+                      profileDraft[field.key] ??
+                      getTenantProfileValue(tenantData, field.key) ??
+                      ""
+                    }
                     onChange={(next) => onProfileFieldChange(field.key, next)}
                     disabled={profileSaving}
                   />
                 ) : (
                   <ReadOnlyProfileField
                     key={field.key}
-                    tenant={tenant}
+                    tenant={tenantData}
                     field={field}
                     showLock={editReady}
                   />
@@ -476,7 +546,7 @@ const TenantOverviewTab = ({
           Owner Identity & Access Verdict
         </h4>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-          <InfoItem label="Owner" value={getOwnerFullName(tenant)} />
+          <InfoItem label="Owner" value={getOwnerFullName(tenantData)} />
 
           <div className={TILE_SHELL}>
             <span className={LABEL_SHELL}>Access State</span>
@@ -547,20 +617,20 @@ const TenantOverviewTab = ({
 
           <InfoItem
             label="Created Via"
-            value={`${tenant.createdVia || "SELF_SIGNUP"} (${tenant.authProvider || "LOCAL"})`}
+            value={`${tenantData.createdVia || "SELF_SIGNUP"} (${tenantData.authProvider || "LOCAL"})`}
           />
           <InfoItem
             label="Email Verification"
-            value={tenant.isEmailVerified ? "Verified" : "Unverified"}
+            value={tenantData.isEmailVerified ? "Verified" : "Unverified"}
           />
           <InfoItem
             label="Created At"
-            value={formatDateTime(tenant.createdAt)}
+            value={formatDateTime(tenantData.createdAt)}
             mono
           />
           <InfoItem
             label="Last Login"
-            value={formatDateTime(tenant.lastLoginAt)}
+            value={formatDateTime(tenantData.lastLoginAt)}
             mono
           />
           <InfoItem
@@ -580,7 +650,9 @@ const TenantOverviewTab = ({
           />
           <InfoItem
             label="Last Profile Update"
-            value={tenant.updatedAt ? formatDateTime(tenant.updatedAt) : "—"}
+            value={
+              tenantData.updatedAt ? formatDateTime(tenantData.updatedAt) : "—"
+            }
             mono
           />
         </div>
@@ -786,12 +858,16 @@ const TenantOverviewTab = ({
             </p>
             <div className="space-y-1.5">
               <label className="text-[10.5px] font-semibold uppercase tracking-wider text-rose-800">
-                Type "{tenant.tenantName || tenant.email}" to confirm
+                Type "
+                {tenantData.tenantName || tenantData.name || tenantData.email}"
+                to confirm
               </label>
               <input
                 type="text"
                 value={deleteConfirm}
-                placeholder={tenant.tenantName || tenant.email}
+                placeholder={
+                  tenantData.tenantName || tenantData.name || tenantData.email
+                }
                 onChange={(e) => setDeleteConfirm(e.target.value)}
                 className="w-full px-2.5 py-2 rounded-lg border border-rose-200 bg-white text-[13px] text-slate-800 placeholder:text-rose-300 focus:outline-none focus:border-rose-400 focus:ring-[3px] focus:ring-rose-400/15 transition"
               />

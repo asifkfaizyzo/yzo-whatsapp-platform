@@ -13,10 +13,11 @@ import { useTenants } from './hooks/useTenants';
 import TenantStatsStrip from './comps/TenantStatsStrip';
 import TenantFilters from './comps/TenantFilters';
 import TenantsTable from './comps/TenantsTable';
-import CreateTenantModal from './comps/modals/CreateTenantModal';
-import BlockReasonModal from './comps/modals/BlockReasonModal';
-import DeleteTenantModal from './comps/modals/DeleteTenantModal';
-import TenantDetailModal from './comps/modals/TenantDetailModal';
+import CreateTenantModal from "./comps/modals/CreateTenantModal";
+import BlockReasonModal from "./comps/modals/BlockReasonModal";
+import DeleteTenantModal from "./comps/modals/DeleteTenantModal";
+import TenantDetailModal from "./comps/modals/tenant-detail/TenantDetailModal";
+
 
 export default function TenantsPage() {
   const {
@@ -264,19 +265,15 @@ export default function TenantsPage() {
       />
 
       <TenantDetailModal
-        isOpen={isDetailOpen}
-        tenant={selectedTenant}
-        loading={detailLoading}
+        open={isDetailOpen}
+        tenantId={selectedTenant?.id}
+        initialSnapshot={selectedTenant}
         onClose={closeTenantDetail}
-        onTenantUpdated={() => refreshAll()}
+        onTenantMutated={refreshAll}
         onTenantDeleted={() => {
           closeTenantDetail();
           refreshAll();
         }}
-        onForceLogout={handleForceLogout}
-        onRevealTempPassword={handleRevealTempPassword}
-        onRegenerateTempPassword={handleRegenerateTempPassword}
-        onToggleAgentStatus={handleToggleAgentStatus}
       />
     </div>
   );

@@ -1,6 +1,6 @@
 // admin-web/src/pages/Tenants/comps/modals/tabs/TenantIntegrationsTab.jsx (do not remove this comment)
-import React from 'react';
-import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
+import React from "react";
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faComments,
   faShareNodes,
@@ -20,16 +20,16 @@ import {
   faTimes,
   faBolt,
   faBuilding,
-} from '@fortawesome/free-solid-svg-icons';
-import { ToneBadge } from '../../TenantBadges';
-import { formatDateTime } from '../../../tenant.constants';
+} from "@fortawesome/free-solid-svg-icons";
+import { ToneBadge } from '../../../../TenantBadges';
+import { formatDateTime } from '../../../../../tenant.constants';
 
 const CARD_SHELL =
-  'p-4 rounded-2xl bg-white border border-slate-200/80 shadow-[0_2px_8px_-3px_rgba(15,23,42,0.04)]';
+  "p-4 rounded-2xl bg-white border border-slate-200/80 shadow-[0_2px_8px_-3px_rgba(15,23,42,0.04)]";
 const TILE_SHELL =
-  'flex flex-col gap-1 p-3 rounded-xl bg-[#F8FAFC] border border-slate-200/70';
+  "flex flex-col gap-1 p-3 rounded-xl bg-[#F8FAFC] border border-slate-200/70";
 const LABEL_SHELL =
-  'text-[10.5px] font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5';
+  "text-[10.5px] font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5";
 
 const TenantIntegrationsTab = ({ tenant }) => {
   const integrations = tenant?.integrations || {};
@@ -39,12 +39,16 @@ const TenantIntegrationsTab = ({ tenant }) => {
   const merchantGateway = integrations.merchantGateway || null;
 
   // Connection count calculations
-  const isWhatsappActive = Boolean(whatsapp && (whatsapp.isLive || whatsapp.status === 'CONNECTED'));
-  const isSocialActive = Boolean(social && (social.status === 'CONNECTED' || social.pageId));
+  const isWhatsappActive = Boolean(
+    whatsapp && (whatsapp.isLive || whatsapp.status === "CONNECTED"),
+  );
+  const isSocialActive = Boolean(
+    social && (social.status === "CONNECTED" || social.pageId),
+  );
   const isZohoActive = Boolean(zoho && zoho.isConnected);
   const isGatewayActive = Boolean(
     merchantGateway &&
-      (merchantGateway.hasKeys || merchantGateway.accountStatus === 'ACTIVE')
+    (merchantGateway.hasKeys || merchantGateway.accountStatus === "ACTIVE"),
   );
 
   const activeCount = [
@@ -57,7 +61,9 @@ const TenantIntegrationsTab = ({ tenant }) => {
   return (
     <div className="space-y-4">
       {/* Overview Strip */}
-      <div className={`${CARD_SHELL} flex items-center justify-between flex-wrap gap-3`}>
+      <div
+        className={`${CARD_SHELL} flex items-center justify-between flex-wrap gap-3`}
+      >
         <div className="flex items-center gap-3">
           <div className="w-9 h-9 rounded-xl bg-[#125FE2]/10 text-[#125FE2] flex items-center justify-center shrink-0">
             <FontAwesomeIcon icon={faPlug} className="text-sm" />
@@ -67,13 +73,14 @@ const TenantIntegrationsTab = ({ tenant }) => {
               Workspace Channel &amp; Platform Integrations
             </h4>
             <p className="text-xs text-slate-500">
-              Read-only connection health, authorization states, and metadata configured by the tenant.
+              Read-only connection health, authorization states, and metadata
+              configured by the tenant.
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2">
-          <ToneBadge tone={activeCount > 0 ? 'emerald' : 'slate'} dot={true}>
+          <ToneBadge tone={activeCount > 0 ? "emerald" : "slate"} dot={true}>
             {activeCount} of 4 Channels Configured
           </ToneBadge>
         </div>
@@ -82,7 +89,9 @@ const TenantIntegrationsTab = ({ tenant }) => {
       {/* 2x2 Grid of Integrations */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {/* 1. WhatsApp Cloud / On-Premise API */}
-        <div className={`${CARD_SHELL} flex flex-col justify-between space-y-3.5`}>
+        <div
+          className={`${CARD_SHELL} flex flex-col justify-between space-y-3.5`}
+        >
           <div className="space-y-3">
             <div className="flex items-center justify-between pb-2 border-b border-slate-100">
               <div className="flex items-center gap-2.5">
@@ -101,13 +110,14 @@ const TenantIntegrationsTab = ({ tenant }) => {
               <ToneBadge
                 tone={
                   isWhatsappActive
-                    ? 'emerald'
-                    : whatsapp?.status === 'PENDING'
-                    ? 'amber'
-                    : 'slate'
+                    ? "emerald"
+                    : whatsapp?.status === "PENDING"
+                      ? "amber"
+                      : "slate"
                 }
               >
-                {whatsapp?.status || (isWhatsappActive ? 'CONNECTED' : 'DISCONNECTED')}
+                {whatsapp?.status ||
+                  (isWhatsappActive ? "CONNECTED" : "DISCONNECTED")}
               </ToneBadge>
             </div>
 
@@ -119,17 +129,20 @@ const TenantIntegrationsTab = ({ tenant }) => {
                     Phone Number
                   </span>
                   <span className="font-semibold text-slate-800 font-mono mt-0.5 truncate">
-                    {whatsapp.phoneNumber || '—'}
+                    {whatsapp.phoneNumber || "—"}
                   </span>
                 </div>
 
                 <div className={TILE_SHELL}>
                   <span className={LABEL_SHELL}>
-                    <FontAwesomeIcon icon={faBuilding} className="text-[10px]" />
+                    <FontAwesomeIcon
+                      icon={faBuilding}
+                      className="text-[10px]"
+                    />
                     Display Name
                   </span>
                   <span className="font-semibold text-slate-800 mt-0.5 truncate">
-                    {whatsapp.displayName || '—'}
+                    {whatsapp.displayName || "—"}
                   </span>
                 </div>
 
@@ -141,17 +154,17 @@ const TenantIntegrationsTab = ({ tenant }) => {
                   <div className="flex items-center gap-1.5 mt-0.5">
                     <span
                       className={`w-2 h-2 rounded-full ${
-                        whatsapp.qualityRating === 'GREEN'
-                          ? 'bg-emerald-500'
-                          : whatsapp.qualityRating === 'YELLOW'
-                          ? 'bg-amber-500'
-                          : whatsapp.qualityRating === 'RED'
-                          ? 'bg-rose-500'
-                          : 'bg-slate-300'
+                        whatsapp.qualityRating === "GREEN"
+                          ? "bg-emerald-500"
+                          : whatsapp.qualityRating === "YELLOW"
+                            ? "bg-amber-500"
+                            : whatsapp.qualityRating === "RED"
+                              ? "bg-rose-500"
+                              : "bg-slate-300"
                       }`}
                     />
                     <span className="font-semibold text-slate-800">
-                      {whatsapp.qualityRating || 'UNKNOWN'}
+                      {whatsapp.qualityRating || "UNKNOWN"}
                     </span>
                   </div>
                 </div>
@@ -168,21 +181,28 @@ const TenantIntegrationsTab = ({ tenant }) => {
               </div>
             ) : (
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/60 text-center text-xs text-slate-500">
-                No WhatsApp Business account is currently connected to this workspace.
+                No WhatsApp Business account is currently connected to this
+                workspace.
               </div>
             )}
           </div>
 
           <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400">
-            <span>Status: {whatsapp?.isLive ? 'Live on Cloud API' : 'Not Live'}</span>
+            <span>
+              Status: {whatsapp?.isLive ? "Live on Cloud API" : "Not Live"}
+            </span>
             {whatsapp?.id && (
-              <span className="font-mono text-[10px]">ID: {whatsapp.id.slice(0, 8)}...</span>
+              <span className="font-mono text-[10px]">
+                ID: {whatsapp.id.slice(0, 8)}...
+              </span>
             )}
           </div>
         </div>
 
         {/* 2. Social (Facebook & Instagram) */}
-        <div className={`${CARD_SHELL} flex flex-col justify-between space-y-3.5`}>
+        <div
+          className={`${CARD_SHELL} flex flex-col justify-between space-y-3.5`}
+        >
           <div className="space-y-3">
             <div className="flex items-center justify-between pb-2 border-b border-slate-100">
               <div className="flex items-center gap-2.5">
@@ -198,8 +218,9 @@ const TenantIntegrationsTab = ({ tenant }) => {
                   </span>
                 </div>
               </div>
-              <ToneBadge tone={isSocialActive ? 'emerald' : 'slate'}>
-                {social?.status || (isSocialActive ? 'CONNECTED' : 'DISCONNECTED')}
+              <ToneBadge tone={isSocialActive ? "emerald" : "slate"}>
+                {social?.status ||
+                  (isSocialActive ? "CONNECTED" : "DISCONNECTED")}
               </ToneBadge>
             </div>
 
@@ -207,11 +228,14 @@ const TenantIntegrationsTab = ({ tenant }) => {
               <div className="grid grid-cols-2 gap-2 text-xs">
                 <div className={TILE_SHELL}>
                   <span className={LABEL_SHELL}>
-                    <FontAwesomeIcon icon={faBuilding} className="text-[10px]" />
+                    <FontAwesomeIcon
+                      icon={faBuilding}
+                      className="text-[10px]"
+                    />
                     Facebook Page
                   </span>
                   <span className="font-semibold text-slate-800 mt-0.5 truncate">
-                    {social.pageName || '—'}
+                    {social.pageName || "—"}
                   </span>
                 </div>
 
@@ -221,19 +245,22 @@ const TenantIntegrationsTab = ({ tenant }) => {
                     Page ID
                   </span>
                   <span className="font-semibold text-slate-800 font-mono mt-0.5 truncate">
-                    {social.pageId || '—'}
+                    {social.pageId || "—"}
                   </span>
                 </div>
 
                 <div className={TILE_SHELL}>
                   <span className={LABEL_SHELL}>
-                    <FontAwesomeIcon icon={faShareNodes} className="text-[10px]" />
+                    <FontAwesomeIcon
+                      icon={faShareNodes}
+                      className="text-[10px]"
+                    />
                     Instagram Handle
                   </span>
                   <span className="font-semibold text-slate-800 mt-0.5 truncate">
                     {social.instagramUsername
                       ? `@${social.instagramUsername}`
-                      : 'Not Linked'}
+                      : "Not Linked"}
                   </span>
                 </div>
 
@@ -256,17 +283,21 @@ const TenantIntegrationsTab = ({ tenant }) => {
 
           <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400">
             <span>
-              Instagram:{' '}
-              {social?.isInstagramLinked ? 'Linked & Active' : 'Not Linked'}
+              Instagram:{" "}
+              {social?.isInstagramLinked ? "Linked & Active" : "Not Linked"}
             </span>
             {social?.id && (
-              <span className="font-mono text-[10px]">ID: {social.id.slice(0, 8)}...</span>
+              <span className="font-mono text-[10px]">
+                ID: {social.id.slice(0, 8)}...
+              </span>
             )}
           </div>
         </div>
 
         {/* 3. Zoho CRM & Desk */}
-        <div className={`${CARD_SHELL} flex flex-col justify-between space-y-3.5`}>
+        <div
+          className={`${CARD_SHELL} flex flex-col justify-between space-y-3.5`}
+        >
           <div className="space-y-3">
             <div className="flex items-center justify-between pb-2 border-b border-slate-100">
               <div className="flex items-center gap-2.5">
@@ -285,15 +316,15 @@ const TenantIntegrationsTab = ({ tenant }) => {
               <ToneBadge
                 tone={
                   isZohoActive
-                    ? zoho?.syncHealth === 'ERROR'
-                      ? 'rose'
-                      : zoho?.syncHealth === 'DEGRADED'
-                      ? 'amber'
-                      : 'emerald'
-                    : 'slate'
+                    ? zoho?.syncHealth === "ERROR"
+                      ? "rose"
+                      : zoho?.syncHealth === "DEGRADED"
+                        ? "amber"
+                        : "emerald"
+                    : "slate"
                 }
               >
-                {isZohoActive ? zoho?.syncHealth || 'HEALTHY' : 'DISCONNECTED'}
+                {isZohoActive ? zoho?.syncHealth || "HEALTHY" : "DISCONNECTED"}
               </ToneBadge>
             </div>
 
@@ -301,11 +332,14 @@ const TenantIntegrationsTab = ({ tenant }) => {
               <div className="grid grid-cols-2 gap-2 text-xs">
                 <div className={TILE_SHELL}>
                   <span className={LABEL_SHELL}>
-                    <FontAwesomeIcon icon={faBuilding} className="text-[10px]" />
+                    <FontAwesomeIcon
+                      icon={faBuilding}
+                      className="text-[10px]"
+                    />
                     Zoho Domain
                   </span>
                   <span className="font-semibold text-slate-800 mt-0.5 truncate">
-                    {zoho.zohoDomain || '—'}
+                    {zoho.zohoDomain || "—"}
                   </span>
                 </div>
 
@@ -315,7 +349,7 @@ const TenantIntegrationsTab = ({ tenant }) => {
                     Zoho Org ID
                   </span>
                   <span className="font-semibold text-slate-800 font-mono mt-0.5 truncate">
-                    {zoho.zohoOrgId || '—'}
+                    {zoho.zohoOrgId || "—"}
                   </span>
                 </div>
 
@@ -340,8 +374,8 @@ const TenantIntegrationsTab = ({ tenant }) => {
                   <span
                     className={`font-semibold mt-0.5 tnum ${
                       (zoho.errorCount || 0) > 0
-                        ? 'text-rose-600 font-bold'
-                        : 'text-slate-800'
+                        ? "text-rose-600 font-bold"
+                        : "text-slate-800"
                     }`}
                   >
                     {zoho.errorCount ?? 0} errors
@@ -357,17 +391,21 @@ const TenantIntegrationsTab = ({ tenant }) => {
 
           <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400">
             <span>
-              Connection:{' '}
-              {zoho?.isConnected ? 'Authorized via OAuth' : 'Not Connected'}
+              Connection:{" "}
+              {zoho?.isConnected ? "Authorized via OAuth" : "Not Connected"}
             </span>
             {zoho?.id && (
-              <span className="font-mono text-[10px]">ID: {zoho.id.slice(0, 8)}...</span>
+              <span className="font-mono text-[10px]">
+                ID: {zoho.id.slice(0, 8)}...
+              </span>
             )}
           </div>
         </div>
 
         {/* 4. Merchant Payment Gateway (Razorpay) */}
-        <div className={`${CARD_SHELL} flex flex-col justify-between space-y-3.5`}>
+        <div
+          className={`${CARD_SHELL} flex flex-col justify-between space-y-3.5`}
+        >
           <div className="space-y-3">
             <div className="flex items-center justify-between pb-2 border-b border-slate-100">
               <div className="flex items-center gap-2.5">
@@ -383,9 +421,9 @@ const TenantIntegrationsTab = ({ tenant }) => {
                   </span>
                 </div>
               </div>
-              <ToneBadge tone={isGatewayActive ? 'emerald' : 'slate'}>
+              <ToneBadge tone={isGatewayActive ? "emerald" : "slate"}>
                 {merchantGateway?.accountStatus ||
-                  (isGatewayActive ? 'ACTIVE' : 'NOT CONFIGURED')}
+                  (isGatewayActive ? "ACTIVE" : "NOT CONFIGURED")}
               </ToneBadge>
             </div>
 
@@ -393,33 +431,42 @@ const TenantIntegrationsTab = ({ tenant }) => {
               <div className="grid grid-cols-2 gap-2 text-xs">
                 <div className={TILE_SHELL}>
                   <span className={LABEL_SHELL}>
-                    <FontAwesomeIcon icon={faShieldAlt} className="text-[10px]" />
+                    <FontAwesomeIcon
+                      icon={faShieldAlt}
+                      className="text-[10px]"
+                    />
                     Auth Type / Keys
                   </span>
                   <span className="font-semibold text-slate-800 mt-0.5 truncate">
-                    {merchantGateway.authType || 'DIRECT_KEYS'} •{' '}
-                    {merchantGateway.hasKeys ? 'Keys Present' : 'No Keys'}
+                    {merchantGateway.authType || "DIRECT_KEYS"} •{" "}
+                    {merchantGateway.hasKeys ? "Keys Present" : "No Keys"}
                   </span>
                 </div>
 
                 <div className={TILE_SHELL}>
                   <span className={LABEL_SHELL}>
-                    <FontAwesomeIcon icon={faCheckCircle} className="text-[10px]" />
+                    <FontAwesomeIcon
+                      icon={faCheckCircle}
+                      className="text-[10px]"
+                    />
                     KYC Status
                   </span>
                   <span className="font-semibold text-slate-800 mt-0.5 truncate">
-                    {merchantGateway.kycStatus || 'NOT_SUBMITTED'}
+                    {merchantGateway.kycStatus || "NOT_SUBMITTED"}
                   </span>
                 </div>
 
                 <div className={TILE_SHELL}>
                   <span className={LABEL_SHELL}>
-                    <FontAwesomeIcon icon={faCreditCard} className="text-[10px]" />
+                    <FontAwesomeIcon
+                      icon={faCreditCard}
+                      className="text-[10px]"
+                    />
                     Payment Modes
                   </span>
                   <span className="font-semibold text-slate-800 mt-0.5 truncate">
-                    Online: {merchantGateway.enableOnlinePayment ? 'Yes' : 'No'} |
-                    COD: {merchantGateway.enableCod ? 'Yes' : 'No'}
+                    Online: {merchantGateway.enableOnlinePayment ? "Yes" : "No"}{" "}
+                    | COD: {merchantGateway.enableCod ? "Yes" : "No"}
                   </span>
                 </div>
 
@@ -429,7 +476,7 @@ const TenantIntegrationsTab = ({ tenant }) => {
                     Link Expiry / Currency
                   </span>
                   <span className="font-semibold text-slate-800 mt-0.5 truncate">
-                    {merchantGateway.defaultCurrency || 'INR'} (
+                    {merchantGateway.defaultCurrency || "INR"} (
                     {merchantGateway.paymentLinkExpiryMins ?? 15}m expiry)
                   </span>
                 </div>
@@ -443,8 +490,8 @@ const TenantIntegrationsTab = ({ tenant }) => {
 
           <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400">
             <span>
-              Auto-Confirm Orders:{' '}
-              {merchantGateway?.autoConfirmOnPayment ? 'Enabled' : 'Disabled'}
+              Auto-Confirm Orders:{" "}
+              {merchantGateway?.autoConfirmOnPayment ? "Enabled" : "Disabled"}
             </span>
             <span className="text-[10px]">Razorpay Gateway</span>
           </div>
@@ -458,7 +505,9 @@ const TenantIntegrationsTab = ({ tenant }) => {
           className="text-slate-400 shrink-0 text-sm"
         />
         <span>
-          Integrations are configured and authenticated directly by the tenant owner from their workspace settings. Superadmins have read-only visibility into connection health and configuration metadata.
+          Integrations are configured and authenticated directly by the tenant
+          owner from their workspace settings. Superadmins have read-only
+          visibility into connection health and configuration metadata.
         </span>
       </div>
     </div>

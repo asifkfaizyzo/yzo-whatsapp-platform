@@ -8,15 +8,15 @@ import {
   faUserSlash,
   faUsers,
 } from "@fortawesome/free-solid-svg-icons";
-import { ToneBadge } from "../../TenantBadges";
-import { formatDate, getRelativeTime } from "../../../tenant.constants";
-import { useTabFeedback } from "./useTabFeedback";
+import { ToneBadge } from "../../../../TenantBadges";
+import { formatDate, getRelativeTime } from "../../../../../tenant.constants";
+import { useTabFeedback } from "../../TenantDetailModal";
 import {
   deactivateUser,
   forceLogoutTenant,
   getTenantById,
   reactivateUser,
-} from "../../../../../api/tenants";
+} from "../../../../../../../api/tenants";
 
 // Prisma enum AvailabilityStatus: AVAILABLE | AWAY | OFFLINE.
 // ('ONLINE' is not a valid value — this was the old bug.)

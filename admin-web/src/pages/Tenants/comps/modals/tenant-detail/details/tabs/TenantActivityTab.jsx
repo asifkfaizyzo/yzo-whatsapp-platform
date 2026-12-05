@@ -1,6 +1,6 @@
 // admin-web/src/pages/Tenants/comps/modals/tabs/TenantActivityTab.jsx (do not remove this comment)
-import React, { useState, useEffect, useCallback } from 'react';
-import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
+import React, { useState, useEffect, useCallback } from "react";
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faHistory,
   faSearch,
@@ -19,29 +19,29 @@ import {
   faShieldAlt,
   faTag,
   faLaptopCode,
-} from '@fortawesome/free-solid-svg-icons';
-import { ToneBadge } from '../../TenantBadges';
-import { formatDateTime } from '../../../tenant.constants';
-import { useTabFeedback, TabFeedbackBanner } from './useTabFeedback';
-import { getTenantAuditLogs } from '../../../../../api/tenants';
+} from "@fortawesome/free-solid-svg-icons";
+import { ToneBadge } from '../../../../TenantBadges';
+import { formatDateTime } from '../../../../../tenant.constants';
+import { useTabFeedback, TabFeedbackBanner } from '../../TenantDetailModal';
+import { getTenantAuditLogs } from '../../../../../../../api/tenants';
 
 const CARD_SHELL =
-  'p-4 rounded-2xl bg-white border border-slate-200/80 shadow-[0_2px_8px_-3px_rgba(15,23,42,0.04)]';
+  "p-4 rounded-2xl bg-white border border-slate-200/80 shadow-[0_2px_8px_-3px_rgba(15,23,42,0.04)]";
 
 const MODULE_OPTIONS = [
-  { value: '', label: 'All Modules' },
-  { value: 'TENANTS', label: 'Tenants' },
-  { value: 'SUBSCRIPTIONS', label: 'Subscriptions' },
-  { value: 'AUTH', label: 'Authentication' },
-  { value: 'USERS', label: 'Team & Agents' },
-  { value: 'BILLING', label: 'Billing & Invoices' },
+  { value: "", label: "All Modules" },
+  { value: "TENANTS", label: "Tenants" },
+  { value: "SUBSCRIPTIONS", label: "Subscriptions" },
+  { value: "AUTH", label: "Authentication" },
+  { value: "USERS", label: "Team & Agents" },
+  { value: "BILLING", label: "Billing & Invoices" },
 ];
 
 const getActorIcon = (actorType) => {
   switch (actorType) {
-    case 'SUPERADMIN':
+    case "SUPERADMIN":
       return faUserShield;
-    case 'SYSTEM':
+    case "SYSTEM":
       return faRobot;
     default:
       return faUser;
@@ -50,44 +50,44 @@ const getActorIcon = (actorType) => {
 
 const getActorTone = (actorType) => {
   switch (actorType) {
-    case 'SUPERADMIN':
-      return 'blue';
-    case 'SYSTEM':
-      return 'slate';
-    case 'TENANT_OWNER':
-      return 'emerald';
+    case "SUPERADMIN":
+      return "blue";
+    case "SYSTEM":
+      return "slate";
+    case "TENANT_OWNER":
+      return "emerald";
     default:
-      return 'slate';
+      return "slate";
   }
 };
 
-const getActionTone = (action = '') => {
+const getActionTone = (action = "") => {
   if (
-    action.includes('BLOCKED') ||
-    action.includes('DELETED') ||
-    action.includes('REVOKED') ||
-    action.includes('CANCELLED') ||
-    action.includes('DEACTIVATED')
+    action.includes("BLOCKED") ||
+    action.includes("DELETED") ||
+    action.includes("REVOKED") ||
+    action.includes("CANCELLED") ||
+    action.includes("DEACTIVATED")
   ) {
-    return 'rose';
+    return "rose";
   }
   if (
-    action.includes('CREATED') ||
-    action.includes('ASSIGNED') ||
-    action.includes('UNBLOCKED') ||
-    action.includes('REACTIVATED') ||
-    action.includes('GRANTED')
+    action.includes("CREATED") ||
+    action.includes("ASSIGNED") ||
+    action.includes("UNBLOCKED") ||
+    action.includes("REACTIVATED") ||
+    action.includes("GRANTED")
   ) {
-    return 'emerald';
+    return "emerald";
   }
   if (
-    action.includes('UPDATED') ||
-    action.includes('EXTENDED') ||
-    action.includes('MIGRATED')
+    action.includes("UPDATED") ||
+    action.includes("EXTENDED") ||
+    action.includes("MIGRATED")
   ) {
-    return 'blue';
+    return "blue";
   }
-  return 'slate';
+  return "slate";
 };
 
 const TenantActivityTab = ({ tenant, notify }) => {
@@ -104,8 +104,8 @@ const TenantActivityTab = ({ tenant, notify }) => {
   const [error, setError] = useState(null);
 
   // Filters
-  const [search, setSearch] = useState('');
-  const [moduleFilter, setModuleFilter] = useState('');
+  const [search, setSearch] = useState("");
+  const [moduleFilter, setModuleFilter] = useState("");
   const [expandedLogId, setExpandedLogId] = useState(null);
 
   const fetchLogs = useCallback(
@@ -131,23 +131,23 @@ const TenantActivityTab = ({ tenant, notify }) => {
               page: pageToLoad,
               limit: 15,
               totalPages: 1,
-            }
+            },
           );
         } else {
-          setError(res?.message || 'Failed to fetch activity logs.');
+          setError(res?.message || "Failed to fetch activity logs.");
         }
       } catch (err) {
         const msg =
           err?.response?.data?.message ||
           err?.message ||
-          'Failed to load tenant audit logs.';
+          "Failed to load tenant audit logs.";
         setError(msg);
-        push('error', msg);
+        push("error", msg);
       } finally {
         setLoading(false);
       }
     },
-    [tenant?.id, search, moduleFilter, push]
+    [tenant?.id, search, moduleFilter, push],
   );
 
   useEffect(() => {
@@ -179,7 +179,8 @@ const TenantActivityTab = ({ tenant, notify }) => {
                 Tenant Audit &amp; Activity Timeline
               </h4>
               <p className="text-xs text-slate-500">
-                Immutable 90-day governance log of superadmin, owner, and system actions.
+                Immutable 90-day governance log of superadmin, owner, and system
+                actions.
               </p>
             </div>
           </div>
@@ -193,7 +194,7 @@ const TenantActivityTab = ({ tenant, notify }) => {
           >
             <FontAwesomeIcon
               icon={faSyncAlt}
-              className={`text-xs ${loading ? 'animate-spin' : ''}`}
+              className={`text-xs ${loading ? "animate-spin" : ""}`}
             />
             <span>Refresh</span>
           </button>
@@ -247,7 +248,10 @@ const TenantActivityTab = ({ tenant, notify }) => {
       {error && (
         <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs font-medium text-rose-700 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <FontAwesomeIcon icon={faExclamationTriangle} className="shrink-0" />
+            <FontAwesomeIcon
+              icon={faExclamationTriangle}
+              className="shrink-0"
+            />
             <span>{error}</span>
           </div>
           <button
@@ -272,12 +276,16 @@ const TenantActivityTab = ({ tenant, notify }) => {
           </div>
         ) : logs.length === 0 ? (
           <div className="py-12 text-center text-xs text-slate-400 flex flex-col items-center justify-center gap-2">
-            <FontAwesomeIcon icon={faHistory} className="text-2xl text-slate-300" />
+            <FontAwesomeIcon
+              icon={faHistory}
+              className="text-2xl text-slate-300"
+            />
             <span className="font-semibold text-slate-600">
               No audit logs recorded
             </span>
             <span className="text-[11px] text-slate-400 max-w-sm">
-              Actions performed on this tenant (plan changes, credentials, profile updates, account blocks) will appear here.
+              Actions performed on this tenant (plan changes, credentials,
+              profile updates, account blocks) will appear here.
             </span>
           </div>
         ) : (
@@ -286,7 +294,7 @@ const TenantActivityTab = ({ tenant, notify }) => {
               const isExpanded = expandedLogId === log.id;
               const hasMetadata =
                 log.metadata &&
-                typeof log.metadata === 'object' &&
+                typeof log.metadata === "object" &&
                 Object.keys(log.metadata).length > 0;
 
               return (
@@ -308,7 +316,10 @@ const TenantActivityTab = ({ tenant, notify }) => {
                           <ToneBadge tone={getActionTone(log.action)}>
                             {log.action}
                           </ToneBadge>
-                          <ToneBadge tone={getActorTone(log.actorType)} dot={false}>
+                          <ToneBadge
+                            tone={getActorTone(log.actorType)}
+                            dot={false}
+                          >
                             {log.actorName || log.actorType}
                           </ToneBadge>
                           {log.module && (
@@ -319,14 +330,17 @@ const TenantActivityTab = ({ tenant, notify }) => {
                         </div>
 
                         <p className="text-xs font-semibold text-slate-800 break-words pt-0.5">
-                          {log.description || 'Action performed.'}
+                          {log.description || "Action performed."}
                         </p>
                       </div>
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
                       <span className="text-[11px] font-medium text-slate-400 tnum flex items-center gap-1">
-                        <FontAwesomeIcon icon={faClock} className="text-[10px]" />
+                        <FontAwesomeIcon
+                          icon={faClock}
+                          className="text-[10px]"
+                        />
                         {formatDateTime(log.createdAt)}
                       </span>
 
@@ -335,7 +349,9 @@ const TenantActivityTab = ({ tenant, notify }) => {
                           type="button"
                           onClick={() => toggleExpand(log.id)}
                           className="w-6 h-6 rounded-lg bg-white border border-slate-200 text-slate-500 hover:text-slate-800 flex items-center justify-center text-[10px] transition-colors"
-                          title={isExpanded ? 'Collapse payload' : 'Expand payload'}
+                          title={
+                            isExpanded ? "Collapse payload" : "Expand payload"
+                          }
                         >
                           <FontAwesomeIcon
                             icon={isExpanded ? faChevronUp : faChevronDown}
@@ -349,7 +365,10 @@ const TenantActivityTab = ({ tenant, notify }) => {
                   {isExpanded && hasMetadata && (
                     <div className="pt-2 border-t border-slate-200/60 mt-2">
                       <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400 mb-1 flex items-center gap-1">
-                        <FontAwesomeIcon icon={faLaptopCode} className="text-[10px]" />
+                        <FontAwesomeIcon
+                          icon={faLaptopCode}
+                          className="text-[10px]"
+                        />
                         Event Metadata &amp; Diff
                       </div>
                       <pre className="p-2.5 rounded-lg bg-slate-900 text-slate-100 font-mono text-[11px] overflow-x-auto max-h-48 scrollbar-thin">
@@ -367,7 +386,8 @@ const TenantActivityTab = ({ tenant, notify }) => {
         {pagination.totalPages > 1 && (
           <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
             <span>
-              Showing Page {pagination.page} of {pagination.totalPages} ({pagination.total} total logs)
+              Showing Page {pagination.page} of {pagination.totalPages} (
+              {pagination.total} total logs)
             </span>
             <div className="flex items-center gap-1.5">
               <button
@@ -386,7 +406,10 @@ const TenantActivityTab = ({ tenant, notify }) => {
                 className="btn-secondary h-7 px-2.5 text-xs rounded-lg disabled:opacity-40"
               >
                 <span>Next</span>
-                <FontAwesomeIcon icon={faChevronRight} className="text-[10px]" />
+                <FontAwesomeIcon
+                  icon={faChevronRight}
+                  className="text-[10px]"
+                />
               </button>
             </div>
           </div>

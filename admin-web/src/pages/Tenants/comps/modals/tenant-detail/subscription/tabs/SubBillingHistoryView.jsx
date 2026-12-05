@@ -9,8 +9,8 @@ import {
   faRotateLeft,
   faHashtag,
 } from '@fortawesome/free-solid-svg-icons';
-import { ToneBadge } from '../../../TenantBadges';
-import { formatDate, formatDateTime } from '../../../../tenant.constants';
+import { ToneBadge } from '../../../../TenantBadges';
+import { formatDate, formatDateTime } from '../../../../../tenant.constants';
 
 const CARD_SHELL =
   'p-4 rounded-2xl bg-white border border-slate-200/80 shadow-[0_2px_8px_-3px_rgba(15,23,42,0.04)]';

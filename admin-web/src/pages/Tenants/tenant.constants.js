@@ -261,29 +261,47 @@ export const TENANT_MODES = {
 export const TENANT_MODE_META = {
   [TENANT_MODES.DETAILS]: {
     label: "Tenant Details",
+    shortLabel: "Details",
     icon: faBuilding,
   },
   [TENANT_MODES.BILLING]: {
     label: "Subscription & Billing",
+    shortLabel: "Billing",
     icon: faCreditCard,
   },
 };
 
+
 export const TENANT_MODE_TABS = {
   [TENANT_MODES.DETAILS]: [
-    { id: "overview", label: "Overview", icon: faChartPie },
-    { id: "team", label: "Team & Agents", icon: faUsers },
-    { id: "sessions", label: "Sessions & Security", icon: faUserShield },
-    { id: "integrations", label: "Integrations", icon: faPlug },
-    { id: "credentials", label: "Credentials", icon: faKey },
-    { id: "activity", label: "Activity", icon: faHistory },
+    { id: "overview", key: "overview", label: "Overview", icon: faChartPie },
+    { id: "team", key: "team", label: "Team & Agents", icon: faUsers },
+    { id: "sessions", key: "sessions", label: "Sessions & Security", icon: faUserShield },
+    { id: "integrations", key: "integrations", label: "Integrations", icon: faPlug },
+    { id: "credentials", key: "credentials", label: "Credentials", icon: faKey },
+    { id: "activity", key: "activity", label: "Activity", icon: faHistory },
   ],
   [TENANT_MODES.BILLING]: [
-    { id: "lifecycle", label: "Plan & Lifecycle", icon: faCalendar },
-    { id: "limits", label: "Limits & Overrides", icon: faSlidersH },
-    { id: "addons", label: "Add-Ons", icon: faPuzzlePiece },
-    { id: "history", label: "Billing History", icon: faFileInvoiceDollar },
+    { id: "lifecycle", key: "lifecycle", label: "Plan & Lifecycle", icon: faCalendar },
+    { id: "limits", key: "limits", label: "Limits & Overrides", icon: faSlidersH },
+    { id: "addons", key: "addons", label: "Add-Ons", icon: faPuzzlePiece },
+    { id: "history", key: "history", label: "Billing History", icon: faFileInvoiceDollar },
   ],
+};
+
+
+export const DETAIL_MODAL_TAB_TO_MODE = {
+  overview: TENANT_MODES.DETAILS,
+  team: TENANT_MODES.DETAILS,
+  sessions: TENANT_MODES.DETAILS,
+  integrations: TENANT_MODES.DETAILS,
+  credentials: TENANT_MODES.DETAILS,
+  activity: TENANT_MODES.DETAILS,
+  lifecycle: TENANT_MODES.BILLING,
+  limits: TENANT_MODES.BILLING,
+  addons: TENANT_MODES.BILLING,
+  history: TENANT_MODES.BILLING,
+  subscription: TENANT_MODES.BILLING,
 };
 
 // ---------------------------------------------------------------------------
