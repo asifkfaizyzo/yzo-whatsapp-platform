@@ -39,6 +39,17 @@ export const ToastProvider = ({ children }) => {
     return id;
   }, []);
 
+  React.useEffect(() => {
+    const handleGlobalToast = (e) => {
+      if (e?.detail) {
+        addToast(e.detail);
+      }
+    };
+    window.addEventListener('app-toast', handleGlobalToast);
+    return () => window.removeEventListener('app-toast', handleGlobalToast);
+  }, [addToast]);
+
+
   // Standard showToast(message, type, duration)
   const showToast = useCallback((messageOrObj, type = 'info', duration = 4000) => {
     if (typeof messageOrObj === 'object') {

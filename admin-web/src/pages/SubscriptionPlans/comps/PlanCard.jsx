@@ -17,6 +17,7 @@ import {
   faSliders,
   faCalendarDays,
   faPenToSquare,
+  faBoxesStacked,
 } from '@fortawesome/free-solid-svg-icons';
 import { PlanActionsMenu } from './PlanActionsMenu';
 import { formatRupees, formatIstDateTime, UNLIMITED_VALUE } from '../plans.constants';
@@ -401,6 +402,35 @@ export const PlanCard = ({
           </div>
         </div>
       </div>
+
+
+      {/* 2.5 Allowed Add-Ons Preview Strip */}
+      {Array.isArray(plan.allowedAddOns) && plan.allowedAddOns.length > 0 && (
+        <div className="mx-5 mt-2.5 px-3 py-1.5 rounded-xl bg-[#EBF2FE]/60 border border-[#BFDBFE]/60 flex items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <FontAwesomeIcon icon={faBoxesStacked} className="text-[12px] text-[#125FE2] shrink-0" />
+            <span className="text-[11px] font-bold text-[#1E40AF] shrink-0">
+              Allowed Add-Ons ({plan.allowedAddOns.length}):
+            </span>
+            <div className="flex items-center gap-1 overflow-hidden truncate">
+              {plan.allowedAddOns.slice(0, 2).map((addon) => (
+                <span
+                  key={addon.id || addon.name}
+                  className="px-1.5 py-0.2 rounded bg-white text-[10px] font-semibold text-[#125FE2] border border-[#BFDBFE] truncate"
+                >
+                  {addon.name}
+                </span>
+              ))}
+              {plan.allowedAddOns.length > 2 && (
+                <span className="text-[10px] font-bold text-[#1E40AF]">
+                  +{plan.allowedAddOns.length - 2} more
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
 
       {/* 3. Built-In 3-Tab Capability Inspector */}
       <div className="p-5 pt-3.5 flex-1 flex flex-col">

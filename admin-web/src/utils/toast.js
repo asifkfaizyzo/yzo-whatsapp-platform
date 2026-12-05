@@ -1,47 +1,39 @@
 // admin-web/src/utils/toast.js (do not remove this comment)
 
-import toast from "react-hot-toast";
-
-// ✅ Success — green check
-export const showSuccess = (message) => {
-  toast.success(message);
+const dispatchToast = (type, message, title) => {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent("app-toast", {
+        detail: { type, message, title },
+      })
+    );
+  }
 };
 
-// ⚠️ Error — red alert (stays longer)
-export const showError = (message = "Something went wrong") => {
-  toast.error(message);
+// Success notification
+export const showSuccess = (message, title) => {
+  dispatchToast("success", message, title);
 };
 
-// 🔔 Info / Notification — custom blue
-export const showInfo = (message) => {
-  toast(message, {
-    icon: "🔔",
-    style: {
-      background: "#EAF2FE",
-      color: "#125EF2",
-      border: "1px solid #CFE0FD",
-    },
-  });
+// Error notification
+export const showError = (message = "Something went wrong", title) => {
+  dispatchToast("error", message, title);
 };
 
-// ⚠️ Warning — amber
-export const showWarning = (message) => {
-  toast(message, {
-    icon: "⚠️",
-    style: {
-      background: "#FEF3C7",
-      color: "#92400E",
-      border: "1px solid #FDE68A",
-    },
-  });
+// Info notification
+export const showInfo = (message, title) => {
+  dispatchToast("info", message, title);
 };
 
-// 🗑️ Confirmation (destructive) — used for critical actions
+// Warning notification
+export const showWarning = (message, title) => {
+  dispatchToast("warning", message, title);
+};
+
+// Loading notification
 export const showLoading = (message = "Processing...") => {
-  return toast.loading(message);
+  dispatchToast("info", message);
 };
 
-// Dismiss a specific loading toast
-export const dismissToast = (toastId) => {
-  toast.dismiss(toastId);
-};
+// Dismiss toast helper
+export const dismissToast = () => {};

@@ -25,7 +25,11 @@ import { PlanCard } from "./comps/PlanCard";
 import { PlanRow } from "./comps/PlanRow";
 import { ReorderPlansModal } from "./comps/ReorderPlansModal";
 import { PlanFormModal } from "./modals/PlanFormModal";
+import { useAddOns } from "./hooks/useAddOns";
+import AddOnsCatalogModal from "./modals/AddOnsCatalogModal";
+import AddOnFormModal from "./modals/AddOnFormModal";
 import StyledSelect from "../../components/common/StyledSelect";
+import { faBoxesStacked } from "@fortawesome/free-solid-svg-icons";
 
 // StyledSelect renders its `icon` prop as <Icon size={15} className="..." />.
 // These adapters let it render FontAwesome icons without changing StyledSelect.
@@ -99,6 +103,35 @@ export const SubscriptionPlansPage = () => {
     closeArchiveModal,
     handleArchivePlan,
   } = usePlans();
+
+  // Add-Ons catalog hook
+  const {
+    addOns,
+    filteredAddOns,
+    metrics: addOnMetrics,
+    loading: addOnsLoading,
+    searchQuery: addOnSearch,
+    setSearchQuery: setAddOnSearch,
+    typeFilter: addOnTypeFilter,
+    setTypeFilter: setAddOnTypeFilter,
+    statusFilter: addOnStatusFilter,
+    setStatusFilter: setAddOnStatusFilter,
+    planFilter: addOnPlanFilter,
+    setPlanFilter: setAddOnPlanFilter,
+    isCatalogOpen: isAddOnCatalogOpen,
+    openCatalog: openAddOnCatalog,
+    closeCatalog: closeAddOnCatalog,
+    isFormOpen: isAddOnFormOpen,
+    openCreateModal: openCreateAddOnModal,
+    openEditModal: openEditAddOnModal,
+    closeFormModal: closeAddOnFormModal,
+    editingAddOn,
+    isSubmitting: isAddOnSubmitting,
+    actionLoadingId: addOnActionLoadingId,
+    handleSaveAddOn,
+    handleToggleStatus: handleToggleAddOnStatus,
+    handleDeleteAddOn,
+  } = useAddOns();
 
   const [archiveReason, setArchiveReason] = useState("");
   const [viewMode, setViewMode] = useState("grid"); // 'grid' | 'table'
@@ -242,6 +275,22 @@ export const SubscriptionPlansPage = () => {
               }`}
             />
             <span className="hidden sm:inline">Sync</span>
+          </button>
+
+          {/* Add-On Catalog Button */}
+          <button
+            type="button"
+            onClick={openAddOnCatalog}
+            className="inline-flex items-center gap-1.5 px-3.5 h-9 text-xs font-semibold text-[#125FE2] bg-[#EBF2FE] hover:bg-[#DBEAFE] border border-[#BFDBFE] rounded-lg transition-all shadow-2xs"
+            title="Browse and manage Add-Ons & Top-Up packs"
+          >
+            <FontAwesomeIcon icon={faBoxesStacked} className="text-[14px]" />
+            <span>Add-On Catalog</span>
+            {addOns.length > 0 && (
+              <span className="px-1.5 py-0.2 bg-[#125FE2] text-white rounded-full text-[10px] font-bold tabular-nums">
+                {addOns.length}
+              </span>
+            )}
           </button>
 
           {/* Wrapper span carries the tooltip because disabled buttons don't always show their own */}
@@ -568,6 +617,7 @@ export const SubscriptionPlansPage = () => {
         editingPlan={editingPlan}
         registry={registry}
         loading={actionLoading}
+        availableAddOns={addOns}
       />
 
       {/* Reorder Modal */}
@@ -639,7 +689,7 @@ export const SubscriptionPlansPage = () => {
         </div>
       )}
 
-      {/* Delete Confirmation Modal */}
+            {/* Delete Confirmation Modal */}
       {deletingPlan && (
         <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-[0_24px_60px_-15px_rgba(15,23,42,0.2)] border border-slate-200/80 space-y-4">
@@ -661,6 +711,7 @@ export const SubscriptionPlansPage = () => {
               </div>
             </div>
 
+
             {deletingPlan.activeSubscribers > 0 && (
               <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-800 text-xs font-medium leading-relaxed">
                 Warning: This plan has{" "}
@@ -669,6 +720,7 @@ export const SubscriptionPlansPage = () => {
                 instead.
               </div>
             )}
+
 
             <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
               <button
@@ -690,6 +742,40 @@ export const SubscriptionPlansPage = () => {
           </div>
         </div>
       )}
+
+      {/* Add-Ons Catalog Modal */}
+      <AddOnsCatalogModal
+        isOpen={isAddOnCatalogOpen}
+        onClose={closeAddOnCatalog}
+        addOns={addOns}
+        filteredAddOns={filteredAddOns}
+        metrics={addOnMetrics}
+        loading={addOnsLoading}
+        searchQuery={addOnSearch}
+        setSearchQuery={setAddOnSearch}
+        typeFilter={addOnTypeFilter}
+        setTypeFilter={setAddOnTypeFilter}
+        statusFilter={addOnStatusFilter}
+        setStatusFilter={setAddOnStatusFilter}
+        planFilter={addOnPlanFilter}
+        setPlanFilter={setAddOnPlanFilter}
+        availablePlans={plans}
+        onOpenCreate={openCreateAddOnModal}
+        onEdit={openEditAddOnModal}
+        onToggleStatus={handleToggleAddOnStatus}
+        onDelete={handleDeleteAddOn}
+        actionLoadingId={addOnActionLoadingId}
+      />
+
+      {/* Add-On Create / Edit Wizard Modal */}
+      <AddOnFormModal
+        isOpen={isAddOnFormOpen}
+        onClose={closeAddOnFormModal}
+        onSave={handleSaveAddOn}
+        editingAddOn={editingAddOn}
+        availablePlans={plans}
+        loading={isAddOnSubmitting}
+      />
     </div>
   );
 };

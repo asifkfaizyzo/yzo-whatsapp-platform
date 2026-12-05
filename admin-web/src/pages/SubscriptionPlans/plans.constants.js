@@ -154,4 +154,39 @@ export const DEFAULT_PLAN_FORM_VALUES = {
   hasTrial: false,
   trialDays: 14,
   entitlements: {},
+  allowedAddOnIds: [],
+};
+
+
+export const ADDON_TYPES = {
+  RECURRING: {
+    label: 'Recurring Add-On',
+    description: 'Renews periodically aligned with the base subscription plan',
+    badge: 'primary',
+  },
+  ONE_TIME: {
+    label: 'One-Time Top-Up',
+    description: 'Consumable balance / top-up quota with non-renewing one-off charge',
+    badge: 'secondary',
+  },
+};
+
+
+export const ADDON_CYCLES = {
+  MONTHLY: { label: 'Monthly (/mo)' },
+  QUARTERLY: { label: 'Quarterly (/quarter)' },
+  ANNUAL: { label: 'Annual (/year)' },
+  ONE_OFF: { label: 'One-Off' },
+};
+
+
+export const DEFAULT_ADDON_FORM_VALUES = {
+  name: '',
+  description: '',
+  type: 'RECURRING',
+  billingCycle: 'MONTHLY',
+  price: 0,
+  sortOrder: 0,
+  entitlements: {},
+  planIds: [],
 };

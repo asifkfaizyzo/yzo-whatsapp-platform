@@ -24,14 +24,16 @@ import {
   faTimes,
   faRotateLeft,
   faFolderOpen,
+  faBoxesStacked,
+  faInfoCircle,
 } from "@fortawesome/free-solid-svg-icons";
 import {
   UNLIMITED_VALUE,
   ENTITLEMENT_CATEGORIES,
   INTEGRATION_CATALOG,
   CHANNEL_CATALOG,
+  formatRupees,
 } from "../plans.constants";
-
 
 const CATEGORY_ICONS = {
   TEAM: faUsers,
@@ -45,8 +47,8 @@ const CATEGORY_ICONS = {
   CHANNELS: faShareNodes,
   INTEGRATIONS: faLayerGroup,
   FEATURES: faSliders,
+  ADDONS: faBoxesStacked,
 };
-
 
 const USAGE_META = {
   STATIC: {
@@ -66,23 +68,46 @@ const USAGE_META = {
   },
 };
 
+const formatPriceDisplay = (priceInPaise, cycle, type) => {
+  const formatted =
+    typeof formatRupees === "function"
+      ? formatRupees(priceInPaise)
+      : `₹${(Number(priceInPaise || 0) / 100).toLocaleString("en-IN")}`;
+
+  if (type === "ONE_TIME" || cycle === "ONE_OFF") {
+    return `${formatted} one-time`;
+  }
+  if (cycle === "MONTHLY") return `${formatted} / mo`;
+  if (cycle === "QUARTERLY") return `${formatted} / quarter`;
+  if (cycle === "ANNUAL") return `${formatted} / year`;
+  return formatted;
+};
 
 export const EntitlementEditor = ({
   entitlements = {},
   onChange,
+  allowedAddOnIds = [],
+  onAllowedAddOnsChange,
+  availableAddOns = [],
   registry,
   disabled = false,
 }) => {
   const registryEntitlements = registry?.entitlements || [];
-  const categoriesList =
+  const baseCategories =
     registry?.categories || Object.keys(ENTITLEMENT_CATEGORIES);
-
+  const categoriesList = useMemo(() => {
+    if (!baseCategories.includes("ADDONS")) {
+      return [...baseCategories, "ADDONS"];
+    }
+    return baseCategories;
+  }, [baseCategories]);
 
   const [activeCategory, setActiveCategory] = useState(
     categoriesList[0] || "TEAM",
   );
   const [searchQuery, setSearchQuery] = useState("");
 
+  const isAddonsCategory = !searchQuery && activeCategory === "ADDONS";
 
   const getEntitlementValue = (key, meta) => {
     if (entitlements[key] !== undefined && entitlements[key] !== null) {
@@ -98,7 +123,6 @@ export const EntitlementEditor = ({
     );
   };
 
-
   const isCapabilityEnabled = (item) => {
     const val = getEntitlementValue(item.key, item);
     if (item.type === "BOOLEAN") return Boolean(val);
@@ -108,7 +132,6 @@ export const EntitlementEditor = ({
     return false;
   };
 
-
   const handleEntitlementChange = (key, value) => {
     if (disabled) return;
     onChange({
@@ -116,7 +139,6 @@ export const EntitlementEditor = ({
       [key]: value,
     });
   };
-
 
   const handleResetCategoryDefaults = () => {
     if (disabled) return;
@@ -133,9 +155,15 @@ export const EntitlementEditor = ({
     onChange(updated);
   };
 
+  const handleToggleAddOn = (addonId) => {
+    const isSelected = allowedAddOnIds.includes(addonId);
+    const next = isSelected
+      ? allowedAddOnIds.filter((id) => id !== addonId)
+      : [...allowedAddOnIds, addonId];
+    onAllowedAddOnsChange?.(next);
+  };
 
   const isSearching = searchQuery.trim().length > 0;
-
 
   const currentCategoryEntitlements = useMemo(() => {
     if (isSearching) {
@@ -151,9 +179,7 @@ export const EntitlementEditor = ({
     return registryEntitlements.filter((e) => e.category === activeCategory);
   }, [registryEntitlements, activeCategory, searchQuery, isSearching]);
 
-
   const activeCategoryIcon = CATEGORY_ICONS[activeCategory] || faSliders;
-
 
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-3.5">
@@ -166,19 +192,18 @@ export const EntitlementEditor = ({
           <div>
             <span className="font-bold">Entitlement Quotas Locked:</span>{" "}
             <span className="text-amber-800">
-              Quotas and feature flags cannot be modified while this plan has
-              active subscribers or mandates. Duplicate this plan to create a
-              new version.
+              Base quotas and feature flags cannot be modified while this plan
+              has active subscribers or mandates. Allowed Add-Ons can still be
+              linked or unlinked at any time.
             </span>
           </div>
         </div>
       )}
 
-
       {/* Split-Pane Directory + Expanded Capability Inspector */}
       <div className="bg-white border border-slate-200/85 rounded-xl shadow-[0_1px_3px_rgba(15,23,42,0.03)] overflow-hidden flex flex-col md:flex-row flex-1 min-h-0">
         {/* LEFT PANE: Vertical Category Directory Sidebar */}
-        <div className="w-full md:w-56 lg:w-60 bg-[#F8FAFC] border-b md:border-b-0 md:border-r border-slate-200/85 flex flex-col shrink-0 min-h-0 ">
+        <div className="w-full md:w-56 lg:w-60 bg-[#F8FAFC] border-b md:border-b-0 md:border-r border-slate-200/85 flex flex-col shrink-0 min-h-0">
           {/* Quick Search Bar */}
           <div className="p-2.5 border-b border-slate-200/80">
             <div className="relative">
@@ -205,7 +230,6 @@ export const EntitlementEditor = ({
             </div>
           </div>
 
-
           {/* Directory Section Label */}
           <div className="px-3 pt-2.5 pb-1 flex items-center justify-between">
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
@@ -216,22 +240,25 @@ export const EntitlementEditor = ({
             </span>
           </div>
 
-
           {/* Vertical Folder List */}
-          <div className="p-2 space-y-0.5 flex-1 min-h-0 overflow-y-auto ">
+          <div className="p-2 space-y-0.5 flex-1 min-h-0 overflow-y-auto">
             {categoriesList.map((catKey) => {
-              const catMeta = ENTITLEMENT_CATEGORIES[catKey] || {
-                label: catKey,
-              };
+              const isAddonsFolder = catKey === "ADDONS";
+              const catMeta = isAddonsFolder
+                ? { label: "Allowed Add-Ons" }
+                : ENTITLEMENT_CATEGORIES[catKey] || { label: catKey };
               const catIcon = CATEGORY_ICONS[catKey] || faSliders;
               const isSelected = !isSearching && activeCategory === catKey;
 
-
-              const catItems = registryEntitlements.filter(
-                (e) => e.category === catKey,
-              );
-              const enabledCount = catItems.filter(isCapabilityEnabled).length;
-
+              const catItems = isAddonsFolder
+                ? []
+                : registryEntitlements.filter((e) => e.category === catKey);
+              const enabledCount = isAddonsFolder
+                ? allowedAddOnIds.length
+                : catItems.filter(isCapabilityEnabled).length;
+              const totalCount = isAddonsFolder
+                ? availableAddOns.length
+                : catItems.length;
 
               return (
                 <button
@@ -259,7 +286,6 @@ export const EntitlementEditor = ({
                     />
                   )}
 
-
                   <div className="relative z-10 flex items-center gap-2.5 min-w-0">
                     <div
                       className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-colors ${
@@ -275,7 +301,6 @@ export const EntitlementEditor = ({
                     </span>
                   </div>
 
-
                   <span
                     className={`relative z-10 px-1.5 py-0.5 rounded text-[10px] font-bold tabular-nums shrink-0 transition-colors ${
                       isSelected
@@ -284,16 +309,15 @@ export const EntitlementEditor = ({
                           ? "bg-[#125FE2]/10 text-[#125FE2]"
                           : "bg-slate-200/70 text-slate-500"
                     }`}
-                    title={`${enabledCount} of ${catItems.length} enabled`}
+                    title={`${enabledCount} of ${totalCount} enabled`}
                   >
-                    {enabledCount}/{catItems.length}
+                    {enabledCount}/{totalCount}
                   </span>
                 </button>
               );
             })}
           </div>
         </div>
-
 
         {/* RIGHT PANE: Expanded Capability Inspector */}
         <div className="flex-1 min-w-0 flex flex-col bg-white min-h-0">
@@ -307,48 +331,212 @@ export const EntitlementEditor = ({
                 />
               </div>
               <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider truncate">
-                    {isSearching
-                      ? `Search Results for "${searchQuery}"`
-                      : `${
-                          ENTITLEMENT_CATEGORIES[activeCategory]?.label ||
-                          activeCategory
-                        } Capabilities`}
-                  </h4>
-                  <span className="px-1.5 py-0.5 rounded-md bg-slate-200/70 text-slate-600 text-[10px] font-bold tabular-nums">
-                    {currentCategoryEntitlements.length}{" "}
-                    {currentCategoryEntitlements.length === 1
-                      ? "rule"
-                      : "rules"}
-                  </span>
-                </div>
+                <h4 className="text-xs font-bold text-slate-900 truncate">
+                  {isSearching
+                    ? `Search Results (${currentCategoryEntitlements.length})`
+                    : isAddonsCategory
+                      ? "Allowed Add-Ons"
+                      : ENTITLEMENT_CATEGORIES[activeCategory]?.label ||
+                        activeCategory}
+                </h4>
+                <p className="text-[11px] text-slate-500 truncate">
+                  {isSearching
+                    ? `Filtering capabilities across all folders for "${searchQuery}"`
+                    : isAddonsCategory
+                      ? "Select which catalog add-ons can be discovered and purchased on this plan"
+                      : ENTITLEMENT_CATEGORIES[activeCategory]?.description ||
+                        "Configure capability limits and feature flags"}
+                </p>
               </div>
             </div>
 
+            {/* Right Action Header */}
+            {!isSearching && !isAddonsCategory && !disabled && (
+              <button
+                type="button"
+                onClick={handleResetCategoryDefaults}
+                className="text-xs font-semibold text-slate-500 hover:text-slate-800 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200/80 hover:bg-slate-100 transition-all cursor-pointer"
+              >
+                <FontAwesomeIcon icon={faRotateLeft} className="text-[11px]" />
+                <span>Reset Defaults</span>
+              </button>
+            )}
 
-            {!disabled &&
-              !isSearching &&
-              currentCategoryEntitlements.length > 0 && (
-                <button
-                  type="button"
-                  onClick={handleResetCategoryDefaults}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-slate-500 hover:text-slate-800 hover:bg-slate-100 border border-transparent hover:border-slate-200/80 transition-all cursor-pointer shrink-0"
-                  title="Reset this folder to registry defaults"
-                >
-                  <FontAwesomeIcon icon={faRotateLeft} className="text-[12px]" />
-                  <span>Reset Defaults</span>
-                </button>
-              )}
+            {!isSearching && isAddonsCategory && availableAddOns.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const allSelected =
+                    allowedAddOnIds.length === availableAddOns.length;
+                  onAllowedAddOnsChange?.(
+                    allSelected ? [] : availableAddOns.map((a) => a.id),
+                  );
+                }}
+                className="text-xs font-bold text-[#125FE2] hover:text-[#1E40AF] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#125FE2]/20 bg-[#125FE2]/5 hover:bg-[#125FE2]/10 transition-all cursor-pointer"
+              >
+                <FontAwesomeIcon icon={faCheck} className="text-[11px]" />
+                <span>
+                  {allowedAddOnIds.length === availableAddOns.length
+                    ? "Clear All"
+                    : "Select All"}
+                </span>
+              </button>
+            )}
           </div>
 
+          {/* Inspector Content Body */}
+          <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-slate-100">
+            {isAddonsCategory ? (
+              /* ADDONS SECTION */
+              <div className="p-5 space-y-4">
+                <div className="bg-[#125FE2]/5 border border-[#125FE2]/15 rounded-xl p-3.5 flex items-start gap-2.5 text-xs text-slate-700">
+                  <FontAwesomeIcon
+                    icon={faInfoCircle}
+                    className="text-[#125FE2] text-sm mt-0.5 shrink-0"
+                  />
+                  <div>
+                    <span className="font-bold text-[#125FE2]">
+                      Add-On Linking Flexibility:
+                    </span>{" "}
+                    Tenants subscribed to this plan will only be permitted to
+                    discover and purchase the add-ons selected below. Add-on
+                    linking can be modified at any time, even on edit-locked
+                    plans.
+                  </div>
+                </div>
 
-          {/* Expanded Capability List */}
-          <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-slate-200/75 pb-6">
-            {currentCategoryEntitlements.length === 0 ? (
+                {availableAddOns.length === 0 ? (
+                  <div className="py-12 px-4 text-center flex flex-col items-center justify-center gap-2">
+                    <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center">
+                      <FontAwesomeIcon
+                        icon={faBoxesStacked}
+                        className="text-[18px]"
+                      />
+                    </div>
+                    <p className="text-xs font-bold text-slate-700">
+                      No Add-Ons in Catalog
+                    </p>
+                    <p className="text-[11px] text-slate-400 max-w-xs">
+                      Create add-on packs in the Add-On Catalog to link them to
+                      subscription plans.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {availableAddOns.map((addon) => {
+                      const isSelected = allowedAddOnIds.includes(addon.id);
+                      const isRecurring = addon.type === "RECURRING";
+
+                      return (
+                        <div
+                          key={addon.id}
+                          onClick={() => handleToggleAddOn(addon.id)}
+                          className={`p-3.5 rounded-xl border transition-all cursor-pointer select-none ${
+                            isSelected
+                              ? "bg-[#125FE2]/5 border-[#125FE2]/30 shadow-2xs"
+                              : "bg-white border-slate-200/80 hover:border-slate-300 hover:bg-slate-50/50"
+                          }`}
+                        >
+                          <div className="flex items-start gap-3">
+                            <div
+                              className={`w-4 h-4 rounded mt-0.5 flex items-center justify-center border transition-colors shrink-0 ${
+                                isSelected
+                                  ? "bg-[#125FE2] border-[#125FE2] text-white"
+                                  : "bg-white border-slate-300 text-transparent"
+                              }`}
+                            >
+                              <FontAwesomeIcon
+                                icon={faCheck}
+                                className="text-[10px]"
+                              />
+                            </div>
+
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="text-xs font-bold text-slate-900">
+                                    {addon.name}
+                                  </span>
+                                  <span
+                                    className={`text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.2 rounded border ${
+                                      isRecurring
+                                        ? "bg-[#125FE2]/10 text-[#125FE2] border-[#125FE2]/20"
+                                        : "bg-slate-100 text-slate-600 border-slate-200/80"
+                                    }`}
+                                  >
+                                    {isRecurring ? "Recurring" : "One-Time"}
+                                  </span>
+                                  {!addon.isActive && (
+                                    <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.2 rounded bg-slate-100 text-slate-500 border border-slate-200/80">
+                                      Inactive
+                                    </span>
+                                  )}
+                                </div>
+
+                                <span className="text-xs font-bold text-slate-900 tabular-nums">
+                                  {formatPriceDisplay(
+                                    addon.price,
+                                    addon.billingCycle,
+                                    addon.type,
+                                  )}
+                                </span>
+                              </div>
+
+                              {addon.description && (
+                                <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
+                                  {addon.description}
+                                </p>
+                              )}
+
+                              {addon.entitlements &&
+                                Object.keys(addon.entitlements).length > 0 && (
+                                  <div className="flex items-center gap-1.5 flex-wrap mt-2 pt-1 border-t border-slate-100">
+                                    <span className="text-[10px] font-semibold text-slate-400">
+                                      Grants:
+                                    </span>
+                                    {Object.entries(addon.entitlements).map(
+                                      ([k, v]) => {
+                                        const regMeta =
+                                          registryEntitlements.find(
+                                            (e) => e.key === k,
+                                          );
+                                        const label = regMeta?.label || k;
+                                        let deltaStr = `+${v} ${label}`;
+                                        if (typeof v === "boolean") {
+                                          deltaStr = v
+                                            ? `Unlock ${label}`
+                                            : `Lock ${label}`;
+                                        } else if (Array.isArray(v)) {
+                                          deltaStr = `+${v.length} ${label}`;
+                                        }
+                                        return (
+                                          <span
+                                            key={k}
+                                            className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200/80"
+                                          >
+                                            {deltaStr}
+                                          </span>
+                                        );
+                                      },
+                                    )}
+                                  </div>
+                                )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            ) : currentCategoryEntitlements.length === 0 ? (
+              /* EMPTY CAPABILITIES */
               <div className="py-16 px-4 text-center flex flex-col items-center justify-center gap-2">
                 <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center">
-                  <FontAwesomeIcon icon={faFolderOpen} className="text-[16px]" />
+                  <FontAwesomeIcon
+                    icon={faFolderOpen}
+                    className="text-[16px]"
+                  />
                 </div>
                 <p className="text-xs font-bold text-slate-600">
                   No matching capabilities found
@@ -360,6 +548,7 @@ export const EntitlementEditor = ({
                 </p>
               </div>
             ) : (
+              /* STANDARD ENTITLEMENTS LIST */
               currentCategoryEntitlements.map((item) => {
                 const val = getEntitlementValue(item.key, item);
                 const isUnlimited =
@@ -367,7 +556,6 @@ export const EntitlementEditor = ({
                 const isZeroBlocked = item.type === "INT" && Number(val) === 0;
                 const usageInfo = USAGE_META[item.usage];
                 const isArrayType = item.type === "STRING_ARRAY";
-
 
                 return (
                   <div
@@ -392,14 +580,12 @@ export const EntitlementEditor = ({
                             {item.label}
                           </span>
 
-
                           {isSearching && (
                             <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200/80">
                               {ENTITLEMENT_CATEGORIES[item.category]?.label ||
                                 item.category}
                             </span>
                           )}
-
 
                           {usageInfo && (
                             <span
@@ -410,25 +596,25 @@ export const EntitlementEditor = ({
                             </span>
                           )}
 
-
                           {item.implemented === false && (
                             <span
                               className="inline-flex items-center gap-0.5 text-[9px] font-bold bg-amber-50 text-amber-700 border border-amber-200/80 px-1.5 py-0.5 rounded uppercase tracking-wider"
                               title="Roadmap placeholder capability (not yet enforced in backend)"
                             >
-                              <FontAwesomeIcon icon={faWandMagicSparkles} className="text-[10px]" />
+                              <FontAwesomeIcon
+                                icon={faWandMagicSparkles}
+                                className="text-[10px]"
+                              />
                               Roadmap
                             </span>
                           )}
                         </div>
-
 
                         {item.description && (
                           <p className="text-[11px] text-slate-500 leading-relaxed">
                             {item.description}
                           </p>
                         )}
-
 
                         <div className="flex items-center gap-2 pt-0.5 text-[10px] text-slate-400 font-medium">
                           <code className="font-mono text-[10px] text-slate-500 bg-slate-100 px-1.5 py-0.2 rounded">
@@ -449,17 +635,18 @@ export const EntitlementEditor = ({
                         </div>
                       </div>
 
-
-                      {/* Right Column / Bottom Tray: Value Controls */}
+                      {/* Right Column / Value Controls */}
                       <div className="shrink-0">
                         {/* 1. INT QUOTA CONTROLS */}
                         {item.type === "INT" && (
                           <div className="flex items-center gap-1.5 flex-wrap sm:flex-nowrap">
-                            {/* Numeric Input or Unlimited Readout */}
                             <div className="relative w-36 sm:w-40">
                               {isUnlimited ? (
                                 <div className="w-full h-8 px-3 bg-[#125FE2]/8 border border-[#125FE2]/25 rounded-lg text-xs font-bold text-[#125FE2] flex items-center gap-1.5">
-                                  <FontAwesomeIcon icon={faInfinity} className="text-[14px] shrink-0" />
+                                  <FontAwesomeIcon
+                                    icon={faInfinity}
+                                    className="text-[14px] shrink-0"
+                                  />
                                   <span>Unlimited</span>
                                 </div>
                               ) : (
@@ -505,7 +692,6 @@ export const EntitlementEditor = ({
                               )}
                             </div>
 
-
                             {/* Quick Block (0) Button */}
                             <button
                               type="button"
@@ -531,10 +717,12 @@ export const EntitlementEditor = ({
                                   : "cursor-pointer"
                               }`}
                             >
-                              <FontAwesomeIcon icon={faBan} className="text-[12px]" />
+                              <FontAwesomeIcon
+                                icon={faBan}
+                                className="text-[12px]"
+                              />
                               <span>Block</span>
                             </button>
-
 
                             {/* Unlimited (-1) Pill Button */}
                             <button
@@ -561,12 +749,14 @@ export const EntitlementEditor = ({
                                   : "cursor-pointer"
                               }`}
                             >
-                              <FontAwesomeIcon icon={faInfinity} className="text-[14px]" />
+                              <FontAwesomeIcon
+                                icon={faInfinity}
+                                className="text-[14px]"
+                              />
                               <span>Unlimited</span>
                             </button>
                           </div>
                         )}
-
 
                         {/* 2. BOOLEAN SEGMENTED SWITCH */}
                         {item.type === "BOOLEAN" && (
@@ -587,7 +777,10 @@ export const EntitlementEditor = ({
                                   : "cursor-pointer"
                               }`}
                             >
-                              <FontAwesomeIcon icon={faLock} className="text-[12px]" />
+                              <FontAwesomeIcon
+                                icon={faLock}
+                                className="text-[12px]"
+                              />
                               <span>Locked</span>
                             </button>
                             <button
@@ -606,12 +799,14 @@ export const EntitlementEditor = ({
                                   : "cursor-pointer"
                               }`}
                             >
-                              <FontAwesomeIcon icon={faUnlock} className="text-[12px]" />
+                              <FontAwesomeIcon
+                                icon={faUnlock}
+                                className="text-[12px]"
+                              />
                               <span>Unlocked</span>
                             </button>
                           </div>
                         )}
-
 
                         {/* 3. STRING_ARRAY CATALOG WHITELIST */}
                         {item.type === "STRING_ARRAY" &&
@@ -627,7 +822,6 @@ export const EntitlementEditor = ({
                               catalogOptions.every((opt) =>
                                 currentArray.includes(opt),
                               );
-
 
                             return (
                               <div className="bg-[#F8FAFC] border border-slate-200/80 rounded-xl p-3 space-y-2.5">
@@ -654,12 +848,10 @@ export const EntitlementEditor = ({
                                   )}
                                 </div>
 
-
                                 <div className="flex flex-wrap gap-1.5">
                                   {catalogOptions.map((option) => {
                                     const isSelected =
                                       currentArray.includes(option);
-
 
                                     return (
                                       <button
@@ -694,7 +886,10 @@ export const EntitlementEditor = ({
                                               : "bg-slate-100 border-slate-300 text-transparent"
                                           }`}
                                         >
-                                          <FontAwesomeIcon icon={faCheck} className="text-[10px]" />
+                                          <FontAwesomeIcon
+                                            icon={faCheck}
+                                            className="text-[10px]"
+                                          />
                                         </div>
                                         <span>{option.replace(/_/g, " ")}</span>
                                       </button>
@@ -716,6 +911,5 @@ export const EntitlementEditor = ({
     </div>
   );
 };
-
 
 export default EntitlementEditor;

@@ -85,6 +85,7 @@ export const PlanFormModal = ({
   editingPlan,
   registry,
   loading,
+  availableAddOns = [],
 }) => {
   const [formData, setFormData] = useState(DEFAULT_PLAN_FORM_VALUES);
   const [errors, setErrors] = useState({});
@@ -190,6 +191,11 @@ export const PlanFormModal = ({
         entitlements: editingPlan.entitlements
           ? { ...editingPlan.entitlements }
           : {},
+        allowedAddOnIds: Array.isArray(editingPlan.allowedAddOns)
+          ? editingPlan.allowedAddOns.map((a) => (typeof a === 'string' ? a : a.id || a.addOnId))
+          : Array.isArray(editingPlan.allowedAddOnIds)
+          ? [...editingPlan.allowedAddOnIds]
+          : [],
       });
       setOfferExpiredNote(offerExpired);
     } else {
@@ -1039,6 +1045,11 @@ export const PlanFormModal = ({
                 onChange={(updated) =>
                   handleInputChange('entitlements', updated)
                 }
+                allowedAddOnIds={formData.allowedAddOnIds || []}
+                onAllowedAddOnsChange={(ids) =>
+                  handleInputChange('allowedAddOnIds', ids)
+                }
+                availableAddOns={availableAddOns}
                 registry={registry}
                 disabled={editLocked}
               />
