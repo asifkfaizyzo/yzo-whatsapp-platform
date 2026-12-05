@@ -28,10 +28,19 @@ import {
   fulfillPayment,
   topUpProblem,
 } from "../../../lib/fulfillment/fulfillment.service.js";
-import { extractAddOnUnits, addCycleDuration } from "../../../lib/billingPeriod.js";
-import { ENTITLEMENT_REGISTRY, getDefaultEntitlements } from "../../../lib/entitlements/registry.js";
+import {
+  extractAddOnUnits,
+  addCycleDuration,
+} from "../../../lib/billingPeriod.js";
+import {
+  ENTITLEMENT_REGISTRY,
+  getDefaultEntitlements,
+} from "../../../lib/entitlements/registry.js";
 import { resolveAllEntitlements } from "../../../lib/entitlements/entitlement.service.js";
-import { getUsageSummary, grantCredits } from "../../../lib/entitlements/usage.service.js";
+import {
+  getUsageSummary,
+  grantCredits,
+} from "../../../lib/entitlements/usage.service.js";
 import { kickCancelWorker } from "../../../lib/razorpayCancel.service.js";
 import {
   sendStatusUpdateEmail,
@@ -39,8 +48,10 @@ import {
   sendSubscriptionBlockedEmail,
   sendSubscriptionUnblockedEmail,
 } from "../../email/index.js";
-import { subscriptionStateWhere, expiringWhere } from "../tenant/sradmin.tenant.service.js";
-
+import {
+  subscriptionStateWhere,
+  expiringWhere,
+} from "../tenant/sradmin.tenant.service.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -48,19 +59,21 @@ import { subscriptionStateWhere, expiringWhere } from "../tenant/sradmin.tenant.
 const DAY_MS = 86_400_000;
 const addDays = (date, n) => new Date(new Date(date).getTime() + n * DAY_MS);
 
-
 const fmtDate = (d) =>
   d
-    ? new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
+    ? new Date(d).toLocaleDateString("en-IN", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+      })
     : null;
-
 
 const notFound = (what = "Tenant") =>
   AuthError.fromCode(ACCESS_CODES.NOT_FOUND, `${what} not found`);
-const conflict = (code, message, details = null) => new AuthError(message, 409, code, details);
+const conflict = (code, message, details = null) =>
+  new AuthError(message, 409, code, details);
 const invalid = (message, details = null) =>
   new AuthError(message, 422, ACCESS_CODES.INVALID_ARGUMENT, details);
-
 
 const TENANT_SELECT = {
   id: true,
@@ -71,7 +84,6 @@ const TENANT_SELECT = {
   deletedAt: true,
 };
 
-
 const PLAN_SELECT = {
   id: true,
   name: true,
@@ -81,7 +93,6 @@ const PLAN_SELECT = {
   quarterlyPrice: true,
   annualPrice: true,
 };
-
 
 // Explicit allow-list: merchant gateway secrets on this row are never selected.
 const SUB_CORE = {
@@ -108,7 +119,11 @@ const SUB_CORE = {
   updatedAt: true,
 };
 const PLAN_BRIEF = { select: { id: true, name: true, planType: true } };
-const SUB_WITH_PLAN = { ...SUB_CORE, plan: PLAN_BRIEF, pendingPlan: PLAN_BRIEF };
+const SUB_WITH_PLAN = {
+  ...SUB_CORE,
+  plan: PLAN_BRIEF,
+  pendingPlan: PLAN_BRIEF,
+};
 const SUB_DETAIL = {
   ...SUB_WITH_PLAN,
   planActivatedAt: true,
@@ -122,7 +137,6 @@ const SUB_DETAIL = {
   createdAt: true,
 };
 
-
 const audit = (actor, meta, tenant, action, description, metadata = {}) =>
   logAdminAction(actor, meta, {
     action,
@@ -135,27 +149,28 @@ const audit = (actor, meta, tenant, action, description, metadata = {}) =>
     metadata,
   });
 
-
 // Emails are queued and non-throwing; this also guards against template errors.
 const notify = async (fn, to, payload) => {
   if (!to) return;
   try {
     await fn(to, payload);
   } catch (err) {
-    logger.warn("[sradmin.subscriptions] email failed", { error: err?.message });
+    logger.warn("[sradmin.subscriptions] email failed", {
+      error: err?.message,
+    });
   }
 };
-
 
 const kick = (flag) => {
   if (!flag) return;
   try {
     kickCancelWorker();
   } catch (err) {
-    logger.warn("[sradmin.subscriptions] could not kick cancel worker", { error: err?.message });
+    logger.warn("[sradmin.subscriptions] could not kick cancel worker", {
+      error: err?.message,
+    });
   }
 };
-
 
 const diffObjects = (before = {}, after = {}) => {
   const out = {};
@@ -167,15 +182,17 @@ const diffObjects = (before = {}, after = {}) => {
   return out;
 };
 
-
 // Locks the tenant row first, then returns it. Subscription locks always come second.
 async function loadTenant(tx, tenantId) {
   await lockTenant(tx, tenantId);
-  const tenant = await tx.tenant.findUnique({ where: { id: tenantId }, select: TENANT_SELECT });
-  if (!tenant || tenant.deletedAt || tenant.accountStatus === ACCOUNT.DELETED) throw notFound();
+  const tenant = await tx.tenant.findUnique({
+    where: { id: tenantId },
+    select: TENANT_SELECT,
+  });
+  if (!tenant || tenant.deletedAt || tenant.accountStatus === ACCOUNT.DELETED)
+    throw notFound();
   return tenant;
 }
-
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Shaping
@@ -195,12 +212,18 @@ function shapeSubscription(sub, now) {
     moneyReceived: sub?.moneyReceived ?? false,
     periodStart: sub?.planPeriodStart ?? null,
     periodEnd: sub?.planPeriodEnd ?? null,
-    noExpiry: s.subscriptionStatus === SUBSCRIPTION.ACTIVE && !sub?.planPeriodEnd,
+    noExpiry:
+      s.subscriptionStatus === SUBSCRIPTION.ACTIVE && !sub?.planPeriodEnd,
     graceEndsAt: sub?.graceEndsAt ?? null,
     // Whole days past the period end while in grace (the "days at stake" for a late payer).
     graceDaysOverdue:
       eff.inGrace && sub?.planPeriodEnd
-        ? Math.max(0, Math.ceil((now.getTime() - new Date(sub.planPeriodEnd).getTime()) / DAY_MS))
+        ? Math.max(
+            0,
+            Math.ceil(
+              (now.getTime() - new Date(sub.planPeriodEnd).getTime()) / DAY_MS,
+            ),
+          )
         : 0,
     graceDaysOverride: sub?.gracePeriodDays ?? null,
     cancelRequestedAt: sub?.cancelRequestedAt ?? null,
@@ -230,7 +253,6 @@ function shapeSubscription(sub, now) {
   };
 }
 
-
 async function loadSummary(tenantId, now = new Date()) {
   const sub = await prisma.tenantSubscription.findUnique({
     where: { tenantId },
@@ -239,25 +261,28 @@ async function loadSummary(tenantId, now = new Date()) {
   return shapeSubscription(sub, now);
 }
 
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Reads
 // ─────────────────────────────────────────────────────────────────────────────
 export const listSubscriptionsService = async (q) => {
   const now = new Date();
 
-
   // The B4 helpers are written from the Tenant side, so they sit under `tenant`.
   const tenantAnd = [{ accountStatus: { not: ACCOUNT.DELETED } }]; // [D27]
-  if (q.subscription) tenantAnd.push(subscriptionStateWhere(q.subscription, now));
-  if (q.expiringWithinDays) tenantAnd.push(expiringWhere(q.expiringWithinDays, now));
+  if (q.subscription)
+    tenantAnd.push(subscriptionStateWhere(q.subscription, now));
+  if (q.expiringWithinDays)
+    tenantAnd.push(expiringWhere(q.expiringWithinDays, now));
   if (q.search) {
     const contains = { contains: q.search, mode: "insensitive" };
     tenantAnd.push({
-      OR: [{ tenantName: contains }, { email: contains }, { username: contains }],
+      OR: [
+        { tenantName: contains },
+        { email: contains },
+        { username: contains },
+      ],
     });
   }
-
 
   const where = {
     tenant: { AND: tenantAnd },
@@ -265,12 +290,10 @@ export const listSubscriptionsService = async (q) => {
     ...(q.planSource && { planSource: q.planSource }),
   };
 
-
   const orderBy =
     q.sortBy === "planPeriodEnd"
       ? { planPeriodEnd: { sort: q.sortOrder, nulls: "last" } }
       : { updatedAt: q.sortOrder };
-
 
   const [rows, total] = await prisma.$transaction([
     prisma.tenantSubscription.findMany({
@@ -295,14 +318,12 @@ export const listSubscriptionsService = async (q) => {
     prisma.tenantSubscription.count({ where }),
   ]);
 
-
   const items = rows.map((row) => ({
     tenant: row.tenant,
     subscription: shapeSubscription(row, now),
     hasCustomLimits: Object.keys(row.customLimitsOverride ?? {}).length > 0,
     updatedAt: row.updatedAt,
   }));
-
 
   return {
     items,
@@ -314,7 +335,6 @@ export const listSubscriptionsService = async (q) => {
     },
   };
 };
-
 
 export const getSubscriptionDetailService = async (tenantId) => {
   const now = new Date();
@@ -332,9 +352,11 @@ export const getSubscriptionDetailService = async (tenantId) => {
   });
   if (!tenant) throw notFound();
 
-
-    const [sub, addOns, payments, invoices, settings] = await Promise.all([
-    prisma.tenantSubscription.findUnique({ where: { tenantId }, select: SUB_DETAIL }),
+  const [sub, addOns, payments, invoices, settings] = await Promise.all([
+    prisma.tenantSubscription.findUnique({
+      where: { tenantId },
+      select: SUB_DETAIL,
+    }),
     prisma.tenantAddOn.findMany({
       where: { tenantId },
       orderBy: { createdAt: "desc" },
@@ -397,43 +419,79 @@ export const getSubscriptionDetailService = async (tenantId) => {
     getAccessSettings({ db: prisma }),
   ]);
 
-
-
   // The detail view must survive an engine hiccup.
+  // Superadmin can view and grant all active catalog add-ons, with plan compatibility flagged.
   const [entitlements, usage, availableAddOns] = await Promise.all([
     resolveAllEntitlements(tenantId).catch((e) => {
-      logger.warn("[sradmin.subscriptions] resolveAllEntitlements failed", { error: e?.message });
+      logger.warn("[sradmin.subscriptions] resolveAllEntitlements failed", {
+        error: e?.message,
+      });
       return null;
     }),
     getUsageSummary(tenantId).catch((e) => {
-      logger.warn("[sradmin.subscriptions] getUsageSummary failed", { error: e?.message });
+      logger.warn("[sradmin.subscriptions] getUsageSummary failed", {
+        error: e?.message,
+      });
       return null;
     }),
-    sub?.planId
-      ? prisma.planAddOn.findMany({
-          where: {
-            isActive: true,
-            plans: { some: { id: sub.planId } },
+    prisma.planAddOn
+      .findMany({
+        where: { isActive: true },
+        select: {
+          id: true,
+          name: true,
+          key: true,
+          type: true,
+          billingCycle: true,
+          price: true,
+          entitlementKey: true,
+          entitlementValue: true,
+          plans: {
+            select: { id: true, name: true },
           },
-          select: {
-            id: true,
-            name: true,
-            key: true,
-            type: true,
-            billingCycle: true,
-            price: true,
-            entitlementKey: true,
-            entitlementValue: true,
-          },
-          orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
-        }).catch((e) => {
-          logger.warn("[sradmin.subscriptions] availableAddOns query failed", { error: e?.message });
-          return [];
-        })
-      : Promise.resolve([]),
+        },
+        orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+      })
+      .catch((e) => {
+        logger.warn("[sradmin.subscriptions] availableAddOns query failed", {
+          error: e?.message,
+        });
+        return [];
+      }),
   ]);
 
+  const shapedAvailableAddOns = (availableAddOns || []).map((addon) => {
+    const meta = ENTITLEMENT_REGISTRY[addon.entitlementKey] || {};
+    const isAllowedForPlan = Boolean(
+      sub?.planId && addon.plans?.some((p) => p.id === sub.planId),
+    );
+    return {
+      ...addon,
+      entitlementLabel: meta.label || addon.name,
+      entitlementUnit: meta.unit || "",
+      isAllowedForPlan,
+    };
+  });
 
+  const shapedActiveAddOns = (addOns || []).map((row) => {
+    const meta = row.addOn
+      ? ENTITLEMENT_REGISTRY[row.addOn.entitlementKey] || {}
+      : {};
+    const isAllowedForPlan = Boolean(
+      sub?.planId && row.addOn?.plans?.some((p) => p.id === sub.planId),
+    );
+    return {
+      ...row,
+      addOn: row.addOn
+        ? {
+            ...row.addOn,
+            entitlementLabel: meta.label || row.addOn.name,
+            entitlementUnit: meta.unit || "",
+            isAllowedForPlan,
+          }
+        : null,
+    };
+  });
 
   const subscription = {
     ...shapeSubscription(sub, now),
@@ -447,14 +505,12 @@ export const getSubscriptionDetailService = async (tenantId) => {
     blockedBy: sub?.subscriptionBlockedBy ?? null,
   };
 
-
-
   return {
     tenant,
     subscription,
     effectiveGraceDays: sub?.gracePeriodDays ?? settings.defaultGraceDays,
-    addOns,
-    availableAddOnsForPlan: availableAddOns || [],
+    addOns: shapedActiveAddOns,
+    availableAddOnsForPlan: shapedAvailableAddOns,
     entitlements,
     usage,
     recentPayments: payments,
@@ -462,13 +518,15 @@ export const getSubscriptionDetailService = async (tenantId) => {
   };
 };
 
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Assign plan (§3.3)
 // ─────────────────────────────────────────────────────────────────────────────
 function assertAssignableTenant(tenant) {
   if (tenant.accountStatus === ACCOUNT.BLOCKED) {
-    throw conflict("ACCOUNT_BLOCKED", "This account is blocked. Unblock it before assigning a plan.");
+    throw conflict(
+      "ACCOUNT_BLOCKED",
+      "This account is blocked. Unblock it before assigning a plan.",
+    );
   }
   if (tenant.onboardingStatus === "PENDING") {
     throw conflict(
@@ -477,7 +535,6 @@ function assertAssignableTenant(tenant) {
     );
   }
 }
-
 
 // A blocked subscription must be unblocked by an admin before any plan is assigned to it.
 function assertSubscriptionAssignable(storedStatus) {
@@ -489,19 +546,19 @@ function assertSubscriptionAssignable(storedStatus) {
   }
 }
 
-
-
 const CYCLE_PRICE_FIELD = {
   MONTHLY: "monthlyPrice",
   QUARTERLY: "quarterlyPrice",
   ANNUAL: "annualPrice",
 };
 
-
 function assertAssignablePlan(plan, cycle, currentPlanId = null) {
   if (!plan) throw notFound("Plan");
   if (plan.status === "ARCHIVED") {
-    throw conflict("PLAN_NOT_ASSIGNABLE", `Plan "${plan.name}" is archived and cannot be assigned.`);
+    throw conflict(
+      "PLAN_NOT_ASSIGNABLE",
+      `Plan "${plan.name}" is archived and cannot be assigned.`,
+    );
   }
   // A deprecated plan is assignable only to a tenant already on it (offline renewal of a grandfathered tenant).
   if (plan.status === "INACTIVE" && plan.id !== currentPlanId) {
@@ -513,19 +570,26 @@ function assertAssignablePlan(plan, cycle, currentPlanId = null) {
   // CUSTOM plans are reusable templates: any tenant may be assigned one by a SuperAdmin.
   const price = plan[CYCLE_PRICE_FIELD[cycle]];
   if (cycle !== "MONTHLY" && !(price > 0)) {
-    throw invalid(`Plan "${plan.name}" has no ${cycle.toLowerCase()} price. Choose a cycle it offers.`);
+    throw invalid(
+      `Plan "${plan.name}" has no ${cycle.toLowerCase()} price. Choose a cycle it offers.`,
+    );
   }
 }
-
 
 // "Deduct grace days": only when the tenant is in grace right now. Otherwise the typed date stands.
 async function graceDeduction(db, tenantId, end, now) {
   if (!end) {
-    throw invalid("Deducting grace days needs an end date. Choose a date, or forgive the days.");
+    throw invalid(
+      "Deducting grace days needs an end date. Choose a date, or forgive the days.",
+    );
   }
   const sub = await db.tenantSubscription.findUnique({
     where: { tenantId },
-    select: { subscriptionStatus: true, planPeriodEnd: true, graceEndsAt: true },
+    select: {
+      subscriptionStatus: true,
+      planPeriodEnd: true,
+      graceEndsAt: true,
+    },
   });
   const oldEnd = sub?.planPeriodEnd ? new Date(sub.planPeriodEnd) : null;
   const inGrace =
@@ -548,9 +612,11 @@ async function graceDeduction(db, tenantId, end, now) {
 
 const cancelIntent = (intentId) =>
   prisma.subscriptionIntent
-    .updateMany({ where: { id: intentId, status: "PENDING" }, data: { status: "CANCELLED" } })
+    .updateMany({
+      where: { id: intentId, status: "PENDING" },
+      data: { status: "CANCELLED" },
+    })
     .catch(() => {});
-
 
 const ASSIGNMENT_MODE = {
   COMPLIMENTARY: "COMPLIMENTARY",
@@ -567,8 +633,6 @@ const CLEAR_PENDING = {
 
 // Default period length comes from addCycleDuration (lib/billingPeriod.js): UTC, month-end clamping.
 
-
-
 // Mode 3: stage the plan. The live subscription, onboarding status and money state stay untouched.
 async function stagePlanForOnlinePayment(tenantId, input, actor, meta, now) {
   const cycle = input.billingCycle;
@@ -577,7 +641,10 @@ async function stagePlanForOnlinePayment(tenantId, input, actor, meta, now) {
     const tenant = await loadTenant(tx, tenantId);
     assertAssignableTenant(tenant);
     // The row must exist before it is locked, so the lock and the reads below see it.
-    await tx.tenantSubscription.createMany({ data: [{ tenantId }], skipDuplicates: true });
+    await tx.tenantSubscription.createMany({
+      data: [{ tenantId }],
+      skipDuplicates: true,
+    });
     await lockSubscription(tx, tenantId);
 
     const plan = await tx.subscriptionPlan.findUnique({
@@ -604,7 +671,9 @@ async function stagePlanForOnlinePayment(tenantId, input, actor, meta, now) {
       );
     }
     if (!(plan[CYCLE_PRICE_FIELD[cycle]] > 0)) {
-      throw invalid(`Plan "${plan.name}" has no ${cycle.toLowerCase()} price, so there is nothing to pay online.`);
+      throw invalid(
+        `Plan "${plan.name}" has no ${cycle.toLowerCase()} price, so there is nothing to pay online.`,
+      );
     }
     assertSubscriptionAssignable(cur?.subscriptionStatus);
 
@@ -620,7 +689,6 @@ async function stagePlanForOnlinePayment(tenantId, input, actor, meta, now) {
   });
 
   const { tenant, plan, cur } = out;
-
 
   const warnings = [];
   if (["ENABLED", "PAUSED"].includes(cur?.autopayStatus)) {
@@ -672,7 +740,11 @@ export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
   }
 
   // Modes 1 and 2 activate now. Admin override beats noExpiry; with neither, default from the cycle.
-  const periodEndSource = input.noExpiry ? "NO_EXPIRY" : input.periodEnd ? "MANUAL" : "CYCLE_DEFAULT";
+  const periodEndSource = input.noExpiry
+    ? "NO_EXPIRY"
+    : input.periodEnd
+      ? "MANUAL"
+      : "CYCLE_DEFAULT";
   let periodEnd = input.noExpiry
     ? null
     : input.periodEnd
@@ -680,8 +752,8 @@ export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
       : addCycleDuration(now, cycle); // "Deduct grace days" may shorten it below
   let graceDaysDeducted = 0;
   const warnings = [];
-  if (periodEnd && periodEnd <= now) throw invalid("The end date must be in the future");
-
+  if (periodEnd && periodEnd <= now)
+    throw invalid("The end date must be in the future");
 
   let kind; // "PAID" | "FREE"
   let tenant;
@@ -692,16 +764,17 @@ export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
   let mandatesQueued = 0;
   let forgivenDebtDays = 0;
 
-
   if (mode === ASSIGNMENT_MODE.PAID_OFFLINE) {
     kind = "PAID";
 
-
     // Pre-checks give clean errors. fulfillPayment re-checks everything under lock.
-    tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, select: TENANT_SELECT });
-    if (!tenant || tenant.deletedAt || tenant.accountStatus === ACCOUNT.DELETED) throw notFound();
+    tenant = await prisma.tenant.findUnique({
+      where: { id: tenantId },
+      select: TENANT_SELECT,
+    });
+    if (!tenant || tenant.deletedAt || tenant.accountStatus === ACCOUNT.DELETED)
+      throw notFound();
     assertAssignableTenant(tenant);
-
 
     plan = await prisma.subscriptionPlan.findUnique({
       where: { id: input.planId },
@@ -713,16 +786,23 @@ export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
     });
     assertSubscriptionAssignable(currentSub?.subscriptionStatus);
     assertAssignablePlan(plan, cycle, currentSub?.planId);
-    if (input.payment.amountPaise == null && !(plan[CYCLE_PRICE_FIELD[cycle]] > 0)) {
-      throw invalid("This plan has no price for the chosen cycle. Enter the amount received.");
+    if (
+      input.payment.amountPaise == null &&
+      !(plan[CYCLE_PRICE_FIELD[cycle]] > 0)
+    ) {
+      throw invalid(
+        "This plan has no price for the chosen cycle. Enter the amount received.",
+      );
     }
-
 
     prev = await prisma.tenantSubscription.findUnique({
       where: { tenantId },
-      select: { subscriptionStatus: true, currentPlan: true, graceDebtDays: true },
+      select: {
+        subscriptionStatus: true,
+        currentPlan: true,
+        graceDebtDays: true,
+      },
     });
-
 
     if (input.graceDebt === "DEDUCT") {
       const d = await graceDeduction(prisma, tenantId, periodEnd, now);
@@ -735,8 +815,10 @@ export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
     // Tenant-scoped idempotency key (cheque / UTR numbers can repeat across tenants).
     const razorpayPaymentId = `OFFLINE:${tenantId}:${normalizedRef}`;
     const duplicateError = () =>
-      conflict("DUPLICATE_PAYMENT_REFERENCE", `Reference "${ref}" was already recorded for this tenant.`);
-
+      conflict(
+        "DUPLICATE_PAYMENT_REFERENCE",
+        `Reference "${ref}" was already recorded for this tenant.`,
+      );
 
     const dup = await prisma.payment.findUnique({
       where: { razorpayPaymentId },
@@ -744,14 +826,12 @@ export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
     });
     if (dup) throw duplicateError();
 
-
     const { intent } = await createSubscriptionIntent({
       tenantId,
       purchaseType: "PLAN",
       planId: plan.id,
       billingCycle: cycle,
     });
-
 
     let result;
     try {
@@ -777,12 +857,14 @@ export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
       });
     } catch (err) {
       await cancelIntent(intent.id);
-      if (err?.code === "P2002" && String(err.meta?.target ?? "").includes("razorpayPaymentId")) {
+      if (
+        err?.code === "P2002" &&
+        String(err.meta?.target ?? "").includes("razorpayPaymentId")
+      ) {
         throw duplicateError();
       }
       throw err;
     }
-
 
     if (result.kind === "HANDLED") throw duplicateError();
     if (result.kind !== "FULFILLED") {
@@ -794,11 +876,9 @@ export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
       );
     }
 
-
     payment = result.payment;
     invoice = result.invoice;
     mandatesQueued = result.cancelQueued ? 1 : 0; // fulfillPayment reports only whether any were queued
-
 
     // Grace-debt forgiveness, staged-plan clearing and onboarding completion now run inside
     // fulfillPayment's transaction, atomic with the payment and the activation.
@@ -809,7 +889,6 @@ export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
       const t = await loadTenant(tx, tenantId);
       assertAssignableTenant(t);
       await lockSubscription(tx, tenantId);
-
 
       const p = await tx.subscriptionPlan.findUnique({
         where: { id: input.planId },
@@ -822,12 +901,14 @@ export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
       assertSubscriptionAssignable(currentSub?.subscriptionStatus);
       assertAssignablePlan(p, cycle, currentSub?.planId);
 
-
       const before = await tx.tenantSubscription.findUnique({
         where: { tenantId },
-        select: { subscriptionStatus: true, currentPlan: true, graceDebtDays: true },
+        select: {
+          subscriptionStatus: true,
+          currentPlan: true,
+          graceDebtDays: true,
+        },
       });
-
 
       if (input.graceDebt === "DEDUCT") {
         const d = await graceDeduction(tx, tenantId, periodEnd, now);
@@ -853,7 +934,6 @@ export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
         now,
       );
 
-
       const cleared = await tx.tenantSubscription.updateMany({
         where: { tenantId, graceDebtDays: { gt: 0 } },
         data: { graceDebtDays: 0, graceDebtPlanPrice: null },
@@ -867,7 +947,6 @@ export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
 
       // Onboarding completes inside activatePlanAccess (first real activation).
 
-
       return {
         tenant: t,
         plan: p,
@@ -877,7 +956,6 @@ export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
       };
     });
 
-
     kick(out.stopped.postCommit?.kickCancelWorker);
     tenant = out.tenant;
     plan = out.plan;
@@ -886,9 +964,7 @@ export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
     forgivenDebtDays = out.forgiven;
   }
 
-
   const replacedBlock = prev?.subscriptionStatus === SUBSCRIPTION.BLOCKED;
-
 
   await audit(
     actor,
@@ -923,7 +999,6 @@ export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
     },
   );
 
-
   await notify(sendStatusUpdateEmail, tenant.email, {
     tenantName: tenant.tenantName,
     ...(prev?.currentPlan ? { oldPlan: prev.currentPlan } : {}),
@@ -932,13 +1007,18 @@ export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
     effectiveDate: fmtDate(now),
   });
 
-
   return {
     subscription: await loadSummary(tenantId),
     payment: payment
-      ? { id: payment.id, totalAmount: payment.totalAmount, status: payment.status }
+      ? {
+          id: payment.id,
+          totalAmount: payment.totalAmount,
+          status: payment.status,
+        }
       : null,
-    invoice: invoice ? { id: invoice.id, invoiceNumber: invoice.invoiceNumber } : null,
+    invoice: invoice
+      ? { id: invoice.id, invoiceNumber: invoice.invoiceNumber }
+      : null,
     graceDaysDeducted,
     replacedSubscriptionBlock: replacedBlock,
     mandatesQueuedForCancel: mandatesQueued,
@@ -948,8 +1028,6 @@ export const assignPlanService = async (tenantId, input, actor, meta = {}) => {
     warnings,
   };
 };
-
-
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Clear a staged (pending) plan
@@ -970,10 +1048,16 @@ export const clearPendingPlanService = async (tenantId, actor, meta = {}) => {
       },
     });
     if (!cur?.pendingPlanId) {
-      throw conflict("NO_PENDING_PLAN", "This tenant has no staged plan to clear.");
+      throw conflict(
+        "NO_PENDING_PLAN",
+        "This tenant has no staged plan to clear.",
+      );
     }
 
-    await tx.tenantSubscription.update({ where: { tenantId }, data: CLEAR_PENDING });
+    await tx.tenantSubscription.update({
+      where: { tenantId },
+      data: CLEAR_PENDING,
+    });
     return { tenant, cur };
   });
 
@@ -997,45 +1081,56 @@ export const clearPendingPlanService = async (tenantId, actor, meta = {}) => {
   return { subscription: await loadSummary(tenantId) };
 };
 
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Extend paid period
 // ─────────────────────────────────────────────────────────────────────────────
-export const extendSubscriptionService = async (tenantId, input, actor, meta = {}) => {
+export const extendSubscriptionService = async (
+  tenantId,
+  input,
+  actor,
+  meta = {},
+) => {
   const now = new Date();
-
 
   const out = await runInTx(async (tx) => {
     const tenant = await loadTenant(tx, tenantId);
     await lockSubscription(tx, tenantId);
 
-
     const cur = await tx.tenantSubscription.findUnique({
       where: { tenantId },
-      select: { subscriptionStatus: true, planPeriodEnd: true, currentPlan: true },
+      select: {
+        subscriptionStatus: true,
+        planPeriodEnd: true,
+        currentPlan: true,
+      },
     });
-    if (!cur) throw conflict("NO_SUBSCRIPTION", "This tenant has no subscription to extend.");
-
+    if (!cur)
+      throw conflict(
+        "NO_SUBSCRIPTION",
+        "This tenant has no subscription to extend.",
+      );
 
     let newEnd;
     if (input.days != null) {
       // Count from the later of the current end and now, so the tenant gets N full days.
-      const base = cur.planPeriodEnd && cur.planPeriodEnd > now ? cur.planPeriodEnd : now;
+      const base =
+        cur.planPeriodEnd && cur.planPeriodEnd > now ? cur.planPeriodEnd : now;
       newEnd = addDays(base, input.days);
     } else {
       newEnd = new Date(input.newPeriodEnd);
     }
 
-
     const res = await extendPeriod(tx, tenantId, { newPeriodEnd: newEnd }, now);
     return { tenant, cur, res, newEnd };
   });
 
-
   const { tenant, cur, res, newEnd } = out;
   const daysAdded =
-    input.days ?? Math.max(1, Math.ceil((newEnd.getTime() - cur.planPeriodEnd.getTime()) / DAY_MS));
-
+    input.days ??
+    Math.max(
+      1,
+      Math.ceil((newEnd.getTime() - cur.planPeriodEnd.getTime()) / DAY_MS),
+    );
 
   await audit(
     actor,
@@ -1053,7 +1148,6 @@ export const extendSubscriptionService = async (tenantId, input, actor, meta = {
     },
   );
 
-
   await notify(sendSubscriptionExtendedEmail, tenant.email, {
     tenantName: tenant.tenantName,
     planName: cur.currentPlan ?? "your plan",
@@ -1061,7 +1155,6 @@ export const extendSubscriptionService = async (tenantId, input, actor, meta = {
     newPeriodEnd: fmtDate(newEnd),
     reason: input.reason || "Extended by the SudoReply team",
   });
-
 
   return {
     subscription: await loadSummary(tenantId),
@@ -1071,18 +1164,20 @@ export const extendSubscriptionService = async (tenantId, input, actor, meta = {
   };
 };
 
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Grace (lengthen only)
 // ─────────────────────────────────────────────────────────────────────────────
-export const setGraceService = async (tenantId, { days, reason }, actor, meta = {}) => {
+export const setGraceService = async (
+  tenantId,
+  { days, reason },
+  actor,
+  meta = {},
+) => {
   const now = new Date();
-
 
   const out = await runInTx(async (tx) => {
     const tenant = await loadTenant(tx, tenantId);
     await lockSubscription(tx, tenantId);
-
 
     const cur = await tx.tenantSubscription.findUnique({
       where: { tenantId },
@@ -1098,9 +1193,7 @@ export const setGraceService = async (tenantId, { days, reason }, actor, meta = 
     };
   });
 
-
   const sub = out.res.subscription;
-
 
   await audit(
     actor,
@@ -1119,7 +1212,6 @@ export const setGraceService = async (tenantId, { days, reason }, actor, meta = 
     },
   );
 
-
   return {
     graceDaysOverride: sub.gracePeriodDays,
     graceEndsAt: sub.graceEndsAt,
@@ -1128,26 +1220,32 @@ export const setGraceService = async (tenantId, { days, reason }, actor, meta = 
   };
 };
 
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Block / unblock subscription
 // ─────────────────────────────────────────────────────────────────────────────
-export const blockSubscriptionService = async (tenantId, { reason }, actor, meta = {}) => {
+export const blockSubscriptionService = async (
+  tenantId,
+  { reason },
+  actor,
+  meta = {},
+) => {
   const now = new Date();
-
 
   const out = await runInTx(async (tx) => {
     const tenant = await loadTenant(tx, tenantId);
     await lockSubscription(tx, tenantId);
-    const res = await cascadeSubscriptionBlock(tx, tenantId, { reason, actorId: actor.id }, now);
+    const res = await cascadeSubscriptionBlock(
+      tx,
+      tenantId,
+      { reason, actorId: actor.id },
+      now,
+    );
     return { tenant, res };
   });
-
 
   const { tenant, res } = out;
   const sub = res.subscription;
   kick(res.postCommit?.kickCancelWorker);
-
 
   await audit(
     actor,
@@ -1164,7 +1262,6 @@ export const blockSubscriptionService = async (tenantId, { reason }, actor, meta
     },
   );
 
-
   await notify(sendSubscriptionBlockedEmail, tenant.email, {
     tenantName: tenant.tenantName,
     planName: sub.currentPlan ?? "your plan",
@@ -1172,22 +1269,23 @@ export const blockSubscriptionService = async (tenantId, { reason }, actor, meta
     paidThrough: fmtDate(sub.planPeriodEnd),
   });
 
-
   return {
     subscription: await loadSummary(tenantId),
     mandatesQueuedForCancel: res.cancels.length,
   };
 };
 
-
-export const unblockSubscriptionService = async (tenantId, { reason } = {}, actor, meta = {}) => {
+export const unblockSubscriptionService = async (
+  tenantId,
+  { reason } = {},
+  actor,
+  meta = {},
+) => {
   const now = new Date();
-
 
   const out = await runInTx(async (tx) => {
     const tenant = await loadTenant(tx, tenantId);
     await lockSubscription(tx, tenantId);
-
 
     const cur = await tx.tenantSubscription.findUnique({
       where: { tenantId },
@@ -1197,10 +1295,8 @@ export const unblockSubscriptionService = async (tenantId, { reason } = {}, acto
     return { tenant, cur, res };
   });
 
-
   const { tenant, cur, res } = out;
   const sub = res.subscription;
-
 
   await audit(
     actor,
@@ -1218,7 +1314,6 @@ export const unblockSubscriptionService = async (tenantId, { reason } = {}, acto
     },
   );
 
-
   await notify(sendSubscriptionUnblockedEmail, tenant.email, {
     tenantName: tenant.tenantName,
     planName: sub.currentPlan ?? "your plan",
@@ -1226,28 +1321,32 @@ export const unblockSubscriptionService = async (tenantId, { reason } = {}, acto
     paidThrough: fmtDate(sub.planPeriodEnd),
   });
 
-
   return { status: res.to, subscription: await loadSummary(tenantId) };
 };
-
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Limits override
 // ─────────────────────────────────────────────────────────────────────────────
-export const updateLimitsService = async (tenantId, { limits, reason }, actor, meta = {}) => {
+export const updateLimitsService = async (
+  tenantId,
+  { limits, reason },
+  actor,
+  meta = {},
+) => {
   const out = await runInTx(async (tx) => {
     const tenant = await loadTenant(tx, tenantId);
     await lockSubscription(tx, tenantId);
-
 
     const cur = await tx.tenantSubscription.findUnique({
       where: { tenantId },
       select: { customLimitsOverride: true },
     });
     if (!cur) {
-      throw conflict("NO_SUBSCRIPTION", "This tenant has no subscription to override limits on.");
+      throw conflict(
+        "NO_SUBSCRIPTION",
+        "This tenant has no subscription to override limits on.",
+      );
     }
-
 
     const changes = diffObjects(cur.customLimitsOverride ?? {}, limits);
     if (Object.keys(changes).length === 0) {
@@ -1260,7 +1359,6 @@ export const updateLimitsService = async (tenantId, { limits, reason }, actor, m
     });
     return { tenant, changes, after: updated.customLimitsOverride ?? {} };
   });
-
 
   const changed = Object.keys(out.changes).length > 0;
   if (changed) {
@@ -1276,7 +1374,6 @@ export const updateLimitsService = async (tenantId, { limits, reason }, actor, m
   return { changed, customLimitsOverride: out.after, changes: out.changes };
 };
 
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Add-on grant / revoke
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1288,15 +1385,12 @@ export const grantAddOnService = async (
 ) => {
   const now = new Date();
   const expires = expiresAt ? new Date(expiresAt) : null;
-  if (expires && expires <= now) throw invalid("expiresAt must be in the future");
-
-
+  if (expires && expires <= now)
+    throw invalid("expiresAt must be in the future");
 
   const out = await runInTx(async (tx) => {
     const tenant = await loadTenant(tx, tenantId);
     await lockSubscription(tx, tenantId);
-
-
 
     // Design §8.4: a grant needs an ACTIVE or TRIALING subscription.
     const cur = await tx.tenantSubscription.findUnique({
@@ -1309,10 +1403,15 @@ export const grantAddOnService = async (
         graceEndsAt: true,
       },
     });
-    const eff = effectiveSubscription(cur ?? { subscriptionStatus: SUBSCRIPTION.NONE }, now);
+    const eff = effectiveSubscription(
+      cur ?? { subscriptionStatus: SUBSCRIPTION.NONE },
+      now,
+    );
     const grantable =
       cur &&
-      [SUBSCRIPTION.ACTIVE, SUBSCRIPTION.TRIALING].includes(cur.subscriptionStatus) &&
+      [SUBSCRIPTION.ACTIVE, SUBSCRIPTION.TRIALING].includes(
+        cur.subscriptionStatus,
+      ) &&
       eff.state !== SUBSCRIPTION.EXPIRED;
     if (!grantable) {
       throw conflict(
@@ -1322,32 +1421,46 @@ export const grantAddOnService = async (
       );
     }
 
-
-
     const addOn = await tx.planAddOn.findUnique({
       where: { id: addOnId },
       include: { plans: { select: { id: true, name: true } } },
     });
     if (!addOn) throw notFound("Add-on");
-    if (!addOn.isActive) throw conflict("ADDON_INACTIVE", `Add-on "${addOn.name}" is inactive.`);
+    if (!addOn.isActive)
+      throw conflict("ADDON_INACTIVE", `Add-on "${addOn.name}" is inactive.`);
 
-    const isPlanAddOn = Boolean(cur?.planId && addOn.plans?.some((p) => p.id === cur.planId));
-
-
+    const isPlanAddOn = Boolean(
+      cur?.planId && addOn.plans?.some((p) => p.id === cur.planId),
+    );
 
     // One-time top-up: credits go straight into the perpetual pool (no TenantAddOn row).
     if (addOn.type === "ONE_TIME_TOPUP") {
-      if (expires) throw invalid("Top-up credits never expire. Remove expiresAt.");
+      if (expires)
+        throw invalid("Top-up credits never expire. Remove expiresAt.");
       const problem = topUpProblem(addOn, quantity);
       if (problem) {
-        throw conflict("ADDON_MISCONFIGURED", `Top-up "${addOn.name}" cannot be granted: ${problem}`);
+        throw conflict(
+          "ADDON_MISCONFIGURED",
+          `Top-up "${addOn.name}" cannot be granted: ${problem}`,
+        );
       }
       const amount = extractAddOnUnits(addOn) * quantity;
-      const credits = await grantCredits(tenantId, addOn.entitlementKey, amount, tx);
-      return { kind: "TOPUP", tenant, addOn, amount, credits, isPlanAddOn, tenantPlanId: cur?.planId ?? null };
+      const credits = await grantCredits(
+        tenantId,
+        addOn.entitlementKey,
+        amount,
+        tx,
+      );
+      return {
+        kind: "TOPUP",
+        tenant,
+        addOn,
+        amount,
+        credits,
+        isPlanAddOn,
+        tenantPlanId: cur?.planId ?? null,
+      };
     }
-
-
 
     const existing = await tx.tenantAddOn.findFirst({
       where: {
@@ -1366,8 +1479,6 @@ export const grantAddOnService = async (
       );
     }
 
-
-
     // setAddOnStatus needs an end date, so an "until revoked" grant is a direct row write.
     // The entitlement resolver treats a null expiresAt as running until revoked.
     const row = await tx.tenantAddOn.create({
@@ -1382,14 +1493,17 @@ export const grantAddOnService = async (
         grantedBy: String(actor.id),
       },
     });
-    return { kind: "RECURRING", tenant, addOn, row, isPlanAddOn, tenantPlanId: cur?.planId ?? null };
+    return {
+      kind: "RECURRING",
+      tenant,
+      addOn,
+      row,
+      isPlanAddOn,
+      tenantPlanId: cur?.planId ?? null,
+    };
   });
 
-
-
   const { kind, tenant, addOn } = out;
-
-
 
   await audit(
     actor,
@@ -1414,22 +1528,43 @@ export const grantAddOnService = async (
     },
   );
 
-
-
-  const addOnInfo = { id: addOn.id, name: addOn.name, key: addOn.key, isPlanAddOn: out.isPlanAddOn };
+  const addOnMeta = ENTITLEMENT_REGISTRY[addOn.entitlementKey] || {};
+  const addOnInfo = {
+    id: addOn.id,
+    name: addOn.name,
+    key: addOn.key,
+    entitlementKey: addOn.entitlementKey,
+    entitlementValue: addOn.entitlementValue,
+    entitlementLabel: addOnMeta.label || addOn.name,
+    entitlementUnit: addOnMeta.unit || "",
+    isPlanAddOn: out.isPlanAddOn,
+  };
   return kind === "TOPUP"
-    ? { kind, addOn: addOnInfo, credits: out.credits, isPlanAddOn: out.isPlanAddOn }
-    : { kind, tenantAddOn: out.row, addOn: addOnInfo, isPlanAddOn: out.isPlanAddOn };
+    ? {
+        kind,
+        addOn: addOnInfo,
+        credits: out.credits,
+        isPlanAddOn: out.isPlanAddOn,
+      }
+    : {
+        kind,
+        tenantAddOn: out.row,
+        addOn: addOnInfo,
+        isPlanAddOn: out.isPlanAddOn,
+      };
 };
 
-
-export const revokeAddOnService = async (tenantId, tenantAddOnId, { reason }, actor, meta = {}) => {
+export const revokeAddOnService = async (
+  tenantId,
+  tenantAddOnId,
+  { reason },
+  actor,
+  meta = {},
+) => {
   const now = new Date();
-
 
   const out = await runInTx(async (tx) => {
     const tenant = await loadTenant(tx, tenantId);
-
 
     const found = await tx.tenantAddOn.findFirst({
       where: { id: tenantAddOnId, tenantId },
@@ -1443,9 +1578,11 @@ export const revokeAddOnService = async (tenantId, tenantAddOnId, { reason }, ac
       );
     }
     if (found.status !== ADDON_STATUS.ACTIVE) {
-      throw conflict("ADDON_NOT_ACTIVE", `This add-on is already ${found.status.toLowerCase()}.`);
+      throw conflict(
+        "ADDON_NOT_ACTIVE",
+        `This add-on is already ${found.status.toLowerCase()}.`,
+      );
     }
-
 
     await setAddOnStatus(
       tx,
@@ -1461,7 +1598,6 @@ export const revokeAddOnService = async (tenantId, tenantAddOnId, { reason }, ac
     return { tenant, row };
   });
 
-
   await audit(
     actor,
     meta,
@@ -1476,13 +1612,8 @@ export const revokeAddOnService = async (tenantId, tenantAddOnId, { reason }, ac
     },
   );
 
-
   return { tenantAddOn: out.row };
 };
-
-
-
-
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Migrate a subscriber to another plan (deprecation workflow)
@@ -1491,8 +1622,6 @@ export const revokeAddOnService = async (tenantId, tenantAddOnId, { reason }, ac
 const LIVE_MANDATE_STATES = ["PENDING", "ENABLED", "PAUSED"];
 const MIGRATABLE_SOURCES = [PLAN_SOURCE.PURCHASE, PLAN_SOURCE.ADMIN_ASSIGNED];
 const PLAN_WITH_ENTITLEMENTS = { ...PLAN_SELECT, entitlements: true };
-
-
 
 function entitlementChanges(fromEnt, toEnt) {
   const defaults = getDefaultEntitlements();
@@ -1519,8 +1648,6 @@ function entitlementChanges(fromEnt, toEnt) {
   return out;
 }
 
-
-
 function migrationRefusal(sub, eff) {
   const stored = sub?.subscriptionStatus ?? SUBSCRIPTION.NONE;
   if (stored === SUBSCRIPTION.TRIALING) {
@@ -1535,13 +1662,9 @@ function migrationRefusal(sub, eff) {
   return "The paid period has ended. Use Assign plan to put this tenant on the new plan.";
 }
 
-
-
 // Shared by the preview and the real run. `db` is prisma for a preview, or the locked tx.
 async function prepareMigration(db, tenant, input, now) {
   assertAssignableTenant(tenant);
-
-
 
   const sub = await db.tenantSubscription.findUnique({
     where: { tenantId: tenant.id },
@@ -1560,7 +1683,10 @@ async function prepareMigration(db, tenant, input, now) {
       customLimitsOverride: true,
     },
   });
-  const eff = effectiveSubscription(sub ?? { subscriptionStatus: SUBSCRIPTION.NONE }, now);
+  const eff = effectiveSubscription(
+    sub ?? { subscriptionStatus: SUBSCRIPTION.NONE },
+    now,
+  );
   if (
     !sub ||
     sub.subscriptionStatus !== SUBSCRIPTION.ACTIVE ||
@@ -1570,10 +1696,11 @@ async function prepareMigration(db, tenant, input, now) {
     throw conflict("SUBSCRIPTION_NOT_MIGRATABLE", migrationRefusal(sub, eff));
   }
   if (!MIGRATABLE_SOURCES.includes(sub.planSource)) {
-    throw conflict("SUBSCRIPTION_NOT_MIGRATABLE", "This subscription cannot be migrated. Use Assign plan.");
+    throw conflict(
+      "SUBSCRIPTION_NOT_MIGRATABLE",
+      "This subscription cannot be migrated. Use Assign plan.",
+    );
   }
-
-
 
   const to = await db.subscriptionPlan.findUnique({
     where: { id: input.planId },
@@ -1591,24 +1718,24 @@ async function prepareMigration(db, tenant, input, now) {
   }
   // CUSTOM plans are reusable templates: any tenant may be migrated onto one by a SuperAdmin.
 
-
-
   const cycle = input.billingCycle ?? sub.billingCycle;
-  if (!CYCLE_PRICE_FIELD[cycle]) throw invalid("Choose a billing cycle for the new plan.");
+  if (!CYCLE_PRICE_FIELD[cycle])
+    throw invalid("Choose a billing cycle for the new plan.");
   const newPricePaise = to[CYCLE_PRICE_FIELD[cycle]];
   if (!(newPricePaise > 0)) {
-    throw invalid(`Plan "${to.name}" has no ${cycle.toLowerCase()} price. Choose a cycle it offers.`);
+    throw invalid(
+      `Plan "${to.name}" has no ${cycle.toLowerCase()} price. Choose a cycle it offers.`,
+    );
   }
 
-
-
   const from = sub.planId
-    ? await db.subscriptionPlan.findUnique({ where: { id: sub.planId }, select: PLAN_WITH_ENTITLEMENTS })
+    ? await db.subscriptionPlan.findUnique({
+        where: { id: sub.planId },
+        select: PLAN_WITH_ENTITLEMENTS,
+      })
     : null;
   const oldPricePaise = from?.[CYCLE_PRICE_FIELD[sub.billingCycle]] ?? null;
   const willCancelMandate = LIVE_MANDATE_STATES.includes(sub.autopayStatus);
-
-
 
   return {
     sub,
@@ -1625,39 +1752,46 @@ async function prepareMigration(db, tenant, input, now) {
         billingCycle: sub.billingCycle,
         pricePaise: oldPricePaise,
       },
-      to: { planId: to.id, planName: to.name, billingCycle: cycle, pricePaise: newPricePaise },
+      to: {
+        planId: to.id,
+        planName: to.name,
+        billingCycle: cycle,
+        pricePaise: newPricePaise,
+      },
       paidThrough: sub.planPeriodEnd,
       noExpiry: !sub.planPeriodEnd,
       chargedNowPaise: 0,
       expectedAmountPaise: newPricePaise, // echo this back to confirm
-      entitlementChanges: entitlementChanges(from?.entitlements, to.entitlements),
+      entitlementChanges: entitlementChanges(
+        from?.entitlements,
+        to.entitlements,
+      ),
       hasCustomLimits: Object.keys(sub.customLimitsOverride ?? {}).length > 0,
-      autopay: { status: sub.autopayStatus, willBeCancelled: willCancelMandate },
+      autopay: {
+        status: sub.autopayStatus,
+        willBeCancelled: willCancelMandate,
+      },
     },
   };
 }
 
-
-
 export const migratePlanService = async (tenantId, input, actor, meta = {}) => {
   const now = new Date();
 
-
-
   if (input.dryRun) {
-    const tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, select: TENANT_SELECT });
-    if (!tenant || tenant.deletedAt || tenant.accountStatus === ACCOUNT.DELETED) throw notFound();
+    const tenant = await prisma.tenant.findUnique({
+      where: { id: tenantId },
+      select: TENANT_SELECT,
+    });
+    if (!tenant || tenant.deletedAt || tenant.accountStatus === ACCOUNT.DELETED)
+      throw notFound();
     const ctx = await prepareMigration(prisma, tenant, input, now);
     return { dryRun: true, ...ctx.preview };
   }
 
-
-
   const out = await runInTx(async (tx) => {
     const tenant = await loadTenant(tx, tenantId);
     await lockSubscription(tx, tenantId);
-
-
 
     // Everything is re-read under lock; the preview the admin saw may be stale.
     const ctx = await prepareMigration(tx, tenant, input, now);
@@ -1665,11 +1799,12 @@ export const migratePlanService = async (tenantId, input, actor, meta = {}) => {
       throw conflict(
         "PRICE_CHANGED",
         "The price of this plan changed since you previewed it. Preview again before confirming.",
-        { expectedAmountPaise: input.expectedAmountPaise, currentAmountPaise: ctx.newPricePaise },
+        {
+          expectedAmountPaise: input.expectedAmountPaise,
+          currentAmountPaise: ctx.newPricePaise,
+        },
       );
     }
-
-
 
     // A Razorpay mandate cannot move to another plan, and a surviving one would keep charging
     // the old amount. Queue its cancel in the same transaction as the plan change.
@@ -1691,14 +1826,10 @@ export const migratePlanService = async (tenantId, input, actor, meta = {}) => {
     return { tenant, ctx, stopped };
   });
 
-
-
   const { tenant, ctx, stopped } = out;
   kick(stopped.postCommit?.kickCancelWorker);
   const mandatesQueued = stopped.cancels.length;
   const fromName = ctx.preview.from.planName;
-
-
 
   await audit(
     actor,
@@ -1722,9 +1853,9 @@ export const migratePlanService = async (tenantId, input, actor, meta = {}) => {
     },
   );
 
-
-
-  const paidThrough = ctx.sub.planPeriodEnd ? fmtDate(ctx.sub.planPeriodEnd) : null;
+  const paidThrough = ctx.sub.planPeriodEnd
+    ? fmtDate(ctx.sub.planPeriodEnd)
+    : null;
   const note = [
     paidThrough
       ? `Your paid period is unchanged and runs until ${paidThrough}. You have not been charged for this change.`
@@ -1736,8 +1867,6 @@ export const migratePlanService = async (tenantId, input, actor, meta = {}) => {
     .filter(Boolean)
     .join(" ");
 
-
-
   await notify(sendStatusUpdateEmail, tenant.email, {
     tenantName: tenant.tenantName,
     ...(fromName ? { oldPlan: fromName } : {}),
@@ -1746,8 +1875,6 @@ export const migratePlanService = async (tenantId, input, actor, meta = {}) => {
     effectiveDate: fmtDate(now),
     note,
   });
-
-
 
   return {
     subscription: await loadSummary(tenantId),

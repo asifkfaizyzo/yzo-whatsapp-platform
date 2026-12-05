@@ -131,6 +131,24 @@ export const resolveEntitlementFromContext = (ctx, key) => {
     return build(key, meta, override, "CUSTOM_OVERRIDE", meta.type === "INT" && override === -1);
   }
 
+  // NO_PLAN guard: no assigned plan (missing subscription or null planId) resolves to
+  // zeroed values instead of registry defaults. Distinguishes "on a plan but plan JSON
+  // missing this key" (falls through to REGISTRY_DEFAULT below) from "no plan at all".
+  // Custom overrides above still win. Add-ons are ignored without a base plan.
+  const hasAssignedPlan = subscription?.planId !== undefined && subscription?.planId !== null;
+  if (!hasAssignedPlan) {
+    switch (meta.type) {
+      case "INT":
+        return build(key, meta, 0, "NO_PLAN", false);
+      case "BOOLEAN":
+        return build(key, meta, false, "NO_PLAN", false);
+      case "STRING_ARRAY":
+        return build(key, meta, [], "NO_PLAN", false);
+      default:
+        return build(key, meta, null, "NO_PLAN", false);
+    }
+  }
+
 
   const planValue = subscription?.plan?.entitlements?.[key];
   const hasPlanValue = planValue !== undefined && planValue !== null;

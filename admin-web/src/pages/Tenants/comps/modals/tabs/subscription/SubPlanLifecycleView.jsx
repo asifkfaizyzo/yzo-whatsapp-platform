@@ -40,6 +40,92 @@ const TILE_SHELL =
 const LABEL_SHELL =
   'text-[10.5px] font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5';
 
+// Backend returns entitlements as { key, value, source, ... } objects and usage as
+// { entitlements: { [key]: { used, ... } } }. Unwrap defensively to avoid NaN.
+const unwrapEntitlementValue = (entry) => {
+  if (entry && typeof entry === 'object' && !Array.isArray(entry) && 'value' in entry) {
+    return entry.value;
+  }
+  return entry;
+};
+
+const getLimitForKeys = (entitlements = {}, keys = []) => {
+  for (const k of keys) {
+    if (entitlements?.[k] !== undefined && entitlements?.[k] !== null) {
+      return unwrapEntitlementValue(entitlements[k]);
+    }
+  }
+  return undefined;
+};
+
+const getUsedForKeys = (usage = {}, entitlementKeys = [], legacyKeys = []) => {
+  const bucket = usage?.entitlements;
+  if (bucket && typeof bucket === 'object') {
+    for (const k of [...entitlementKeys, ...legacyKeys]) {
+      const entry = bucket[k];
+      if (entry !== undefined && entry !== null) {
+        if (typeof entry === 'object' && !Array.isArray(entry) && 'used' in entry) {
+          const n = Number(entry.used);
+          if (Number.isFinite(n)) return n;
+        } else {
+          const n = Number(entry);
+          if (Number.isFinite(n)) return n;
+        }
+      }
+    }
+  }
+  for (const k of legacyKeys) {
+    const v = usage?.[k];
+    if (v !== undefined && v !== null) {
+      if (typeof v === 'object' && !Array.isArray(v) && 'used' in v) {
+        const n = Number(v.used);
+        if (Number.isFinite(n)) return n;
+      } else {
+        const n = Number(v);
+        if (Number.isFinite(n)) return n;
+      }
+    }
+  }
+  for (const k of entitlementKeys) {
+    const v = usage?.[k];
+    if (v !== undefined && v !== null) {
+      if (typeof v === 'object' && !Array.isArray(v) && 'used' in v) {
+        const n = Number(v.used);
+        if (Number.isFinite(n)) return n;
+      } else {
+        const n = Number(v);
+        if (Number.isFinite(n)) return n;
+      }
+    }
+  }
+  return 0;
+};
+
+const renderAllowance = (used, limit) => {
+  const rawLimit = unwrapEntitlementValue(limit);
+  const usedNum = Number.isFinite(Number(used)) ? Number(used) : 0;
+  const usedLabel = usedNum.toLocaleString();
+  if (rawLimit === -1 || Number(rawLimit) === -1) {
+    return (
+      <>
+        {usedLabel}{' '}
+        <span className="text-xs font-semibold text-emerald-600">/ Unlimited</span>
+      </>
+    );
+  }
+  if (rawLimit !== undefined && rawLimit !== null) {
+    const n = Number(rawLimit);
+    if (Number.isFinite(n)) {
+      return (
+        <>
+          {usedLabel} <span className="text-xs font-normal text-slate-500">/ {n.toLocaleString()}</span>
+        </>
+      );
+    }
+  }
+  return '— / —';
+};
+
 const SubPlanLifecycleView = ({
   subscription = {},
   autopay = {},
@@ -266,17 +352,20 @@ const SubPlanLifecycleView = ({
                 </div>
               </div>
 
-              <div className={TILE_SHELL}>
+                            <div className={TILE_SHELL}>
                 <span className={LABEL_SHELL}>Mandate Method</span>
                 <span className="text-sm font-semibold text-slate-800 mt-0.5 truncate">
-                  {autopay?.method || 'Not Configured'}
+                  {autopay?.method ||
+                    (autopay?.status === 'NOT_APPLICABLE' || subscription.planSource === 'ADMIN_ASSIGNED'
+                      ? 'Not Applicable (Offline)'
+                      : 'Not Configured')}
                 </span>
               </div>
 
               <div className={TILE_SHELL}>
                 <span className={LABEL_SHELL}>Grace Ends At</span>
                 <span className="text-sm font-semibold text-slate-800 tnum mt-0.5 truncate">
-                  {formatDate(subscription.graceEndsAt)}
+                  {formatDate(subscription.graceEndsAt) || '—'}
                 </span>
                 <span className="text-[11px] text-slate-400 font-medium tnum truncate">
                   Policy: {effectiveGraceDays} days grace
@@ -286,10 +375,10 @@ const SubPlanLifecycleView = ({
               <div className={TILE_SHELL}>
                 <span className={LABEL_SHELL}>Data Deletion Date</span>
                 <span className="text-sm font-semibold text-slate-800 tnum mt-0.5 truncate">
-                  {formatDate(subscription.dataDeletionDate)}
+                  {formatDate(subscription.dataDeletionDate) || '—'}
                 </span>
                 <span className="text-[11px] text-slate-400 font-medium tnum truncate">
-                  Debt: {subscription.graceDebtDays ?? 0} days
+                  {subscription.inGrace ? `Debt: ${subscription.graceDebtDays ?? 0} days` : 'Not in Grace'}
                 </span>
               </div>
             </div>
@@ -301,43 +390,55 @@ const SubPlanLifecycleView = ({
               <FontAwesomeIcon icon={faCheckCircle} className="text-xs" />
               Primary Resource Allowances
             </h4>
-            <div className="grid grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {/* Team Members / Agents */}
               <div className={TILE_SHELL}>
                 <span className={LABEL_SHELL}>
                   <FontAwesomeIcon icon={faUsers} className="text-[10px]" />
                   Team Agents
                 </span>
                 <span className="text-sm font-bold text-slate-800 tnum">
-                  {usage.agentCount ?? '—'} /{' '}
-                  {entitlements.MAX_AGENTS === -1
-                    ? 'Unlimited'
-                    : entitlements.MAX_AGENTS ?? '—'}
+                  {(() => {
+                    const hasPlan = Boolean(subscription?.planId || subscription?.plan?.id);
+                    const limitRaw = getLimitForKeys(entitlements, ['MAX_AGENTS', 'maxAgents', 'maxTeamMembers', 'MAX_TEAM_MEMBERS']);
+                    const limit = limitRaw !== undefined ? limitRaw : (!hasPlan ? 0 : undefined);
+                    const used = getUsedForKeys(usage, ['MAX_AGENTS', 'maxAgents', 'maxTeamMembers', 'MAX_TEAM_MEMBERS'], ['teamMembers', 'agentCount', 'agents', 'totalAgents']);
+                    return renderAllowance(used, limit);
+                  })()}
                 </span>
               </div>
 
+              {/* Audience Contacts */}
               <div className={TILE_SHELL}>
                 <span className={LABEL_SHELL}>
                   <FontAwesomeIcon icon={faAddressBook} className="text-[10px]" />
                   Audience Contacts
                 </span>
                 <span className="text-sm font-bold text-slate-800 tnum">
-                  {usage.contactCount ?? '—'} /{' '}
-                  {entitlements.MAX_CONTACTS === -1
-                    ? 'Unlimited'
-                    : entitlements.MAX_CONTACTS ?? '—'}
+                  {(() => {
+                    const hasPlan = Boolean(subscription?.planId || subscription?.plan?.id);
+                    const limitRaw = getLimitForKeys(entitlements, ['MAX_CONTACTS', 'maxContacts', 'maxAudienceContacts', 'MAX_AUDIENCE_CONTACTS']);
+                    const limit = limitRaw !== undefined ? limitRaw : (!hasPlan ? 0 : undefined);
+                    const used = getUsedForKeys(usage, ['MAX_CONTACTS', 'maxContacts', 'maxAudienceContacts', 'MAX_AUDIENCE_CONTACTS'], ['contacts', 'contactCount', 'audienceContacts']);
+                    return renderAllowance(used, limit);
+                  })()}
                 </span>
               </div>
 
+              {/* Monthly Broadcasts */}
               <div className={TILE_SHELL}>
                 <span className={LABEL_SHELL}>
                   <FontAwesomeIcon icon={faComments} className="text-[10px]" />
                   Monthly Broadcasts
                 </span>
                 <span className="text-sm font-bold text-slate-800 tnum">
-                  {usage.broadcastsCount ?? '—'} /{' '}
-                  {entitlements.MAX_BROADCASTS_PER_MONTH === -1
-                    ? 'Unlimited'
-                    : entitlements.MAX_BROADCASTS_PER_MONTH ?? '—'}
+                  {(() => {
+                    const hasPlan = Boolean(subscription?.planId || subscription?.plan?.id);
+                    const limitRaw = getLimitForKeys(entitlements, ['MAX_BROADCASTS_PER_MONTH', 'maxBroadcastsPerMonth', 'maxBroadcasts', 'MAX_BROADCASTS']);
+                    const limit = limitRaw !== undefined ? limitRaw : (!hasPlan ? 0 : undefined);
+                    const used = getUsedForKeys(usage, ['MAX_BROADCASTS_PER_MONTH', 'maxBroadcastsPerMonth', 'maxBroadcasts', 'MAX_BROADCASTS'], ['broadcasts', 'broadcastsCount', 'broadcastCount']);
+                    return renderAllowance(used, limit);
+                  })()}
                 </span>
               </div>
             </div>

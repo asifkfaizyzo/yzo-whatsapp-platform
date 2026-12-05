@@ -61,13 +61,31 @@ const humanizeKey = (key = '') =>
     .toLowerCase()
     .replace(/\b\w/g, (c) => c.toUpperCase());
 
+const unwrapEntitlementValue = (entry) => {
+  if (entry && typeof entry === 'object' && !Array.isArray(entry) && 'value' in entry) {
+    return entry.value;
+  }
+  return entry;
+};
+
+const getEntitlementEntry = (entitlements = {}, key) => {
+  if (!entitlements || typeof entitlements !== 'object') return undefined;
+  if (entitlements[key] !== undefined) return entitlements[key];
+  const lower = String(key).toLowerCase();
+  for (const k of Object.keys(entitlements)) {
+    if (k.toLowerCase() === lower) return entitlements[k];
+  }
+  return undefined;
+};
+
 const normalizeRegistry = (rawRegistry, entitlements = {}, overrides = {}) => {
   const map = new Map();
 
   const ingestItem = (key, item = {}) => {
     if (!key) return;
-    const sampleVal =
-      overrides[key] !== undefined ? overrides[key] : entitlements[key];
+    const rawSample =
+      overrides[key] !== undefined ? overrides[key] : getEntitlementEntry(entitlements, key);
+    const sampleVal = unwrapEntitlementValue(rawSample);
     map.set(key, {
       key,
       label: item.label || item.name || humanizeKey(key),
@@ -109,23 +127,42 @@ const normalizeRegistry = (rawRegistry, entitlements = {}, overrides = {}) => {
 
 const resolveUsageForKey = (key, usage = {}) => {
   if (!usage || typeof usage !== 'object') return null;
-  if (usage[key] !== undefined) return usage[key];
+  const unwrapUsed = (v) => {
+    if (v && typeof v === 'object' && !Array.isArray(v) && 'used' in v) return v.used;
+    return v;
+  };
+  const bucket = usage.entitlements;
+  if (bucket && typeof bucket === 'object') {
+    if (bucket[key] !== undefined) return unwrapUsed(bucket[key]);
+    const candidates = USAGE_KEY_MAP[key] || [];
+    for (const field of candidates) {
+      if (bucket[field] !== undefined) return unwrapUsed(bucket[field]);
+    }
+    const lower = String(key).toLowerCase();
+    for (const bk of Object.keys(bucket)) {
+      if (bk.toLowerCase() === lower) return unwrapUsed(bucket[bk]);
+    }
+  }
+  if (usage[key] !== undefined) return unwrapUsed(usage[key]);
   const candidates = USAGE_KEY_MAP[key] || [];
   for (const field of candidates) {
-    if (usage[field] !== undefined) return usage[field];
+    if (usage[field] !== undefined) return unwrapUsed(usage[field]);
   }
   return null;
 };
 
 const formatEntitlementValue = (val, type) => {
-  if (val === undefined || val === null) return '—';
-  if (type === 'BOOLEAN') return val ? 'Enabled' : 'Disabled';
+  const unwrapped = unwrapEntitlementValue(val);
+  if (unwrapped === undefined || unwrapped === null) return '—';
+  if (type === 'BOOLEAN') return unwrapped === true ? 'Enabled' : 'Disabled';
   if (type === 'STRING_ARRAY') {
-    return Array.isArray(val) && val.length > 0 ? val.join(', ') : 'None';
+    return Array.isArray(unwrapped) && unwrapped.length > 0 ? unwrapped.join(', ') : 'None';
   }
-  if (Number(val) === -1) return 'Unlimited';
-  if (Number(val) === 0) return '0 (Blocked)';
-  return Number(val).toLocaleString();
+  const n = Number(unwrapped);
+  if (n === -1) return 'Unlimited';
+  if (n === 0) return '0 (Blocked)';
+  if (!Number.isFinite(n)) return '—';
+  return n.toLocaleString();
 };
 
 const SubLimitsOverridesView = ({
@@ -414,9 +451,10 @@ const SubLimitsOverridesView = ({
                 {filteredItems.map((item) => {
                   const hasOverride = draftOverrides[item.key] !== undefined;
                   const overrideVal = draftOverrides[item.key];
-                  const effectiveVal = hasOverride
+                  const effectiveRaw = hasOverride
                     ? overrideVal
-                    : entitlements[item.key];
+                    : getEntitlementEntry(entitlements, item.key);
+                  const effectiveVal = unwrapEntitlementValue(effectiveRaw);
                   const currentUsage = resolveUsageForKey(item.key, usage);
 
                   return (
@@ -457,9 +495,12 @@ const SubLimitsOverridesView = ({
 
                       {/* Usage */}
                       <td className="py-3 px-3 font-mono font-semibold text-slate-700 whitespace-nowrap">
-                        {currentUsage !== null && currentUsage !== undefined
-                          ? Number(currentUsage).toLocaleString()
-                          : '—'}
+                        {(() => {
+                          if (currentUsage === null || currentUsage === undefined) return '—';
+                          const n = Number(unwrapEntitlementValue(currentUsage));
+                          if (!Number.isFinite(n)) return '—';
+                          return n.toLocaleString();
+                        })()}
                       </td>
 
                       {/* Effective Limit */}

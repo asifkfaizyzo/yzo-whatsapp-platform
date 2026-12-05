@@ -102,8 +102,14 @@ const TenantSubscriptionTab = ({
 
   // Safe fallback data while loading
   const sub = subscriptionData?.subscription || tenant?.subscription || {};
-  const autopay = subscriptionData?.tenant?.autopay || tenant?.autopay || {};
+  const autopay =
+    subscriptionData?.subscription?.autopay ||
+    sub?.autopay ||
+    subscriptionData?.tenant?.autopay ||
+    tenant?.autopay ||
+    {};
   const addOns = subscriptionData?.addOns || [];
+  const availableAddOnsForPlan = subscriptionData?.availableAddOnsForPlan || [];
   const entitlements = subscriptionData?.entitlements || {};
   const usage = subscriptionData?.usage || {};
   const recentPayments = subscriptionData?.recentPayments || [];
@@ -229,6 +235,10 @@ const TenantSubscriptionTab = ({
             <SubAddOnsView
               tenantId={tenantId}
               addOns={addOns}
+              availableAddOns={availableAddOnsForPlan}
+              subscription={sub}
+              entitlements={entitlements}
+              usage={usage}
               onUpdated={handleLifecycleActionSuccess}
               notify={push}
             />
